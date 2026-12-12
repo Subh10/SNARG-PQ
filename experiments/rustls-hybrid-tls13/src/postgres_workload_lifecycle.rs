@@ -379,15 +379,23 @@ mod tests {
             [WorkloadLifecycleAction::Activate, WorkloadLifecycleAction::Disable, WorkloadLifecycleAction::Revoke]
         ).expect("authorized lifecycle context");
 
-        for (result, expected_id) in [
-            (repository.activate_issuer(&authorized, &issuer, 1, "issuer-activation", "corr-issuer"), issuer.as_str()),
-            (repository.activate_workload(&authorized, &workload, 1, "workload-activation", "corr-workload"), workload.as_str()),
-            (repository.activate_certificate(&authorized, &certificate, 1, "certificate-activation", "corr-certificate"), certificate.as_str()),
-        ] {
-            let transitioned = result.await.expect("activate pending workload trust entity");
-            assert_eq!(transitioned.entity_id, expected_id);
-            assert_eq!((transitioned.status.as_str(), transitioned.row_version), ("active", 2));
-        }
+        let issuer_result = repository.activate_issuer(
+            &authorized, &issuer, 1, "issuer-activation", "corr-issuer"
+        ).await.expect("activate pending issuer");
+        assert_eq!((issuer_result.entity_id.as_str(), issuer_result.status.as_str(), issuer_result.row_version),
+                   (issuer.as_str(), "active", 2));
+
+        let workload_result = repository.activate_workload(
+            &authorized, &workload, 1, "workload-activation", "corr-workload"
+        ).await.expect("activate pending workload");
+        assert_eq!((workload_result.entity_id.as_str(), workload_result.status.as_str(), workload_result.row_version),
+                   (workload.as_str(), "active", 2));
+
+        let certificate_result = repository.activate_certificate(
+            &authorized, &certificate, 1, "certificate-activation", "corr-certificate"
+        ).await.expect("activate pending certificate");
+        assert_eq!((certificate_result.entity_id.as_str(), certificate_result.status.as_str(), certificate_result.row_version),
+                   (certificate.as_str(), "active", 2));
 
         let activation_only = VerifiedWorkloadLifecycleContext::from_verified_server_context(
             tenant.clone(), actor.clone(), [WorkloadLifecycleAction::Activate]
