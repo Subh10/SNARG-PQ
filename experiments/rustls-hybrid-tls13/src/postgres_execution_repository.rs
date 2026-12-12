@@ -692,7 +692,7 @@ mod tests {
         // Hold the certificate row in an uncommitted revocation. The dispatch
         // gate must block on its FOR SHARE lock, then observe the committed
         // revoked state and refuse the leased -> dispatching transition.
-        let mut revoke = pool.begin().await.expect("begin concurrent revocation");
+        let mut revoke = pool.begin().await.expect("begin concurrent suspension");
         set_tenant(&mut revoke, &tenant_id).await.expect("set revocation tenant");
         sqlx::query(
             "UPDATE aegis_authority.workload_certificates SET status='revoked',revoked_at=clock_timestamp(),updated_at=clock_timestamp() WHERE tenant_id=$1 AND certificate_id=$2"
@@ -721,7 +721,7 @@ mod tests {
         }).await;
         assert!(wait_for_lock.is_ok(), "dispatch gate should wait on the revocation row lock");
 
-        revoke.commit().await.expect("commit revocation");
+        revoke.commit().await.expect("commit suspension");
         assert!(matches!(gate.await.expect("join dispatch gate"), Ok(false)),
             "dispatch must be denied after concurrent revocation commits");
 
@@ -1148,14 +1148,14 @@ mod tests {
         let claim = repo.claim_one(&tenant_id, "atomic-worker", 60).await
             .expect("claim intent").expect("one claim");
 
-        // Hold the invocation-agent row in an uncommitted revocation. The dispatch gate must
-        // block on its FOR SHARE lock, then observe the committed revoked state
+        // Hold the agent row in an uncommitted suspension. The dispatch gate must
+        // block on its FOR SHARE lock, then observe the committed suspended state
         // and refuse the leased -> dispatching transition.
         let mut revoke = pool.begin().await.expect("begin concurrent revocation");
         set_tenant(&mut revoke, &tenant_id).await.expect("set revocation tenant");
         sqlx::query(
             "UPDATE aegis_authority.agents SET status='suspended' WHERE tenant_id=$1 AND agent_id=$2 AND status='active'"
-        ).bind(&tenant_id).bind(&agent_id).bind(&subject_id)
+        ).bind(&tenant_id).bind(&agent_id)
          .execute(&mut *revoke).await.expect("stage agent suspension");
 
         // Use the exact authenticated connection whose leaf certificate is
