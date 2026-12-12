@@ -1918,7 +1918,7 @@ mod tests {
         let mut expire = pool.begin().await.expect("begin concurrent grant expiry");
         set_tenant(&mut expire, &tenant_id).await.expect("set grant-expiry tenant");
         let updated = sqlx::query(
-            "UPDATE aegis_authority.tool_grants SET expires_at=clock_timestamp()-interval '1 second', updated_at=clock_timestamp() WHERE tenant_id=$1 AND agent_id=$2 AND grant_id=$3 AND revoked_at IS NULL"
+            "UPDATE aegis_authority.tool_grants SET expires_at=clock_timestamp()-interval '1 second' WHERE tenant_id=$1 AND agent_id=$2 AND grant_id=$3 AND revoked_at IS NULL"
         ).bind(&tenant_id).bind(&agent_id).bind(&grant_id)
          .execute(&mut *expire).await.expect("stage tool grant expiry");
         assert_eq!(updated.rows_affected(), 1, "the exact active grant must be expired");
