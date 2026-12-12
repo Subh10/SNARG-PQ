@@ -2102,11 +2102,12 @@ mod tests {
         // by dispatch. It must wait until the dispatch transaction commits.
         let mut revoke = pool.begin().await.expect("begin concurrent revocation");
         set_tenant(&mut revoke, &tenant_id).await.expect("set revocation tenant");
-        let revoke_pool = pool.clone();
+        let revoke_tenant_id = tenant_id.clone();
+        let revoke_issuer_id = issuer_id.clone();
         let revoke_task = tokio::spawn(async move {
             sqlx::query(
                 "UPDATE aegis_authority.workload_trust_issuers SET status='revoked', updated_at=clock_timestamp(), row_version=row_version+1 WHERE tenant_id=$1 AND issuer_id=$2 AND environment='prod' AND status='active'"
-            ).bind(&tenant_id).bind(&issuer_id)
+            ).bind(&revoke_tenant_id).bind(&revoke_issuer_id)
              .execute(&mut *revoke).await.expect("stage trust issuer revocation");
             revoke.commit().await.expect("commit trust issuer revocation");
         });
