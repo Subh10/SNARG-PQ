@@ -34,7 +34,7 @@ CREATE TABLE aegis_authority.agent_model_policy_revisions (
     FOREIGN KEY (tenant_id, policy_id)
       REFERENCES aegis_authority.agent_model_policies (tenant_id, policy_id)
       ON UPDATE RESTRICT ON DELETE RESTRICT,
-    CHECK ((status = 'published') = (published_at IS NOT NULL AND published_by IS NOT NULL)),
+    CHECK ((status IN ('published', 'revoked')) = (published_at IS NOT NULL AND published_by IS NOT NULL)),
     CHECK ((status = 'revoked') = (revoked_at IS NOT NULL AND revoked_by IS NOT NULL))
 );
 
