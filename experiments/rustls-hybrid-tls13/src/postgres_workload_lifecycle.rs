@@ -379,6 +379,40 @@ mod tests {
             [WorkloadLifecycleAction::Activate, WorkloadLifecycleAction::Disable, WorkloadLifecycleAction::Revoke]
         ).expect("authorized lifecycle context");
 
+        // Force the audit insert to fail for one correlation ID. The lifecycle
+        // UPDATE and audit INSERT must share one transaction: the issuer must
+        // remain pending at row_version 1 when the audit write is rejected.
+        let fail_correlation = format!("corr-audit-failure-{suffix}");
+        let fail_function = format!("aegis_authority.test_audit_fail_{suffix}");
+        let fail_trigger = format!("workload_audit_fail_{suffix}");
+        sqlx::query(&format!(
+            "CREATE FUNCTION {fail_function}() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'injected audit failure for atomicity test'; END; $"
+        )).execute(&pool).await.expect("create isolated audit failure trigger function");
+        sqlx::query(&format!(
+            "CREATE TRIGGER {fail_trigger} BEFORE INSERT ON aegis_authority.workload_identity_audit_events FOR EACH ROW WHEN (NEW.correlation_id = '{fail_correlation}') EXECUTE FUNCTION {fail_function}()"
+        )).execute(&pool).await.expect("create isolated audit failure trigger");
+        assert!(matches!(
+            repository.activate_issuer(
+                &authorized, &issuer, 1, "issuer-activation", &fail_correlation
+            ).await,
+            Err(WorkloadLifecycleError::Database(_))
+        ), "audit insertion failure must fail the lifecycle operation");
+        let (issuer_status_after_audit_failure, issuer_version_after_audit_failure):
+            (String, i64) = sqlx::query_as(
+                "SELECT status, row_version FROM aegis_authority.workload_trust_issuers WHERE tenant_id = $1 AND issuer_id = $2"
+            ).bind(&tenant).bind(&issuer).fetch_one(&pool).await
+             .expect("read issuer after failed audit transaction");
+        assert_eq!(
+            (issuer_status_after_audit_failure.as_str(), issuer_version_after_audit_failure),
+            ("pending", 1),
+            "failed audit write must roll back the entity status and row version"
+        );
+        sqlx::query(&format!(
+            "DROP TRIGGER {fail_trigger} ON aegis_authority.workload_identity_audit_events"
+        )).execute(&pool).await.expect("drop isolated audit failure trigger");
+        sqlx::query(&format!("DROP FUNCTION {fail_function}()"))
+            .execute(&pool).await.expect("drop isolated audit failure trigger function");
+
         let issuer_result = repository.activate_issuer(
             &authorized, &issuer, 1, "issuer-activation", "corr-issuer"
         ).await.expect("activate pending issuer");
