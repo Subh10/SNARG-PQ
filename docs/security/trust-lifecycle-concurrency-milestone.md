@@ -61,10 +61,17 @@ Denied dispatch must leave the intent `leased`, create no provider-attempt recor
 - [x] Revocation-wins profile race exists in baseline PostgreSQL tests.
 - [x] Revocation-wins issuer, workload, and certificate dispatch-gate tests exist in baseline PostgreSQL tests.
 - [ ] Add deterministic dispatch-wins profile race.
-- [ ] Implement authorized issuer lifecycle API and tests.
-- [ ] Implement authorized workload lifecycle API and tests.
-- [ ] Implement authorized certificate lifecycle API and tests.
+- [x] Add an initial authorized lifecycle repository for issuer, workload, and certificate activate/disable/revoke operations (`postgres_workload_lifecycle.rs`).
+- [ ] Add PostgreSQL integration tests for lifecycle authorization, tenant isolation, optimistic row versions, one-way transitions, and atomic audit writes.
+- [ ] Review lifecycle state transitions and issuer/certificate schema-specific behavior.
 - [ ] Add cross-entity lifecycle API / dispatch serialization tests.
 - [ ] Assert denied dispatch creates no provider-attempt row.
 - [ ] Run PostgreSQL integration tests and required CI on exact PR head.
 - [ ] Complete independent security review before merge.
+
+
+## Implementation update (PR #113)
+
+An initial `PostgresWorkloadLifecycleRepository` has been added. It exposes action-specific issuer, workload, and certificate lifecycle methods, uses a private-field trusted context with per-action authorization, applies tenant-local transaction context, requires the caller's expected row version, and writes the corresponding immutable audit event in the same transaction. SQL identifiers and transition predicates are selected only from closed internal enums.
+
+This is implementation work, not yet acceptance evidence. PostgreSQL integration tests for these new APIs have not been added or run, and CI has not yet reported results for the current PR head. Keep the PR draft and unmerged. The API does not establish production PKI operations or deployment readiness.
