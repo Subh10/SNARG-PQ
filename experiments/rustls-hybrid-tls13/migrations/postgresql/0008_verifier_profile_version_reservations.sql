@@ -384,6 +384,7 @@ DO $allocator_role$
 DECLARE
     v_role_oid oid;
     v_member record;
+    v_granted_role record;
 BEGIN
     SELECT oid INTO v_role_oid
       FROM pg_roles
@@ -412,6 +413,20 @@ BEGIN
         );
     END LOOP;
 
+    -- The owner role must not itself be able to SET ROLE to a more privileged
+    -- role. NOINHERIT alone does not prevent explicit SET ROLE.
+    FOR v_granted_role IN
+        SELECT granted_role.rolname
+          FROM pg_auth_members membership
+          JOIN pg_roles granted_role ON granted_role.oid = membership.roleid
+         WHERE membership.member = v_role_oid
+    LOOP
+        EXECUTE format(
+            'REVOKE %I FROM aegis_verifier_profile_allocator_owner',
+            v_granted_role.rolname
+        );
+    END LOOP;
+
     IF EXISTS (
         SELECT 1 FROM pg_roles
          WHERE oid = v_role_oid
@@ -425,6 +440,13 @@ BEGIN
          WHERE roleid = v_role_oid
     ) THEN
         RAISE EXCEPTION 'allocator owner role is granted to another role';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM pg_auth_members
+         WHERE member = v_role_oid
+    ) THEN
+        RAISE EXCEPTION 'allocator owner role is a member of another role';
     END IF;
 END;
 $allocator_role$;
