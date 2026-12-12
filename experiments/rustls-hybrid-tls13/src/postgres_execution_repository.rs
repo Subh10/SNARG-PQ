@@ -1457,7 +1457,7 @@ mod tests {
 
         // Hold the exact workload certificate row in an uncommitted revocation. The dispatch gate must
         // pass the unchanged workload identity lock, block on the certificate FOR SHARE lock,
-        // then observe the committed revocation and refuse the leased -> dispatching transition.
+        // then observe the committed expiry and refuse the leased -> dispatching transition.
         let mut revoke = pool.begin().await.expect("begin concurrent revocation");
         set_tenant(&mut revoke, &tenant_id).await.expect("set revocation tenant");
         sqlx::query(
@@ -1759,15 +1759,16 @@ mod tests {
         let claim = repo.claim_one(&tenant_id, "atomic-worker", 60).await
             .expect("claim intent").expect("one claim");
 
-        // Hold the exact workload certificate registration row in an uncommitted revocation. The dispatch gate must
+        // Hold the exact workload certificate registration row while its validity is shortened in an uncommitted transaction. The dispatch gate must
         // pass the unchanged workload identity lock, block on the certificate FOR SHARE lock,
         // then observe the committed revocation and refuse the leased -> dispatching transition.
-        let mut revoke = pool.begin().await.expect("begin concurrent revocation");
-        set_tenant(&mut revoke, &tenant_id).await.expect("set revocation tenant");
-        sqlx::query(
+        let mut expire = pool.begin().await.expect("begin concurrent registration expiry");
+        set_tenant(&mut expire, &tenant_id).await.expect("set registration-expiry tenant");
+        let updated = sqlx::query(
             "UPDATE aegis_authority.workload_certificates SET registration_not_after=clock_timestamp()-interval '1 second', updated_at=clock_timestamp() WHERE tenant_id=$1 AND certificate_id=$2 AND status='active'"
         ).bind(&tenant_id).bind(&certificate_id)
-         .execute(&mut *revoke).await.expect("stage workload certificate registration expiry");
+         .execute(&mut *expire).await.expect("stage workload certificate registration expiry");
+        assert_eq!(updated.rows_affected(), 1, "the exact active registration must be expired");
 
         // Use the exact authenticated connection whose leaf certificate is
         // registered in this fixture. A fresh helper connection would carry a
@@ -1791,7 +1792,7 @@ mod tests {
         }).await;
         assert!(wait_for_lock.is_ok(), "dispatch gate should wait on the workload certificate registration expiry row lock");
 
-        revoke.commit().await.expect("commit registration expiry");
+        expire.commit().await.expect("commit registration expiry");
         assert!(matches!(gate.await.expect("join dispatch gate"), Ok(false)),
             "dispatch must be denied after concurrent workload registration expiry commits");
 
