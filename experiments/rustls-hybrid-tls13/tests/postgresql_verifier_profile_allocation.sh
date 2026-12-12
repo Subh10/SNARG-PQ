@@ -40,6 +40,14 @@ INSERT INTO aegis_authority.workload_verifier_profiles (
 );
 SQL
 
+# Simulate an unsafe pre-existing owner role and inherited membership. Migration
+# 0008 must reconcile both rather than trusting a role-name collision.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+CREATE ROLE aegis_verifier_profile_allocator_owner LOGIN SUPERUSER BYPASSRLS INHERIT;
+CREATE ROLE aegis_allocator_owner_grantee NOLOGIN;
+GRANT aegis_verifier_profile_allocator_owner TO aegis_allocator_owner_grantee;
+SQL
+
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 \
   --file "${MIGRATIONS}/0008_verifier_profile_version_reservations.sql"
 
