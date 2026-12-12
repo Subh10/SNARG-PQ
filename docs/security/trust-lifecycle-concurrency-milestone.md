@@ -1,6 +1,6 @@
 # Trust lifecycle concurrency milestone
 
-Status: **partially evidenced; lifecycle API implementation remains outstanding**. This document distinguishes existing PostgreSQL dispatch-gate tests from the additional authorized lifecycle work.
+Status: **partially implemented; PostgreSQL lifecycle coverage added but not yet executed or independently reviewed**. This document distinguishes existing PostgreSQL dispatch-gate tests from the additional authorized lifecycle work.
 
 ## Scope
 
@@ -62,16 +62,19 @@ Denied dispatch must leave the intent `leased`, create no provider-attempt recor
 - [x] Revocation-wins issuer, workload, and certificate dispatch-gate tests exist in baseline PostgreSQL tests.
 - [ ] Add deterministic dispatch-wins profile race.
 - [x] Add an initial authorized lifecycle repository for issuer, workload, and certificate activate/disable/revoke operations (`postgres_workload_lifecycle.rs`).
-- [ ] Add PostgreSQL integration tests for lifecycle authorization, tenant isolation, optimistic row versions, one-way transitions, and atomic audit writes.
+- [x] Add an initial PostgreSQL integration test for authorized activation, action denial, tenant isolation, row versions, one-way transitions, certificate activation timestamp, and successful-transition audit counts.
+- [ ] Expand PostgreSQL lifecycle tests to cover disable/revoke for all entity types, concurrent lifecycle writers, and audit rollback atomicity.
+- [x] Correct certificate activation to set the schema's `activated_at` timestamp.
 - [ ] Review lifecycle state transitions and issuer/certificate schema-specific behavior.
 - [ ] Add cross-entity lifecycle API / dispatch serialization tests.
 - [ ] Assert denied dispatch creates no provider-attempt row.
+- [x] Add explicit CI invocations for verifier-profile and workload lifecycle PostgreSQL test modules.
 - [ ] Run PostgreSQL integration tests and required CI on exact PR head.
 - [ ] Complete independent security review before merge.
 
 
 ## Implementation update (PR #113)
 
-An initial `PostgresWorkloadLifecycleRepository` has been added. It exposes action-specific issuer, workload, and certificate lifecycle methods, uses a private-field trusted context with per-action authorization, applies tenant-local transaction context, requires the caller's expected row version, and writes the corresponding immutable audit event in the same transaction. SQL identifiers and transition predicates are selected only from closed internal enums.
+An initial `PostgresWorkloadLifecycleRepository` exposes action-specific issuer, workload, and certificate lifecycle methods. It uses a private-field trusted context with per-action authorization, transaction-local tenant context, expected row-version checks, closed internal SQL identifiers/predicates, and an append-only audit event in the same transaction. Certificate activation now records `activated_at`.
 
-This is implementation work, not yet acceptance evidence. PostgreSQL integration tests for these new APIs have not been added or run, and CI has not yet reported results for the current PR head. Keep the PR draft and unmerged. The API does not establish production PKI operations or deployment readiness.
+A PostgreSQL-backed test has been added for activation of all three entity types, action-specific denial, cross-tenant denial, workload one-way transitions, certificate activation timestamp, and successful-transition audit counts. The workflow now invokes both verifier-profile and workload lifecycle test modules explicitly. These tests have **not yet been executed on this PR head**. Concurrent lifecycle writers, explicit audit rollback atomicity, and both deterministic dispatch/revocation race orderings remain outstanding. Keep the PR draft and unmerged. This work does not establish production PKI operations or deployment readiness.
