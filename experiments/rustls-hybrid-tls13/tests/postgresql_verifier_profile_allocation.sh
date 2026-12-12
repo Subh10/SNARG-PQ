@@ -43,7 +43,7 @@ SQL
 # Simulate an unsafe pre-existing owner role and inherited membership. Migration
 # 0008 must reconcile both rather than trusting a role-name collision.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-CREATE ROLE aegis_verifier_profile_allocator_owner LOGIN SUPERUSER BYPASSRLS INHERIT;
+CREATE ROLE aegis_verifier_profile_allocator_owner LOGIN SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS INHERIT;
 CREATE ROLE aegis_allocator_owner_grantee NOLOGIN;
 GRANT aegis_verifier_profile_allocator_owner TO aegis_allocator_owner_grantee;
 SQL
@@ -63,7 +63,7 @@ BEGIN
     IF v_role_oid IS NULL OR EXISTS (
         SELECT 1 FROM pg_roles
          WHERE oid = v_role_oid
-           AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolinherit)
+           AND (rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR rolinherit)
     ) THEN
         RAISE EXCEPTION 'allocator owner role attributes are not hardened';
     END IF;
