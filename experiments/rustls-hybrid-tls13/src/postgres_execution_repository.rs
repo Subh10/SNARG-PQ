@@ -1149,7 +1149,7 @@ mod tests {
             .expect("claim intent").expect("one claim");
 
         // Hold the agent row in an uncommitted suspension. The dispatch gate must
-        // block on its FOR SHARE lock, then observe the committed suspended state
+        // block on its FOR SHARE lock, then observe the committed disabled state
         // and refuse the leased -> dispatching transition.
         let mut revoke = pool.begin().await.expect("begin concurrent revocation");
         set_tenant(&mut revoke, &tenant_id).await.expect("set revocation tenant");
@@ -1196,7 +1196,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn concurrent_workload_suspension_wins_before_dispatch_linearization() {
+    async fn concurrent_workload_disable_wins_before_dispatch_linearization() {
         let Some(pool) = pool().await else { return };
         let (raw_connection, client_der) =
             crate::workload_identity_repository::tests::authenticated_hybrid_peer();
@@ -1301,15 +1301,15 @@ mod tests {
         let claim = repo.claim_one(&tenant_id, "atomic-worker", 60).await
             .expect("claim intent").expect("one claim");
 
-        // Hold the workload identity row in an uncommitted suspension. The dispatch gate must
+        // Hold the workload identity row in an uncommitted disable. The dispatch gate must
         // block on its FOR SHARE lock, then observe the committed suspended state
         // and refuse the leased -> dispatching transition.
         let mut revoke = pool.begin().await.expect("begin concurrent revocation");
         set_tenant(&mut revoke, &tenant_id).await.expect("set revocation tenant");
         sqlx::query(
-            "UPDATE aegis_authority.workload_identities SET status='suspended' WHERE tenant_id=$1 AND workload_id=$2 AND status='active'"
+            "UPDATE aegis_authority.workload_identities SET status='disabled', disabled_at=clock_timestamp() WHERE tenant_id=$1 AND workload_id=$2 AND status='active'"
         ).bind(&tenant_id).bind(&workload_id)
-         .execute(&mut *revoke).await.expect("stage workload suspension");
+         .execute(&mut *revoke).await.expect("stage workload disable");
 
         // Use the exact authenticated connection whose leaf certificate is
         // registered in this fixture. A fresh helper connection would carry a
@@ -1331,11 +1331,11 @@ mod tests {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         }).await;
-        assert!(wait_for_lock.is_ok(), "dispatch gate should wait on the workload suspension row lock");
+        assert!(wait_for_lock.is_ok(), "dispatch gate should wait on the workload disable row lock");
 
         revoke.commit().await.expect("commit revocation");
         assert!(matches!(gate.await.expect("join dispatch gate"), Ok(false)),
-            "dispatch must be denied after concurrent workload suspension commits");
+            "dispatch must be denied after concurrent workload disable commits");
 
         let mut cleanup = pool.begin().await.expect("begin fixture cleanup");
         set_tenant(&mut cleanup, &tenant_id).await.expect("set cleanup tenant");
