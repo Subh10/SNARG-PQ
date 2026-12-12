@@ -380,7 +380,7 @@ CREATE POLICY tenant_isolation ON aegis_authority.workload_verifier_profile_rese
  
 -- SECURITY DEFINER routines are owned by a dedicated non-login, non-BYPASSRLS
 -- role. FORCE ROW LEVEL SECURITY therefore remains effective inside them.
-DO $
+DO $allocator_role$
 DECLARE
     v_role_oid oid;
     v_member record;
@@ -427,7 +427,7 @@ BEGIN
         RAISE EXCEPTION 'allocator owner role is granted to another role';
     END IF;
 END;
-$;
+$allocator_role$;
 
 GRANT USAGE, CREATE ON SCHEMA aegis_authority TO aegis_verifier_profile_allocator_owner;
 ALTER TABLE aegis_authority.workload_verifier_profile_counters
