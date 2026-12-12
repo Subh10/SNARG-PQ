@@ -179,6 +179,59 @@ fi
 
 
 
+# Model-policy registry RLS: each of the four new tables is tenant-isolated.
+for table in agent_model_policies agent_model_policy_revisions agent_model_policy_bindings agent_model_policy_audit_events; do
+  psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<SQL | grep -qx 1
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT count(*) FROM aegis_authority.${table} WHERE tenant_id = 'tenant-a';
+ROLLBACK;
+SQL
+  psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<SQL | grep -qx 0
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-b';
+SELECT count(*) FROM aegis_authority.${table} WHERE tenant_id = 'tenant-a';
+ROLLBACK;
+SQL
+  psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<SQL | grep -qx 0
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SELECT count(*) FROM aegis_authority.${table} WHERE tenant_id = 'tenant-a';
+ROLLBACK;
+SQL
+done
+
+# Missing tenant context must deny writes to the new registry.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+INSERT INTO aegis_authority.agent_model_policies (
+ tenant_id, policy_id, display_name, owner_subject_id, status
+) VALUES ('tenant-a', 'policy-no-context', 'Must be denied', 'human:owner', 'active');
+COMMIT;
+SQL
+then
+  echo "ERROR: model-policy registry allowed an insert without tenant context" >&2
+  exit 1
+fi
+
+# A tenant-A context cannot insert a tenant-B model-policy identity.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+INSERT INTO aegis_authority.agent_model_policies (
+ tenant_id, policy_id, display_name, owner_subject_id, status
+) VALUES ('tenant-b', 'policy-cross-tenant', 'Must be denied', 'human:owner-b', 'active');
+COMMIT;
+SQL
+then
+  echo "ERROR: model-policy registry allowed a cross-tenant insert" >&2
+  exit 1
+fi
+
 # Workload identity registry: only public certificate metadata is persisted.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO aegis_authority.workload_trust_issuers (
