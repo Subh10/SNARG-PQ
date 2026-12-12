@@ -219,6 +219,8 @@ impl PostgresWorkloadLifecycleRepository {
         }
 
         let (target, predicate, timestamp_column) = match (entity, action) {
+            (EntityKind::Certificate, WorkloadLifecycleAction::Activate) =>
+                ("active", "status = 'pending'", Some("activated_at")),
             (_, WorkloadLifecycleAction::Activate) => ("active", "status = 'pending'", None),
             (EntityKind::Issuer, WorkloadLifecycleAction::Disable) => ("disabled", "status = 'active'", None),
             (EntityKind::Issuer, WorkloadLifecycleAction::Revoke) => ("revoked", "status IN ('active', 'disabled')", None),
@@ -313,6 +315,116 @@ async fn set_verified_context(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn postgres_workload_entities_transition_with_tenant_scope_and_audit() {
+        use chrono::{Duration, Utc};
+        use sqlx::PgPool;
+
+        let Ok(database_url) = std::env::var("DATABASE_URL") else {
+            eprintln!("DATABASE_URL absent; skipping PostgreSQL workload lifecycle integration test");
+            return;
+        };
+        let pool = PgPool::connect(&database_url).await.expect("connect PostgreSQL");
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let tenant = format!("tenant-{suffix}");
+        let foreign_tenant = format!("foreign-{suffix}");
+        let actor = format!("human:workload-operator-{suffix}");
+        let issuer = format!("issuer-{suffix}");
+        let workload = format!("workload-{suffix}");
+        let certificate = format!("certificate-{suffix}");
+        let dns_san = format!("worker-{suffix}.example.test");
+        let now = Utc::now();
+        let issuer_fingerprint = [0x31u8; 32];
+        let certificate_fingerprint = [0x42u8; 32];
+
+        sqlx::query(
+            r#"INSERT INTO aegis_authority.workload_trust_issuers
+               (tenant_id, issuer_id, environment, trust_domain, issuer_name,
+                certificate_fingerprint, status, not_before, not_after, created_by)
+               VALUES ($1, $2, 'test', $3, 'Lifecycle test issuer',
+                       $4, 'pending', $5, $6, $7)"#
+        )
+        .bind(&tenant).bind(&issuer).bind(format!("{tenant}.example.test"))
+        .bind(issuer_fingerprint.as_slice())
+        .bind(now - Duration::hours(1)).bind(now + Duration::days(2)).bind(&actor)
+        .execute(&pool).await.expect("seed pending issuer");
+
+        sqlx::query(
+            r#"INSERT INTO aegis_authority.workload_identities
+               (tenant_id, workload_id, principal_subject_id, environment, dns_san,
+                status, created_by)
+               VALUES ($1, $2, $3, 'test', $4, 'pending', $5)"#
+        )
+        .bind(&tenant).bind(&workload).bind(format!("spiffe://{tenant}/worker"))
+        .bind(&dns_san).bind(&actor)
+        .execute(&pool).await.expect("seed pending workload");
+
+        sqlx::query(
+            r#"INSERT INTO aegis_authority.workload_certificates
+               (tenant_id, certificate_id, workload_id, issuer_id, environment, dns_san,
+                certificate_serial_hex, certificate_fingerprint,
+                certificate_not_before, certificate_not_after,
+                registration_not_before, registration_not_after, status, created_by)
+               VALUES ($1, $2, $3, $4, 'test', $5, $6, $7, $8, $9, $8, $9, 'pending', $10)"#
+        )
+        .bind(&tenant).bind(&certificate).bind(&workload).bind(&issuer).bind(&dns_san)
+        .bind(format!("ab{}", &suffix[..16])).bind(certificate_fingerprint.as_slice())
+        .bind(now - Duration::minutes(5)).bind(now + Duration::days(1)).bind(&actor)
+        .execute(&pool).await.expect("seed pending certificate");
+
+        let repository = PostgresWorkloadLifecycleRepository::new(pool.clone());
+        let authorized = VerifiedWorkloadLifecycleContext::from_verified_server_context(
+            tenant.clone(), actor.clone(),
+            [WorkloadLifecycleAction::Activate, WorkloadLifecycleAction::Disable, WorkloadLifecycleAction::Revoke]
+        ).expect("authorized lifecycle context");
+
+        for (result, expected_id) in [
+            (repository.activate_issuer(&authorized, &issuer, 1, "issuer-activation", "corr-issuer"), issuer.as_str()),
+            (repository.activate_workload(&authorized, &workload, 1, "workload-activation", "corr-workload"), workload.as_str()),
+            (repository.activate_certificate(&authorized, &certificate, 1, "certificate-activation", "corr-certificate"), certificate.as_str()),
+        ] {
+            let transitioned = result.await.expect("activate pending workload trust entity");
+            assert_eq!(transitioned.entity_id, expected_id);
+            assert_eq!((transitioned.status.as_str(), transitioned.row_version), ("active", 2));
+        }
+
+        let activation_only = VerifiedWorkloadLifecycleContext::from_verified_server_context(
+            tenant.clone(), actor.clone(), [WorkloadLifecycleAction::Activate]
+        ).expect("activation-only context");
+        assert!(matches!(
+            repository.revoke_workload(&activation_only, &workload, 2, "unauthorized", "corr-denied").await,
+            Err(WorkloadLifecycleError::NotAuthorized)
+        ));
+
+        let foreign = VerifiedWorkloadLifecycleContext::from_verified_server_context(
+            foreign_tenant, actor.clone(), [WorkloadLifecycleAction::Revoke]
+        ).expect("foreign tenant context");
+        assert!(matches!(
+            repository.revoke_certificate(&foreign, &certificate, 2, "foreign", "corr-foreign").await,
+            Err(WorkloadLifecycleError::StaleOrInvalidTransition)
+        ));
+
+        let activated_at: Option<chrono::DateTime<Utc>> = sqlx::query_scalar(
+            "SELECT activated_at FROM aegis_authority.workload_certificates WHERE tenant_id = $1 AND certificate_id = $2"
+        ).bind(&tenant).bind(&certificate).fetch_one(&pool).await.expect("read certificate activation timestamp");
+        assert!(activated_at.is_some(), "certificate activation must record activated_at");
+
+        let disabled = repository.disable_workload(
+            &authorized, &workload, 2, "planned-disable", "corr-disable"
+        ).await.expect("disable active workload");
+        assert_eq!((disabled.status.as_str(), disabled.row_version), ("disabled", 3));
+        assert!(matches!(
+            repository.activate_workload(&authorized, &workload, 3, "no-reactivation", "corr-reactivate").await,
+            Err(WorkloadLifecycleError::StaleOrInvalidTransition)
+        ));
+
+        let audit_count: i64 = sqlx::query_scalar(
+            r#"SELECT count(*) FROM aegis_authority.workload_identity_audit_events
+               WHERE tenant_id = $1 AND actor_subject_id = $2"#
+        ).bind(&tenant).bind(&actor).fetch_one(&pool).await.expect("count workload lifecycle audits");
+        assert_eq!(audit_count, 4, "successful transitions only; denied attempts add no audit event");
+    }
 
     #[test]
     fn lifecycle_context_rejects_missing_trusted_identity() {
