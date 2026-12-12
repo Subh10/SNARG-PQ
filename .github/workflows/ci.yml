@@ -206,6 +206,8 @@ jobs:
         env:
           DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_allocator_test
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_verifier_profile_allocation.sh
+      - name: Apply verifier-profile version reservation migration to runtime test database
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0008_verifier_profile_version_reservations.sql
       - name: Test runtime verifier-profile allocation repository
         env:
           DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_allocator_test
