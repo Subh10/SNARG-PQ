@@ -390,15 +390,13 @@ BEGIN
      WHERE rolname = 'aegis_verifier_profile_allocator_owner';
 
     IF v_role_oid IS NULL THEN
-        CREATE ROLE aegis_verifier_profile_allocator_owner
-            NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT;
+        EXECUTE 'CREATE ROLE aegis_verifier_profile_allocator_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT';
         SELECT oid INTO v_role_oid
           FROM pg_roles
          WHERE rolname = 'aegis_verifier_profile_allocator_owner';
     ELSE
         -- Reconcile pre-existing roles instead of trusting their attributes.
-        ALTER ROLE aegis_verifier_profile_allocator_owner
-            NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT;
+        EXECUTE 'ALTER ROLE aegis_verifier_profile_allocator_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT';
     END IF;
 
     -- A login or another role must not inherit the object's-owner authority.
