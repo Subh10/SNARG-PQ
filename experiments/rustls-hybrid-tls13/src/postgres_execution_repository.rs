@@ -2100,16 +2100,23 @@ mod tests {
 
         // Revocation now contends with the issuer FOR SHARE lock already held
         // by dispatch. It must wait until the dispatch transaction commits.
-        let mut revoke = pool.begin().await.expect("begin concurrent revocation");
-        set_tenant(&mut revoke, &tenant_id).await.expect("set revocation tenant");
-        let revoke_tenant_id = tenant_id.clone();
-        let revoke_issuer_id = issuer_id.clone();
+        let issuer_lifecycle =
+            crate::postgres_workload_lifecycle::PostgresWorkloadLifecycleRepository::new(pool.clone());
+        let issuer_lifecycle_context =
+            crate::postgres_workload_lifecycle::VerifiedWorkloadLifecycleContext
+                ::from_verified_server_context(
+                    tenant_id.clone(),
+                    format!("human:issuer-admin-{suffix}"),
+                    [crate::postgres_workload_lifecycle::WorkloadLifecycleAction::Revoke],
+                ).expect("verified issuer revocation context");
         let revoke_task = tokio::spawn(async move {
-            sqlx::query(
-                "UPDATE aegis_authority.workload_trust_issuers SET status='revoked', updated_at=clock_timestamp(), row_version=row_version+1 WHERE tenant_id=$1 AND issuer_id=$2 AND environment='prod' AND status='active'"
-            ).bind(&revoke_tenant_id).bind(&revoke_issuer_id)
-             .execute(&mut *revoke).await.expect("stage trust issuer revocation");
-            revoke.commit().await.expect("commit trust issuer revocation");
+            issuer_lifecycle.revoke_issuer(
+                &issuer_lifecycle_context,
+                &issuer_id,
+                1,
+                "dispatch-first-race",
+                &format!("corr-dispatch-first-race-{suffix}"),
+            ).await.expect("authorized issuer revocation must commit after dispatch");
         });
         let revocation_waiting_on_issuer = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
