@@ -975,7 +975,7 @@ mod tests {
         ).bind(&tenant_id).bind(&agent_id).bind(&binding_id).bind(&subject_id)
          .execute(&mut *fixture).await.expect("insert binding");
         sqlx::query(
-            "INSERT INTO aegis_authority.agent_invocation_bindings (tenant_id,agent_id,grant_id,grant_version,tool_id,operation_id,schema_version,side_effect_class,resource_scope,constraints,not_before,expires_at,created_by) VALUES ($1,$2,$3,1,'inventory.read','list',1,'read',$4,'{}'::jsonb,clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour','test')"
+            "INSERT INTO aegis_authority.tool_grants (tenant_id,agent_id,grant_id,grant_version,tool_id,operation_id,schema_version,side_effect_class,resource_scope,constraints,not_before,expires_at,created_by) VALUES ($1,$2,$3,1,'inventory.read','list',1,'read',$4,'{}'::jsonb,clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour','test')"
         ).bind(&tenant_id).bind(&agent_id).bind(&grant_id)
          .bind(serde_json::json!({"ids":["app:crm"]}))
          .execute(&mut *fixture).await.expect("insert grant");
