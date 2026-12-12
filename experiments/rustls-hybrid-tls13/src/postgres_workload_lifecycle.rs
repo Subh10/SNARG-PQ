@@ -218,10 +218,12 @@ impl PostgresWorkloadLifecycleRepository {
             return Err(WorkloadLifecycleError::InvalidInput);
         }
 
-        let (target, predicate, timestamp_column) = match action {
-            WorkloadLifecycleAction::Activate => ("active", "status = 'pending'", None),
-            WorkloadLifecycleAction::Disable => ("disabled", "status = 'active'", Some("disabled_at")),
-            WorkloadLifecycleAction::Revoke => ("revoked", "status IN ('active', 'disabled')", Some("revoked_at")),
+        let (target, predicate, timestamp_column) = match (entity, action) {
+            (_, WorkloadLifecycleAction::Activate) => ("active", "status = 'pending'", None),
+            (EntityKind::Issuer, WorkloadLifecycleAction::Disable) => ("disabled", "status = 'active'", None),
+            (EntityKind::Issuer, WorkloadLifecycleAction::Revoke) => ("revoked", "status IN ('active', 'disabled')", None),
+            (_, WorkloadLifecycleAction::Disable) => ("disabled", "status = 'active'", Some("disabled_at")),
+            (_, WorkloadLifecycleAction::Revoke) => ("revoked", "status IN ('active', 'disabled')", Some("revoked_at")),
         };
 
         let mut tx = self.pool.begin().await?;
