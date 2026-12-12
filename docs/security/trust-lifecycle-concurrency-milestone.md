@@ -1,6 +1,6 @@
 # Trust lifecycle concurrency milestone
 
-Status: **partially implemented; PostgreSQL lifecycle coverage added but not yet executed or independently reviewed**. This document distinguishes existing PostgreSQL dispatch-gate tests from the additional authorized lifecycle work.
+Status: **partially implemented; initial PostgreSQL lifecycle suite and exact-head CI passed; further concurrency, rollback, and independent review remain**. This document distinguishes existing PostgreSQL dispatch-gate tests from the additional authorized lifecycle work.
 
 ## Scope
 
@@ -63,13 +63,14 @@ Denied dispatch must leave the intent `leased`, create no provider-attempt recor
 - [ ] Add deterministic dispatch-wins profile race.
 - [x] Add an initial authorized lifecycle repository for issuer, workload, and certificate activate/disable/revoke operations (`postgres_workload_lifecycle.rs`).
 - [x] Add an initial PostgreSQL integration test for authorized activation, action denial, tenant isolation, row versions, one-way transitions, certificate activation timestamp, and successful-transition audit counts.
-- [ ] Expand PostgreSQL lifecycle tests to cover disable/revoke for all entity types, concurrent lifecycle writers, and audit rollback atomicity.
+- [x] Expand PostgreSQL lifecycle tests to cover disable/revoke for all entity types and a same-row concurrent-writer race with expected-row-version conflict.
+- [ ] Add explicit audit rollback atomicity coverage.
 - [x] Correct certificate activation to set the schema's `activated_at` timestamp.
 - [ ] Review lifecycle state transitions and issuer/certificate schema-specific behavior.
 - [ ] Add cross-entity lifecycle API / dispatch serialization tests.
 - [ ] Assert denied dispatch creates no provider-attempt row.
 - [x] Add explicit CI invocations for verifier-profile and workload lifecycle PostgreSQL test modules.
-- [ ] Run PostgreSQL integration tests and required CI on exact PR head.
+- [x] Run PostgreSQL lifecycle integration tests and required CI on exact PR head `0035eaa8ce81b90a5f3447cb43f0be889debce05` (all seven workflow runs succeeded; lifecycle test module reported 4/4 passing). Re-run on every subsequent code change.
 - [ ] Complete independent security review before merge.
 
 
@@ -77,4 +78,4 @@ Denied dispatch must leave the intent `leased`, create no provider-attempt recor
 
 An initial `PostgresWorkloadLifecycleRepository` exposes action-specific issuer, workload, and certificate lifecycle methods. It uses a private-field trusted context with per-action authorization, transaction-local tenant context, expected row-version checks, closed internal SQL identifiers/predicates, and an append-only audit event in the same transaction. Certificate activation now records `activated_at`.
 
-A PostgreSQL-backed test has been added for activation of all three entity types, action-specific denial, cross-tenant denial, workload one-way transitions, certificate activation timestamp, and successful-transition audit counts. The workflow now invokes both verifier-profile and workload lifecycle test modules explicitly. These tests have **not yet been executed on this PR head**. Concurrent lifecycle writers, explicit audit rollback atomicity, and both deterministic dispatch/revocation race orderings remain outstanding. Keep the PR draft and unmerged. This work does not establish production PKI operations or deployment readiness.
+A PostgreSQL-backed test covers activation of all three entity types, action-specific denial, cross-tenant denial, one-way workload transitions, certificate activation timestamp, disable/revoke transitions for all entity types, a same-row concurrent issuer-writer race, row-version progression, and successful-transition audit counts. The workflow invokes both verifier-profile and workload lifecycle test modules explicitly. On exact head `0035eaa8ce81b90a5f3447cb43f0be889debce05`, all seven workflow runs succeeded and the workload lifecycle module reported 4/4 tests passing. A follow-up change extends this coverage with the additional transition and concurrency assertions; those new assertions require fresh exact-head CI. Explicit audit rollback atomicity and both deterministic dispatch/revocation race orderings remain outstanding. Keep the PR draft and unmerged. This work does not establish production PKI operations or deployment readiness.
