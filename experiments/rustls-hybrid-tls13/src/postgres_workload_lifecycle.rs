@@ -418,6 +418,23 @@ mod tests {
         ).bind(&tenant).bind(&certificate).fetch_one(&pool).await.expect("read certificate activation timestamp");
         assert!(activated_at.is_some(), "certificate activation must record activated_at");
 
+        // Two lifecycle writers race with the same expected version. The row-version
+        // predicate must allow exactly one transition and reject the stale contender.
+        let (issuer_disable_a, issuer_disable_b) = tokio::join!(
+            repository.disable_issuer(&authorized, &issuer, 2, "operator-disable-a", "corr-issuer-a"),
+            repository.disable_issuer(&authorized, &issuer, 2, "operator-disable-b", "corr-issuer-b")
+        );
+        let issuer_disabled = match (issuer_disable_a, issuer_disable_b) {
+            (Ok(result), Err(WorkloadLifecycleError::StaleOrInvalidTransition))
+            | (Err(WorkloadLifecycleError::StaleOrInvalidTransition), Ok(result)) => result,
+            other => panic!("expected exactly one concurrent issuer transition to win: {other:?}"),
+        };
+        assert_eq!((issuer_disabled.status.as_str(), issuer_disabled.row_version), ("disabled", 3));
+        let issuer_revoked = repository.revoke_issuer(
+            &authorized, &issuer, 3, "issuer-revoked", "corr-issuer-revoke"
+        ).await.expect("revoke disabled issuer");
+        assert_eq!((issuer_revoked.status.as_str(), issuer_revoked.row_version), ("revoked", 4));
+
         let disabled = repository.disable_workload(
             &authorized, &workload, 2, "planned-disable", "corr-disable"
         ).await.expect("disable active workload");
@@ -426,12 +443,25 @@ mod tests {
             repository.activate_workload(&authorized, &workload, 3, "no-reactivation", "corr-reactivate").await,
             Err(WorkloadLifecycleError::StaleOrInvalidTransition)
         ));
+        let workload_revoked = repository.revoke_workload(
+            &authorized, &workload, 3, "workload-revoked", "corr-workload-revoke"
+        ).await.expect("revoke disabled workload");
+        assert_eq!((workload_revoked.status.as_str(), workload_revoked.row_version), ("revoked", 4));
+
+        let certificate_disabled = repository.disable_certificate(
+            &authorized, &certificate, 2, "certificate-disabled", "corr-certificate-disable"
+        ).await.expect("disable active certificate");
+        assert_eq!((certificate_disabled.status.as_str(), certificate_disabled.row_version), ("disabled", 3));
+        let certificate_revoked = repository.revoke_certificate(
+            &authorized, &certificate, 3, "certificate-revoked", "corr-certificate-revoke"
+        ).await.expect("revoke disabled certificate");
+        assert_eq!((certificate_revoked.status.as_str(), certificate_revoked.row_version), ("revoked", 4));
 
         let audit_count: i64 = sqlx::query_scalar(
             r#"SELECT count(*) FROM aegis_authority.workload_identity_audit_events
                WHERE tenant_id = $1 AND actor_subject_id = $2"#
         ).bind(&tenant).bind(&actor).fetch_one(&pool).await.expect("count workload lifecycle audits");
-        assert_eq!(audit_count, 4, "successful transitions only; denied attempts add no audit event");
+        assert_eq!(audit_count, 9, "successful transitions only; denied and stale attempts add no audit event");
     }
 
     #[test]
