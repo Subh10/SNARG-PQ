@@ -1308,7 +1308,7 @@ mod tests {
         set_tenant(&mut revoke, &tenant_id).await.expect("set revocation tenant");
         sqlx::query(
             "UPDATE aegis_authority.workload_identities SET status='suspended' WHERE tenant_id=$1 AND workload_id=$2 AND status='active'"
-        ).bind(&tenant_id).bind(&agent_id)
+        ).bind(&tenant_id).bind(&workload_id)
          .execute(&mut *revoke).await.expect("stage workload suspension");
 
         // Use the exact authenticated connection whose leaf certificate is
