@@ -702,7 +702,7 @@ mod tests {
         // Use the exact authenticated connection whose leaf certificate is
         // registered in this fixture. A fresh helper connection would carry a
         // different ephemeral certificate and be rejected before reaching the
-        // certificate-row lock under test.
+        // issuer-row lock under test.
         let gate_pool = pool.clone();
         let gate = tokio::spawn(async move {
             PostgresExecutionRepository::new(gate_pool)
