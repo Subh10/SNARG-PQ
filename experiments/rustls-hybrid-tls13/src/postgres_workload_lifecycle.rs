@@ -233,15 +233,24 @@ impl PostgresWorkloadLifecycleRepository {
         let timestamp_set = timestamp_column
             .map(|column| format!(", {column} = clock_timestamp()"))
             .unwrap_or_default();
+        let (reason_set, row_version_parameter) = if entity == EntityKind::Issuer {
+            (String::new(), "$4")
+        } else {
+            (", reason_code = $4".to_owned(), "$5")
+        };
         let statement = format!(
-            "UPDATE aegis_authority.{} SET status = $3, reason_code = $4,              row_version = row_version + 1,              updated_at = GREATEST(clock_timestamp(), updated_at + interval '1 microsecond'){}              WHERE tenant_id = $1 AND {} = $2 AND row_version = $5 AND ({})              RETURNING status, row_version",
-            entity.table(), timestamp_set, entity.id_column(), predicate
+            "UPDATE aegis_authority.{} SET status = $3{} , row_version = row_version + 1, updated_at = GREATEST(clock_timestamp(), updated_at + interval '1 microsecond'){} WHERE tenant_id = $1 AND {} = $2 AND row_version = {} AND ({}) RETURNING status, row_version",
+            entity.table(), reason_set, timestamp_set, entity.id_column(),
+            row_version_parameter, predicate
         );
-        let updated: Option<(String, i64)> = sqlx::query_as(&statement)
+        let mut update = sqlx::query_as::<_, (String, i64)>(&statement)
             .bind(&context.tenant_id)
             .bind(id)
-            .bind(target)
-            .bind(reason)
+            .bind(target);
+        if entity != EntityKind::Issuer {
+            update = update.bind(reason);
+        }
+        let updated: Option<(String, i64)> = update
             .bind(expected_row_version)
             .fetch_optional(&mut *tx)
             .await?;
