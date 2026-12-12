@@ -40,12 +40,14 @@ INSERT INTO aegis_authority.workload_verifier_profiles (
 );
 SQL
 
-# Simulate an unsafe pre-existing owner role and inherited membership. Migration
-# 0008 must reconcile both rather than trusting a role-name collision.
+# Simulate an unsafe pre-existing owner role, a grantee, and an elevated role
+# membership held by the owner. Migration 0008 must remove both directions.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 CREATE ROLE aegis_verifier_profile_allocator_owner LOGIN SUPERUSER CREATEDB CREATEROLE REPLICATION BYPASSRLS INHERIT;
 CREATE ROLE aegis_allocator_owner_grantee NOLOGIN;
+CREATE ROLE aegis_allocator_owner_parent SUPERUSER NOLOGIN;
 GRANT aegis_verifier_profile_allocator_owner TO aegis_allocator_owner_grantee;
+GRANT aegis_allocator_owner_parent TO aegis_verifier_profile_allocator_owner;
 SQL
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 \
@@ -70,6 +72,10 @@ BEGIN
 
     IF EXISTS (SELECT 1 FROM pg_auth_members WHERE roleid = v_role_oid) THEN
         RAISE EXCEPTION 'allocator owner role is granted to another role';
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM pg_auth_members WHERE member = v_role_oid) THEN
+        RAISE EXCEPTION 'allocator owner role remains a member of another role';
     END IF;
 END;
 $allocator_role_test$;
