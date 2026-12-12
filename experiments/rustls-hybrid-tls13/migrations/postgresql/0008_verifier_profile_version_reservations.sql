@@ -380,13 +380,56 @@ CREATE POLICY tenant_isolation ON aegis_authority.workload_verifier_profile_rese
  
 -- SECURITY DEFINER routines are owned by a dedicated non-login, non-BYPASSRLS
 -- role. FORCE ROW LEVEL SECURITY therefore remains effective inside them.
-DO $$
+DO $
+DECLARE
+    v_role_oid oid;
+    v_member record;
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aegis_verifier_profile_allocator_owner') THEN
-        EXECUTE 'CREATE ROLE aegis_verifier_profile_allocator_owner NOLOGIN NOSUPERUSER NOBYPASSRLS';
+    SELECT oid INTO v_role_oid
+      FROM pg_roles
+     WHERE rolname = 'aegis_verifier_profile_allocator_owner';
+
+    IF v_role_oid IS NULL THEN
+        CREATE ROLE aegis_verifier_profile_allocator_owner
+            NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT;
+        SELECT oid INTO v_role_oid
+          FROM pg_roles
+         WHERE rolname = 'aegis_verifier_profile_allocator_owner';
+    ELSE
+        -- Reconcile pre-existing roles instead of trusting their attributes.
+        ALTER ROLE aegis_verifier_profile_allocator_owner
+            NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT;
+    END IF;
+
+    -- A login or another role must not inherit the object's-owner authority.
+    FOR v_member IN
+        SELECT member_role.rolname
+          FROM pg_auth_members membership
+          JOIN pg_roles member_role ON member_role.oid = membership.member
+         WHERE membership.roleid = v_role_oid
+    LOOP
+        EXECUTE format(
+            'REVOKE aegis_verifier_profile_allocator_owner FROM %I',
+            v_member.rolname
+        );
+    END LOOP;
+
+    IF EXISTS (
+        SELECT 1 FROM pg_roles
+         WHERE oid = v_role_oid
+           AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolinherit)
+    ) THEN
+        RAISE EXCEPTION 'allocator owner role has unsafe role attributes';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM pg_auth_members
+         WHERE roleid = v_role_oid
+    ) THEN
+        RAISE EXCEPTION 'allocator owner role is granted to another role';
     END IF;
 END;
-$$;
+$;
 
 GRANT USAGE, CREATE ON SCHEMA aegis_authority TO aegis_verifier_profile_allocator_owner;
 ALTER TABLE aegis_authority.workload_verifier_profile_counters
