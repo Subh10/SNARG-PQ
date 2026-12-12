@@ -1880,7 +1880,7 @@ mod tests {
         ).bind(&tenant_id).bind(&workload_id).bind(&subject_id)
          .execute(&mut *fixture).await.expect("insert workload");
         sqlx::query(
-            "INSERT INTO aegis_authority.tool_grants (tenant_id,certificate_id,workload_id,issuer_id,environment,dns_san,certificate_serial_hex,certificate_fingerprint,certificate_not_before,certificate_not_after,registration_not_before,registration_not_after,status,activated_at,created_by) VALUES ($1,$2,$3,$4,'prod','worker.prod.workloads.example','01',$5,clock_timestamp()-interval '1 hour',clock_timestamp()+interval '2 hours',clock_timestamp()-interval '1 hour',clock_timestamp()+interval '1 hour','active',clock_timestamp(),'test')"
+            "INSERT INTO aegis_authority.workload_certificates (tenant_id,certificate_id,workload_id,issuer_id,environment,dns_san,certificate_serial_hex,certificate_fingerprint,certificate_not_before,certificate_not_after,registration_not_before,registration_not_after,status,activated_at,created_by) VALUES ($1,$2,$3,$4,'prod','worker.prod.workloads.example','01',$5,clock_timestamp()-interval '1 hour',clock_timestamp()+interval '2 hours',clock_timestamp()-interval '1 hour',clock_timestamp()+interval '1 hour','active',clock_timestamp(),'test')"
         ).bind(&tenant_id).bind(&certificate_id).bind(&workload_id).bind(&issuer_id).bind(fingerprint)
          .execute(&mut *fixture).await.expect("insert certificate");
         sqlx::query(
@@ -1912,21 +1912,21 @@ mod tests {
         let claim = repo.claim_one(&tenant_id, "atomic-worker", 60).await
             .expect("claim intent").expect("one claim");
 
-        // Hold the exact tool grant grant row while its validity is shortened in an uncommitted transaction. The dispatch gate must
+        // Hold the exact tool grant row while its validity is shortened in an uncommitted transaction. The dispatch gate must
         // pass the unchanged workload identity lock, block on the grant FOR SHARE lock,
-        // then observe the committed revocation and refuse the leased -> dispatching transition.
+        // then observe the committed expiry and refuse the leased -> dispatching transition.
         let mut expire = pool.begin().await.expect("begin concurrent grant expiry");
         set_tenant(&mut expire, &tenant_id).await.expect("set grant-expiry tenant");
         let updated = sqlx::query(
             "UPDATE aegis_authority.tool_grants SET expires_at=clock_timestamp()-interval '1 second', updated_at=clock_timestamp() WHERE tenant_id=$1 AND agent_id=$2 AND grant_id=$3 AND revoked_at IS NULL"
         ).bind(&tenant_id).bind(&agent_id).bind(&grant_id)
          .execute(&mut *expire).await.expect("stage tool grant expiry");
-        assert_eq!(updated.rows_affected(), 1, "the exact active registration must be expired");
+        assert_eq!(updated.rows_affected(), 1, "the exact active grant must be expired");
 
         // Use the exact authenticated connection whose leaf certificate is
         // registered in this fixture. A fresh helper connection would carry a
         // different ephemeral certificate and be rejected before reaching the
-        // certificate-row lock under test.
+        // grant-row lock under test.
         let gate_pool = pool.clone();
         let gate = tokio::spawn(async move {
             PostgresExecutionRepository::new(gate_pool)
@@ -1937,17 +1937,17 @@ mod tests {
         let wait_for_lock = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
                 let waiting: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%aegis_authority.workload_certificates%' AND query LIKE '%FOR SHARE%')"
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%aegis_authority.tool_grants%' AND query LIKE '%FOR SHARE%')"
                 ).fetch_one(&pool).await.expect("inspect PostgreSQL lock wait");
                 if waiting { break; }
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         }).await;
-        assert!(wait_for_lock.is_ok(), "dispatch gate should wait on the workload tool grant expiry row lock");
+        assert!(wait_for_lock.is_ok(), "dispatch gate should wait on the tool grant expiry row lock");
 
         expire.commit().await.expect("commit grant expiry");
         assert!(matches!(gate.await.expect("join dispatch gate"), Ok(false)),
-            "dispatch must be denied after concurrent workload tool grant expiry commits");
+            "dispatch must be denied after concurrent tool grant expiry commits");
 
         let mut cleanup = pool.begin().await.expect("begin fixture cleanup");
         set_tenant(&mut cleanup, &tenant_id).await.expect("set cleanup tenant");
