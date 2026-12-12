@@ -386,7 +386,7 @@ mod tests {
         let fail_function = format!("aegis_authority.test_audit_fail_{suffix}");
         let fail_trigger = format!("workload_audit_fail_{suffix}");
         sqlx::query(&format!(
-            "CREATE FUNCTION {fail_function}() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'injected audit failure for atomicity test'; END; $"
+            "CREATE FUNCTION {fail_function}() RETURNS trigger LANGUAGE plpgsql AS $audit$ BEGIN RAISE EXCEPTION 'injected audit failure for atomicity test'; END; $audit$"
         )).execute(&pool).await.expect("create isolated audit failure trigger function");
         sqlx::query(&format!(
             "CREATE TRIGGER {fail_trigger} BEFORE INSERT ON aegis_authority.workload_identity_audit_events FOR EACH ROW WHEN (NEW.correlation_id = '{fail_correlation}') EXECUTE FUNCTION {fail_function}()"
