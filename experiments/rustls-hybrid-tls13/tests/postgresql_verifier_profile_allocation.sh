@@ -44,6 +44,30 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 \
   --file "${MIGRATIONS}/0008_verifier_profile_version_reservations.sql"
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+DO $
+DECLARE
+    v_role_oid oid;
+BEGIN
+    SELECT oid INTO v_role_oid
+      FROM pg_roles
+     WHERE rolname = 'aegis_verifier_profile_allocator_owner';
+
+    IF v_role_oid IS NULL OR EXISTS (
+        SELECT 1 FROM pg_roles
+         WHERE oid = v_role_oid
+           AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolinherit)
+    ) THEN
+        RAISE EXCEPTION 'allocator owner role attributes are not hardened';
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM pg_auth_members WHERE roleid = v_role_oid) THEN
+        RAISE EXCEPTION 'allocator owner role is granted to another role';
+    END IF;
+END;
+$;
+SQL
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 CREATE ROLE aegis_allocator_test NOLOGIN;
 GRANT USAGE ON SCHEMA aegis_authority TO aegis_allocator_test;
 GRANT SELECT ON
