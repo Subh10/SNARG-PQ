@@ -52,7 +52,7 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 \
   --file "${MIGRATIONS}/0008_verifier_profile_version_reservations.sql"
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-DO $
+DO $allocator_role_test$
 DECLARE
     v_role_oid oid;
 BEGIN
@@ -72,7 +72,7 @@ BEGIN
         RAISE EXCEPTION 'allocator owner role is granted to another role';
     END IF;
 END;
-$;
+$allocator_role_test$;
 SQL
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
