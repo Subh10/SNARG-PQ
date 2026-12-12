@@ -1350,7 +1350,7 @@ mod tests {
 
 
     #[tokio::test]
-    async fn concurrent_workload_certificate_revocation_wins_before_dispatch_linearization() {
+    async fn concurrent_workload_issuer_revocation_wins_before_dispatch_linearization() {
         let Some(pool) = pool().await else { return };
         let (raw_connection, client_der) =
             crate::workload_identity_repository::tests::authenticated_hybrid_peer();
@@ -1455,15 +1455,15 @@ mod tests {
         let claim = repo.claim_one(&tenant_id, "atomic-worker", 60).await
             .expect("claim intent").expect("one claim");
 
-        // Hold the exact workload certificate row in an uncommitted revocation. The dispatch gate must
-        // pass the unchanged workload identity lock, block on the certificate FOR SHARE lock,
+        // Hold the exact trust issuer row in an uncommitted revocation. The dispatch gate must
+        // pass the unchanged workload identity lock, block on the issuer FOR SHARE lock,
         // then observe the committed revocation and refuse the leased -> dispatching transition.
         let mut revoke = pool.begin().await.expect("begin concurrent revocation");
         set_tenant(&mut revoke, &tenant_id).await.expect("set revocation tenant");
         sqlx::query(
-            "UPDATE aegis_authority.workload_certificates SET status='revoked', revoked_at=clock_timestamp(), updated_at=clock_timestamp() WHERE tenant_id=$1 AND certificate_id=$2 AND status='active'"
+            "UPDATE aegis_authority.workload_trust_issuers SET status='revoked', updated_at=clock_timestamp(), row_version=row_version+1 WHERE tenant_id=$1 AND issuer_id=$2 AND environment='prod' AND status='active'"
         ).bind(&tenant_id).bind(&certificate_id)
-         .execute(&mut *revoke).await.expect("stage workload certificate revocation");
+         .execute(&mut *revoke).await.expect("stage trust issuer revocation");
 
         // Use the exact authenticated connection whose leaf certificate is
         // registered in this fixture. A fresh helper connection would carry a
@@ -1479,17 +1479,17 @@ mod tests {
         let wait_for_lock = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
                 let waiting: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%aegis_authority.workload_certificates%' AND query LIKE '%FOR SHARE%')"
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%aegis_authority.workload_trust_issuers%' AND query LIKE '%FOR SHARE%')"
                 ).fetch_one(&pool).await.expect("inspect PostgreSQL lock wait");
                 if waiting { break; }
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         }).await;
-        assert!(wait_for_lock.is_ok(), "dispatch gate should wait on the workload certificate revocation row lock");
+        assert!(wait_for_lock.is_ok(), "dispatch gate should wait on the trust issuer revocation row lock");
 
         revoke.commit().await.expect("commit revocation");
         assert!(matches!(gate.await.expect("join dispatch gate"), Ok(false)),
-            "dispatch must be denied after concurrent workload certificate revocation commits");
+            "dispatch must be denied after concurrent trust issuer revocation commits");
 
         let mut cleanup = pool.begin().await.expect("begin fixture cleanup");
         set_tenant(&mut cleanup, &tenant_id).await.expect("set cleanup tenant");
