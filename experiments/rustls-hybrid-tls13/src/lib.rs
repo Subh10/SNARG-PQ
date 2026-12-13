@@ -15,6 +15,9 @@ pub mod tool_execution;
 pub mod workload_identity_repository;
 
 #[cfg(test)]
+mod verifier_authenticated_trust_domain_tests;
+
+#[cfg(test)]
 mod tests {
     use std::{
         env, fs,
