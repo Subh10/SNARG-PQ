@@ -170,7 +170,7 @@ impl PostgresExecutionRepository {
         Ok(result)
     }
 
-    /// Atomically claims one pending/expired pre-dispatch intent for this tenant.
+    /// Atomically claims one pending/expired pre-dispatch intent for the authenticated service subject tenant.
     /// The monotonically increasing token fences stale database writers.
     pub(crate) async fn claim_one(
         &self,
@@ -223,7 +223,7 @@ impl PostgresExecutionRepository {
         if principal.principal_type != "service"
             || principal.tenant_id.trim().is_empty()
             || principal.subject_id.trim().is_empty()
-            || claim.lease_owner != principal.subject_id
+            || claim.lease_owner.as_str() != principal.subject_id.as_str()
             || !(1..=300).contains(&lease_seconds)
         {
             return Ok(false);
@@ -2613,7 +2613,20 @@ mod tests {
             .expect("one pending intent");
         assert_eq!(claim.execution_id, first.execution_id);
         assert_eq!(claim.fencing_token, 1);
+        assert_eq!(claim.lease_owner, principal.subject_id);
         assert!(repo.renew_lease(&principal, &claim, 45).await.expect("renew active lease"));
+
+        let other_worker = VerifiedExecutionPrincipal::from_verified_context(
+            tenant.clone(), "service".into(), "service:other-worker".into(),
+        ).expect("other worker principal");
+        assert!(!repo.renew_lease(&other_worker, &claim, 45).await
+            .expect("different authenticated worker cannot renew lease"));
+
+        let human_principal = VerifiedExecutionPrincipal::from_verified_context(
+            tenant.clone(), "human".into(), "human:operator".into(),
+        ).expect("human principal");
+        assert!(repo.claim_one(&human_principal, 30).await.is_err(),
+            "only service principals may claim worker leases");
         let stale_owner = ClaimedExecution {
             execution_id: claim.execution_id,
             fencing_token: claim.fencing_token,
