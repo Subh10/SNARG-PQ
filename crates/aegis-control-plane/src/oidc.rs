@@ -70,9 +70,18 @@ impl OidcVerifier {
 
         let claims = decode::<OidcClaims>(token, &key, &validation)
             .map_err(|_| OidcVerificationError::InvalidToken)?.claims;
+        let audience_matches = match &claims.audience {
+            serde_json::Value::String(value) => value == &self.audience,
+            serde_json::Value::Array(values) => values.iter().any(|value| value.as_str() == Some(&self.audience)),
+            _ => false,
+        };
+        let multiple_audiences = matches!(&claims.audience, serde_json::Value::Array(values) if values.len() > 1);
         if claims.issuer != self.issuer
             || claims.subject.trim().is_empty()
             || claims.nonce != expected_nonce
+            || claims.exp == 0
+            || !audience_matches
+            || (multiple_audiences && claims.azp.as_deref() != Some(self.audience.as_str()))
         {
             return Err(OidcVerificationError::InvalidClaims);
         }
@@ -89,6 +98,11 @@ struct OidcClaims {
     #[serde(rename = "sub")]
     subject: String,
     nonce: String,
+    exp: u64,
+    #[serde(rename = "aud")]
+    audience: serde_json::Value,
+    #[serde(default)]
+    azp: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,7 +137,7 @@ mod tests {
     use super::*;
 
     const JWKS: &str =
-        r#"{"keys":[{"kty":"RSA","kid":"known","n":"AQ","e":"AQ"}]}"#;
+        r#"{ "keys": [{ "kty": "RSA", "kid": "known", "n": "AQ", "e": "AQ" }] }"#;
 
     #[test]
     fn rejects_empty_issuer_or_audience() {
@@ -144,7 +158,7 @@ mod tests {
             Err(OidcVerificationError::InvalidJwks)
         ));
         assert!(matches!(
-            OidcVerifier::new("https://issuer.example", "client", r#"{"keys":[]}"#),
+            OidcVerifier::new("https://issuer.example", "client", r#"{ "keys": [] }"#),
             Err(OidcVerificationError::InvalidJwks)
         ));
     }
