@@ -1,6 +1,6 @@
 # Trust lifecycle concurrency milestone
 
-Status: **partially implemented; initial PostgreSQL lifecycle suite and exact-head CI passed; further concurrency, rollback, and independent review remain**. This document distinguishes existing PostgreSQL dispatch-gate tests from the additional authorized lifecycle work.
+Status: **initial implementation and PostgreSQL acceptance tests pass on exact PR head `0da6ab9dee521fefe3a4ec4802b0dca6427b7dfe`; broader lifecycle review and independent security review remain**. This document distinguishes existing dispatch-gate tests from newly added authorized lifecycle operations and their concurrency evidence.
 
 ## Scope
 
@@ -16,66 +16,71 @@ The baseline already contains PostgreSQL concurrency tests in `experiments/rustl
 - `concurrent_workload_issuer_revocation_wins_before_dispatch_linearization` exercises issuer revocation.
 - The suite also contains corresponding dispatch-denial tests for other authority rows, including grants, invocation bindings, and agent state.
 
-These are useful database-gate tests. They stage direct SQL mutations as test fixtures; they do **not** prove that authorized issuer/workload/certificate lifecycle APIs exist. The dispatch-wins-first serialization case is not yet demonstrated by a deterministic pause inside the dispatch transaction.
+These are useful database-gate tests. They stage direct SQL mutations as test fixtures; they do **not** prove that authorized issuer/workload/certificate lifecycle APIs exist. PR #113 adds an authorized issuer lifecycle API to a dispatch-first race test.
 
-## Remaining deterministic race coverage
+## Concurrency evidence
 
-Use PostgreSQL transactions and explicit lock/coordination barriers. Do not use timing sleeps as the synchronization mechanism.
+Use PostgreSQL transactions and explicit lock/coordination barriers rather than timing sleeps as the synchronization mechanism.
 
-### Dispatch obtains the profile lock first
+### Revocation obtains the relevant lock first
 
-Add a test-only synchronization seam at the transaction boundary (not a production request-controlled hook):
+The baseline includes revocation-wins dispatch-gate tests for verifier profile, issuer, workload, and certificate. They verify that dispatch is denied when the revocation/disablement commits before dispatch authorization linearizes.
 
-1. Start authenticated dispatch and pause after it has acquired the verifier-profile and other authorization-row locks, before committing the `dispatching` transition.
-2. Start profile revocation and prove it is blocked on the profile row.
-3. Allow dispatch to commit, then allow revocation to proceed.
-4. Assert the serialization outcome: dispatch was authorized before revocation committed; revocation applies to subsequent dispatch authorizations. It does not cancel an already-authorized dispatch.
+### Dispatch obtains the issuer lock first
 
-The seam must be compiled only for tests and must not alter production lock order or transaction behavior.
+PR #113 adds `concurrent_workload_issuer_revocation_waits_for_dispatch_linearization`. It holds the later execution-intent row as a deterministic barrier, starts authenticated dispatch, verifies dispatch is waiting on that row after acquiring earlier authorization locks, and then starts authorized issuer revocation. The test verifies revocation is blocked behind dispatch's issuer `FOR SHARE` lock; releasing the intent barrier allows dispatch to commit first, after which the authorized revocation commits.
+
+This demonstrates issuer-level dispatch-first serialization. It does **not** yet demonstrate the dispatch-first ordering for verifier-profile revocation or every lifecycle entity.
 
 ## Authorized lifecycle API requirements
 
-Implement trusted, server-authorized lifecycle operations for:
+PR #113 introduces trusted, server-authorized lifecycle operations for:
 - trust issuers: activate, disable, revoke;
 - workload identities: activate, disable, revoke;
-- workload certificates: activate, disable, revoke, with any re-enable path explicitly justified and constrained.
+- workload certificates: activate, disable, revoke.
 
-Each operation must use a private-field, trusted server-constructed authorization context; tenant-scoped transaction context; expected row-version checks; explicit one-way transition rules; and an append-only audit event in the same transaction. Cross-tenant operations must fail closed. Lifecycle writers touching multiple entities must use a lock order compatible with dispatch: verifier profile → issuer → workload → certificate → agent → invocation binding → grant → execution intent.
+Each operation uses a private-field, trusted server-constructed authorization context; tenant-scoped transaction context; expected row-version checks; explicit one-way transition rules; and an append-only audit event in the same transaction. Cross-tenant operations fail closed. The API currently handles one entity per transaction; multi-entity lifecycle orchestration and its lock order need further review.
 
-Do not treat the existing status columns and audit-event type constraints as a substitute for authorized lifecycle APIs.
+The initial API does not permit reactivation from disabled or revoked states. Certificate activation records the schema's `activated_at` timestamp. Issuer-specific schema fields are handled separately from workload/certificate fields.
+
+## Audit atomicity
+
+PR #113 adds a PostgreSQL integration test that installs a test-only trigger to inject an audit insert failure during an authorized issuer activation. The lifecycle call fails and the issuer remains pending at its original row version, demonstrating that the entity update rolls back with the audit insert. The expected injected database error appears in the successful test log.
 
 ## Provider boundary assertions
 
-Denied dispatch must leave the intent `leased`, create no provider-attempt record, and invoke no provider transport. The current dispatch gate ends at the durable `dispatching` transition; it does not itself execute provider I/O. Tests should verify the database state and provider-attempt ledger without implying that an external provider was called.
+Denied dispatch should leave the intent `leased`, create no provider-attempt record, and invoke no provider transport. The dispatch gate ends at the durable `dispatching` transition; it does not itself execute provider I/O. A complete denied-dispatch/provider-ledger assertion remains outstanding. No external provider call is implied by these tests.
 
 ## Acceptance evidence
 
 - PostgreSQL integration tests, not mocks alone.
-- Explicit barriers/locks for both race orderings.
+- Explicit lock/barrier coverage for revocation-first races and issuer dispatch-first serialization.
 - Exact-head CI results.
-- Assertions for intent state, audit events, provider-attempt ledger, and transport invocation counter where a transport boundary is under test.
+- Assertions for lifecycle state, row versions, and audit atomicity.
+- Further tests should cover denied-dispatch intent state, provider-attempt ledger, and transport invocation counter where a transport boundary is under test.
 - No production PKI, deployment, cryptographic certification, or external provider operation is implied.
 
 ## Checklist
 
 - [x] Revocation-wins profile race exists in baseline PostgreSQL tests.
 - [x] Revocation-wins issuer, workload, and certificate dispatch-gate tests exist in baseline PostgreSQL tests.
-- [ ] Add deterministic dispatch-wins profile race.
-- [x] Add an initial authorized lifecycle repository for issuer, workload, and certificate activate/disable/revoke operations (`postgres_workload_lifecycle.rs`).
-- [x] Add an initial PostgreSQL integration test for authorized activation, action denial, tenant isolation, row versions, one-way transitions, certificate activation timestamp, and successful-transition audit counts.
-- [x] Expand PostgreSQL lifecycle tests to cover disable/revoke for all entity types and a same-row concurrent-writer race with expected-row-version conflict.
-- [ ] Add explicit audit rollback atomicity coverage.
+- [x] Add an authorized issuer dispatch-first / revocation-second serialization test.
+- [x] Add an authorized lifecycle repository for issuer, workload, and certificate activate/disable/revoke operations (`postgres_workload_lifecycle.rs`).
+- [x] Cover action-specific denial, cross-tenant denial, row versions, one-way transitions, certificate activation timestamp, and successful-transition audit counts.
+- [x] Cover disable/revoke transitions for all entity types and a same-row concurrent-writer race with expected-row-version conflict.
+- [x] Add explicit audit rollback atomicity coverage.
 - [x] Correct certificate activation to set the schema's `activated_at` timestamp.
-- [ ] Review lifecycle state transitions and issuer/certificate schema-specific behavior.
-- [ ] Add cross-entity lifecycle API / dispatch serialization tests.
-- [ ] Assert denied dispatch creates no provider-attempt row.
+- [ ] Complete a broader review of lifecycle state transitions and issuer/certificate schema-specific behavior.
+- [ ] Add verifier-profile dispatch-first serialization and broaden cross-entity lifecycle API / dispatch race coverage.
+- [ ] Assert denied dispatch creates no provider-attempt row and invokes no provider transport.
 - [x] Add explicit CI invocations for verifier-profile and workload lifecycle PostgreSQL test modules.
-- [x] Run PostgreSQL lifecycle integration tests and required CI on exact PR head `0035eaa8ce81b90a5f3447cb43f0be889debce05` (all seven workflow runs succeeded; lifecycle test module reported 4/4 passing). Re-run on every subsequent code change.
+- [x] Run all seven required workflow runs successfully on exact PR head `0da6ab9dee521fefe3a4ec4802b0dca6427b7dfe`; the PostgreSQL lifecycle, audit rollback, and dispatch-first issuer race tests passed in the Rustls hybrid TLS 1.3 workflow.
 - [ ] Complete independent security review before merge.
-
 
 ## Implementation update (PR #113)
 
-An initial `PostgresWorkloadLifecycleRepository` exposes action-specific issuer, workload, and certificate lifecycle methods. It uses a private-field trusted context with per-action authorization, transaction-local tenant context, expected row-version checks, closed internal SQL identifiers/predicates, and an append-only audit event in the same transaction. Certificate activation now records `activated_at`.
+`PostgresWorkloadLifecycleRepository` exposes action-specific issuer, workload, and certificate lifecycle methods. It uses a private-field trusted context with per-action authorization, transaction-local tenant context, expected row-version checks, closed internal SQL identifiers/predicates, and an append-only audit event in the same transaction.
 
-A PostgreSQL-backed test covers activation of all three entity types, action-specific denial, cross-tenant denial, one-way workload transitions, certificate activation timestamp, disable/revoke transitions for all entity types, a same-row concurrent issuer-writer race, row-version progression, and successful-transition audit counts. The workflow invokes both verifier-profile and workload lifecycle test modules explicitly. On exact head `0035eaa8ce81b90a5f3447cb43f0be889debce05`, all seven workflow runs succeeded and the workload lifecycle module reported 4/4 tests passing. A follow-up change extends this coverage with the additional transition and concurrency assertions; those new assertions require fresh exact-head CI. Explicit audit rollback atomicity and both deterministic dispatch/revocation race orderings remain outstanding. Keep the PR draft and unmerged. This work does not establish production PKI operations or deployment readiness.
+The PostgreSQL-backed suite covers activation of all three entity types, action-specific denial, cross-tenant denial, one-way transitions, certificate activation timestamp, disable/revoke transitions for all entity types, same-row concurrent issuer-writer conflict, row-version progression, successful-transition audit counts, audit-failure rollback, and issuer dispatch-first serialization. All seven GitHub Actions workflows passed on exact head `0da6ab9dee521fefe3a4ec4802b0dca6427b7dfe`.
+
+Keep PR #113 draft and unmerged pending broader review. This work does not establish production PKI operations, production deployment readiness, or independent security assurance.
