@@ -6,6 +6,7 @@
 
 pub mod jwks;
 pub mod oidc;
+pub mod saas_inventory;
 pub mod tenant_session;
 
 use std::{fmt, net::SocketAddr, time::Duration};
