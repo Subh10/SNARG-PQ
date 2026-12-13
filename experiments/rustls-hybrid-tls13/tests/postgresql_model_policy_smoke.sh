@@ -25,7 +25,7 @@ INSERT INTO aegis_authority.agent_model_policy_revisions (
 ) VALUES (
  'tenant-a', 'policy-a', 1, 1,
  '{"allowed_models":["model-artifact:sha256:abc"],"data_egress":"private","tool_capabilities":["saas.inventory:list"]}'::jsonb,
- decode(repeat('ab', 32), 'hex'), 'draft', 'human:policy-owner'
+ public.digest(convert_to('{"allowed_models":["model-artifact:sha256:abc"],"data_egress":"private","tool_capabilities":["saas.inventory:list"]}'::jsonb::text, 'UTF8'), 'sha256'), 'draft', 'human:policy-owner'
 );
 
 UPDATE aegis_authority.agent_model_policy_revisions
@@ -52,6 +52,21 @@ INSERT INTO aegis_authority.agent_model_policy_audit_events (
 );
 SQL
 
+# A digest that does not match the canonical JSONB document is rejected by the database.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO aegis_authority.agent_model_policy_revisions (
+ tenant_id, policy_id, policy_version, schema_version, policy_document,
+ policy_digest, status, created_by
+) VALUES (
+ 'tenant-a', 'policy-a', 99, 1, '{"allowed_models":["model-artifact:untrusted"]}'::jsonb,
+ decode(repeat('00', 32), 'hex'), 'draft', 'human:policy-owner'
+);
+SQL
+then
+  echo "ERROR: model policy revision accepted a digest that does not match its document" >&2
+  exit 1
+fi
+
 # A binding cannot reference an unpublished revision.
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO aegis_authority.agent_model_policy_revisions (
@@ -59,7 +74,7 @@ INSERT INTO aegis_authority.agent_model_policy_revisions (
  policy_digest, status, created_by
 ) VALUES (
  'tenant-a', 'policy-a', 2, 1, '{"allowed_models":[]}'::jsonb,
- decode(repeat('ef', 32), 'hex'), 'draft', 'human:policy-owner'
+ public.digest(convert_to('{"allowed_models":[]}'::jsonb::text, 'UTF8'), 'sha256'), 'draft', 'human:policy-owner'
 );
 INSERT INTO aegis_authority.agent_model_policy_bindings (
  tenant_id, agent_id, binding_id, policy_id, policy_version, environment,
