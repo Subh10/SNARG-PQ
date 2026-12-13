@@ -54,8 +54,17 @@ pub struct NewExecutionIntent {
     pub operation_id: String,
     pub resource_id: String,
     pub idempotency_key: String,
-    /// SHA-256 over versioned canonical semantic request bytes.
+    /// SHA-256 over versioned canonical semantic request bytes, including policy context.
     pub request_digest: [u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
+    /// Exact selected model artifact identifier; never inferred from model output.
+    pub model_artifact_id: String,
+    /// Explicit data-egress classification supplied by the trusted caller.
+    pub data_egress_classification: String,
+    /// Exact tool capability required by this execution.
+    pub required_tool_capability: String,
     /// Validated, secret-free semantic intent. Never pass raw model output.
     pub intent: serde_json::Value,
 }
@@ -105,6 +114,11 @@ impl PostgresExecutionRepository {
             || request.operation_id.trim().is_empty()
             || request.resource_id.trim().is_empty()
             || !(22..=200).contains(&request.idempotency_key.len())
+            || request.model_artifact_id.trim().is_empty()
+            || request.model_artifact_id.len() > 512
+            || !matches!(request.data_egress_classification.as_str(), "private" | "approved" | "public")
+            || request.required_tool_capability.trim().is_empty()
+            || request.required_tool_capability.len() > 256
             || !request.intent.is_object()
             || request.intent.get("resource").and_then(serde_json::Value::as_str) != Some(request.resource_id.as_str())
         {
@@ -143,12 +157,14 @@ impl PostgresExecutionRepository {
         let grant_version = grant_version.expect("checked above");
         let proposed_id = Uuid::new_v4();
         let inserted: Option<Uuid> = sqlx::query_scalar(
-            "INSERT INTO aegis_authority.tool_execution_intents (tenant_id, execution_id, agent_id, grant_id, grant_version, principal_type, principal_subject_id, operation_id, idempotency_key, request_digest, intent, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending') ON CONFLICT (tenant_id, principal_type, principal_subject_id, operation_id, idempotency_key) DO NOTHING RETURNING execution_id"
+            "INSERT INTO aegis_authority.tool_execution_intents (tenant_id, execution_id, agent_id, grant_id, grant_version, principal_type, principal_subject_id, operation_id, idempotency_key, request_digest, model_artifact_id, data_egress_classification, required_tool_capability, intent, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'pending') ON CONFLICT (tenant_id, principal_type, principal_subject_id, operation_id, idempotency_key) DO NOTHING RETURNING execution_id"
         )
         .bind(&principal.tenant_id).bind(proposed_id).bind(&request.agent_id)
         .bind(&request.grant_id).bind(grant_version).bind(&principal.principal_type)
         .bind(&principal.subject_id).bind(&request.operation_id).bind(&request.idempotency_key)
-        .bind(request.request_digest.as_slice()).bind(&request.intent)
+        .bind(request.request_digest.as_slice()).bind(&request.model_artifact_id)
+        .bind(&request.data_egress_classification).bind(&request.required_tool_capability)
+        .bind(&request.intent)
         .fetch_optional(&mut *tx).await?;
 
         let result = if let Some(execution_id) = inserted {
@@ -699,6 +715,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -852,6 +871,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -1005,6 +1027,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -1158,6 +1183,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -1311,6 +1339,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -1465,6 +1496,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -1619,6 +1653,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -1773,6 +1810,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -1925,6 +1965,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -2077,6 +2120,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -2262,6 +2308,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -2448,6 +2497,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -2601,6 +2653,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -2754,6 +2809,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -2978,7 +3036,10 @@ mod tests {
         let request = NewExecutionIntent {
             agent_id: agent.clone(), grant_id: grant, operation_id: "list".into(),
             resource_id: "app:crm".into(), idempotency_key: format!("idem-key-{suffix}"),
-            request_digest: [7u8; 32], intent: serde_json::json!({"resource":"app:crm"}),
+            request_digest: [7u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(), intent: serde_json::json!({"resource":"app:crm"}),
         };
         let first = repo.create_intent(&principal, &request).await.expect("create intent");
         assert!(!first.already_existed);
