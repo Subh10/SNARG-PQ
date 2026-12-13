@@ -113,7 +113,7 @@ pub async fn insert_evidence_record(
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
                  to_timestamp($9::double precision / 1000.0), $10)",
     )
-    .bind(session.context().tenant_id())
+    .bind(&tenant_id)
     .bind(&evidence.evidence_id)
     .bind(i16::try_from(evidence.schema_version).map_err(|_| SecurityStoreError::InvalidContract)?)
     .bind(&evidence.event_id)
