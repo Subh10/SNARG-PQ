@@ -48,7 +48,7 @@ pub struct WorkloadTlsAcceptor {
 }
 
 impl WorkloadTlsAcceptor {
-    pub fn new(
+    pub(crate) fn new(
         profile_id: String,
         profile_version: u64,
         tenant_id: String,
