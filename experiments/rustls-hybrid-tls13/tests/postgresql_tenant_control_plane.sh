@@ -130,6 +130,7 @@ $$;
 SQL
 
 
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 -- Security event/evidence persistence is tenant-scoped and append-only.
 SELECT set_config('aegis.tenant_id', 'tenant-a', false);
 INSERT INTO aegis_control_plane.connector_installations
@@ -147,7 +148,7 @@ VALUES ('tenant-a', 'evidence-a', 1, 'security-event-a', 'test-edr',
         'record-a', repeat('a', 64), 'application/json', clock_timestamp(), 'test-1');
 
 SET ROLE aegis_control_plane_runtime;
-DO $
+DO $$
 DECLARE event_count integer;
 DECLARE evidence_count integer;
 BEGIN
@@ -157,11 +158,11 @@ BEGIN
         RAISE EXCEPTION 'tenant A expected one event/evidence row; got %/%', event_count, evidence_count;
     END IF;
 END;
-$;
+$$;
 RESET ROLE;
 
 -- RLS must reject a write that names a different tenant than the session.
-DO $
+DO $$
 BEGIN
     BEGIN
         INSERT INTO aegis_control_plane.security_events
@@ -174,10 +175,10 @@ BEGIN
         NULL;
     END;
 END;
-$;
+$$;
 
--- The composite foreign key rejects evidence linked to another tenant's event.
-DO $
+-- The composite foreign key rejects evidence without an event in the same tenant.
+DO $$
 BEGIN
     BEGIN
         INSERT INTO aegis_control_plane.security_evidence
@@ -190,10 +191,10 @@ BEGIN
         NULL;
     END;
 END;
-$;
+$$;
 
 -- Ordinary UPDATE and DELETE are blocked by append-only triggers.
-DO $
+DO $$
 BEGIN
     BEGIN
         UPDATE aegis_control_plane.security_events
@@ -211,5 +212,7 @@ BEGIN
         NULL;
     END;
 END;
-$;
-\necho "Tenant control-plane and security event/evidence migration contract checks passed."
+$$;
+SQL
+
+echo "Tenant control-plane and security event/evidence migration contract checks passed."
