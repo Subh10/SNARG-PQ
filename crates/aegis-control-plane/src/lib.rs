@@ -1,3 +1,5 @@
+pub mod tenant_session;
+
 //! Initial control-plane configuration and PostgreSQL runtime boundary.
 //!
 //! This crate does not implement HTTP routing, authentication, OIDC verification,
