@@ -34,7 +34,9 @@ impl fmt::Display for ConfigError {
             Self::MissingDatabaseUrl => "DATABASE_URL is required",
             Self::InvalidDatabaseUrl => "DATABASE_URL must use postgres:// or postgresql://",
             Self::InvalidBindAddress => "AEGIS_BIND_ADDR must be a valid socket address",
-            Self::InvalidServiceName => "AEGIS_SERVICE_NAME must be non-empty and contain no control characters",
+            Self::InvalidServiceName => {
+                "AEGIS_SERVICE_NAME must be non-empty and contain no control characters"
+            }
         })
     }
 }
@@ -59,9 +61,12 @@ impl ControlPlaneConfig {
                 _ => {}
             }
         }
-        let database_url = database_url.filter(|v| !v.trim().is_empty())
+        let database_url = database_url
+            .filter(|v| !v.trim().is_empty())
             .ok_or(ConfigError::MissingDatabaseUrl)?;
-        if !(database_url.starts_with("postgres://") || database_url.starts_with("postgresql://")) {
+        if !(database_url.starts_with("postgres://")
+            || database_url.starts_with("postgresql://"))
+        {
             return Err(ConfigError::InvalidDatabaseUrl);
         }
         let bind_addr = match bind_addr {
@@ -72,12 +77,24 @@ impl ControlPlaneConfig {
         if service_name.trim().is_empty() || service_name.chars().any(char::is_control) {
             return Err(ConfigError::InvalidServiceName);
         }
-        Ok(Self { database_url, bind_addr, service_name })
+        Ok(Self {
+            database_url,
+            bind_addr,
+            service_name,
+        })
     }
 
-    pub fn database_url(&self) -> &str { &self.database_url }
-    pub fn bind_addr(&self) -> SocketAddr { self.bind_addr }
-    pub fn service_name(&self) -> &str { &self.service_name }
+    pub fn database_url(&self) -> &str {
+        &self.database_url
+    }
+
+    pub fn bind_addr(&self) -> SocketAddr {
+        self.bind_addr
+    }
+
+    pub fn service_name(&self) -> &str {
+        &self.service_name
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,14 +127,35 @@ mod tests {
 
     #[test]
     fn rejects_missing_or_non_postgres_database_url() {
-        assert_eq!(ControlPlaneConfig::from_pairs(Vec::<(&str, &str)>::new()).unwrap_err(), ConfigError::MissingDatabaseUrl);
-        assert_eq!(ControlPlaneConfig::from_pairs([("DATABASE_URL", "mysql://localhost/db")]).unwrap_err(), ConfigError::InvalidDatabaseUrl);
+        assert_eq!(
+            ControlPlaneConfig::from_pairs(Vec::<(&str, &str)>::new()).unwrap_err(),
+            ConfigError::MissingDatabaseUrl
+        );
+        assert_eq!(
+            ControlPlaneConfig::from_pairs([("DATABASE_URL", "mysql://localhost/db")])
+                .unwrap_err(),
+            ConfigError::InvalidDatabaseUrl
+        );
     }
 
     #[test]
     fn rejects_invalid_bind_address_and_service_name() {
-        assert_eq!(ControlPlaneConfig::from_pairs([("DATABASE_URL", "postgres://localhost/db"), ("AEGIS_BIND_ADDR", "bad")]).unwrap_err(), ConfigError::InvalidBindAddress);
-        assert_eq!(ControlPlaneConfig::from_pairs([("DATABASE_URL", "postgres://localhost/db"), ("AEGIS_SERVICE_NAME", "bad\nname")]).unwrap_err(), ConfigError::InvalidServiceName);
+        assert_eq!(
+            ControlPlaneConfig::from_pairs([
+                ("DATABASE_URL", "postgres://localhost/db"),
+                ("AEGIS_BIND_ADDR", "bad")
+            ])
+            .unwrap_err(),
+            ConfigError::InvalidBindAddress
+        );
+        assert_eq!(
+            ControlPlaneConfig::from_pairs([
+                ("DATABASE_URL", "postgres://localhost/db"),
+                ("AEGIS_SERVICE_NAME", "bad\nname")
+            ])
+            .unwrap_err(),
+            ConfigError::InvalidServiceName
+        );
     }
 
     #[test]
@@ -130,10 +168,32 @@ mod tests {
 
     #[test]
     fn readiness_requires_every_dependency() {
-        let ready = Readiness { configuration_valid: true, database_available: true, migrations_current: true };
+        let ready = Readiness {
+            configuration_valid: true,
+            database_available: true,
+            migrations_current: true,
+        };
         assert!(ready.is_ready());
-        assert!(!Readiness { database_available: false, ..ready }.is_ready());
-        assert!(!Readiness { migrations_current: false, ..ready }.is_ready());
-        assert!(!Readiness { configuration_valid: false, ..ready }.is_ready());
+        assert!(
+            !Readiness {
+                database_available: false,
+                ..ready
+            }
+            .is_ready()
+        );
+        assert!(
+            !Readiness {
+                migrations_current: false,
+                ..ready
+            }
+            .is_ready()
+        );
+        assert!(
+            !Readiness {
+                configuration_valid: false,
+                ..ready
+            }
+            .is_ready()
+        );
     }
 }
