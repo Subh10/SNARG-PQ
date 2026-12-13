@@ -174,15 +174,20 @@ impl PostgresExecutionRepository {
     /// The monotonically increasing token fences stale database writers.
     pub(crate) async fn claim_one(
         &self,
-        tenant_id: &str,
-        worker_id: &str,
+        principal: &VerifiedExecutionPrincipal,
         lease_seconds: i64,
     ) -> Result<Option<ClaimedExecution>, sqlx::Error> {
-        if tenant_id.trim().is_empty() || worker_id.trim().is_empty()
+        // The worker identity is the authenticated service subject. Callers
+        // cannot choose a tenant or a different lease owner independently.
+        if principal.principal_type != "service"
+            || principal.tenant_id.trim().is_empty()
+            || principal.subject_id.trim().is_empty()
             || !(1..=300).contains(&lease_seconds)
         {
-            return Err(sqlx::Error::Protocol("invalid lease claim parameters".into()));
+            return Err(sqlx::Error::Protocol("invalid verified worker lease context".into()));
         }
+        let tenant_id = principal.tenant_id.as_str();
+        let worker_id = principal.subject_id.as_str();
         let mut tx = self.pool.begin().await?;
         set_tenant(&mut tx, tenant_id).await?;
         let claimed: Option<(Uuid, i64)> = sqlx::query_as(
@@ -209,15 +214,21 @@ impl PostgresExecutionRepository {
     /// An expired lease cannot be resurrected by its former worker.
     pub(crate) async fn renew_lease(
         &self,
-        tenant_id: &str,
+        principal: &VerifiedExecutionPrincipal,
         claim: &ClaimedExecution,
         lease_seconds: i64,
     ) -> Result<bool, sqlx::Error> {
-        if tenant_id.trim().is_empty() || claim.lease_owner.trim().is_empty()
+        // A lease can only be renewed by the same authenticated service
+        // subject that owns it. Reject mismatches before opening a transaction.
+        if principal.principal_type != "service"
+            || principal.tenant_id.trim().is_empty()
+            || principal.subject_id.trim().is_empty()
+            || claim.lease_owner != principal.subject_id
             || !(1..=300).contains(&lease_seconds)
         {
-            return Err(sqlx::Error::Protocol("invalid lease renewal parameters".into()));
+            return Ok(false);
         }
+        let tenant_id = principal.tenant_id.as_str();
         let mut tx = self.pool.begin().await?;
         set_tenant(&mut tx, tenant_id).await?;
         let renewed: Option<Uuid> = sqlx::query_scalar(
@@ -686,7 +697,7 @@ mod tests {
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
-        let claim = repo.claim_one(&tenant_id, "atomic-worker", 60).await
+        let claim = repo.claim_one(&principal, 60).await
             .expect("claim intent").expect("one claim");
 
         // Hold the certificate row in an uncommitted revocation. The dispatch
@@ -839,7 +850,7 @@ mod tests {
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
-        let claim = repo.claim_one(&tenant_id, "atomic-worker", 60).await
+        let claim = repo.claim_one(&principal, 60).await
             .expect("claim intent").expect("one claim");
 
         // Hold the grant row in an uncommitted revocation. The dispatch gate must
@@ -992,7 +1003,7 @@ mod tests {
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
-        let claim = repo.claim_one(&tenant_id, "atomic-worker", 60).await
+        let claim = repo.claim_one(&principal, 60).await
             .expect("claim intent").expect("one claim");
 
         // Hold the invocation-binding row in an uncommitted revocation. The dispatch gate must
@@ -1145,7 +1156,7 @@ mod tests {
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
-        let claim = repo.claim_one(&tenant_id, "atomic-worker", 60).await
+        let claim = repo.claim_one(&principal, 60).await
             .expect("claim intent").expect("one claim");
 
         // Hold the agent row in an uncommitted suspension. The dispatch gate must
@@ -1298,7 +1309,7 @@ mod tests {
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
-        let claim = repo.claim_one(&tenant_id, "atomic-worker", 60).await
+        let claim = repo.claim_one(&principal, 60).await
             .expect("claim intent").expect("one claim");
 
         // Hold the agent row in an uncommitted expiry. The dispatch gate must
@@ -1452,7 +1463,7 @@ mod tests {
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
-        let claim = repo.claim_one(&tenant_id, "atomic-worker", 60).await
+        let claim = repo.claim_one(&principal, 60).await
             .expect("claim intent").expect("one claim");
 
         // Hold the agent row in an uncommitted environment change. The dispatch gate must
@@ -1606,7 +1617,7 @@ mod tests {
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
-        let claim = repo.claim_one(&tenant_id, "atomic-worker", 60).await
+        let claim = repo.claim_one(&principal, 60).await
             .expect("claim intent").expect("one claim");
 
         // Hold the workload identity row in an uncommitted disable. The dispatch gate must
@@ -1760,7 +1771,7 @@ mod tests {
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
-        let claim = repo.claim_one(&tenant_id, "atomic-worker", 60).await
+        let claim = repo.claim_one(&principal, 60).await
             .expect("claim intent").expect("one claim");
 
         // Hold the exact workload certificate row in an uncommitted revocation. The dispatch gate must
@@ -1912,7 +1923,7 @@ mod tests {
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
-        let claim = repo.claim_one(&tenant_id, "atomic-worker", 60).await
+        let claim = repo.claim_one(&principal, 60).await
             .expect("claim intent").expect("one claim");
 
         // Hold the exact trust issuer row in an uncommitted revocation. The dispatch gate must
@@ -2064,7 +2075,7 @@ mod tests {
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
-        let claim = repo.claim_one(&tenant_id, "atomic-worker", 60).await
+        let claim = repo.claim_one(&principal, 60).await
             .expect("claim intent").expect("one claim");
 
         // Hold the exact workload certificate registration row while its validity is shortened in an uncommitted transaction. The dispatch gate must
@@ -2217,7 +2228,7 @@ mod tests {
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
-        let claim = repo.claim_one(&tenant_id, "atomic-worker", 60).await
+        let claim = repo.claim_one(&principal, 60).await
             .expect("claim intent").expect("one claim");
 
         // Hold the exact tool grant row while its validity is shortened in an uncommitted transaction. The dispatch gate must
@@ -2370,7 +2381,7 @@ mod tests {
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
-        let claim = repo.claim_one(&tenant_id, "atomic-worker", 60).await
+        let claim = repo.claim_one(&principal, 60).await
             .expect("claim intent").expect("one claim");
 
         // The five negative cases below reuse this still-leased intent and the
@@ -2430,7 +2441,7 @@ mod tests {
         positive_request.idempotency_key = format!("profile-positive-{suffix}");
         let positive_execution = repo.create_intent(&principal, &positive_request)
             .await.expect("create positive-control intent");
-        let positive_claim = repo.claim_one(&tenant_id, "positive-control-worker", 60).await
+        let positive_claim = repo.claim_one(&principal, 60).await
             .expect("claim positive-control intent").expect("positive-control claim");
         assert!(repo.begin_dispatch_with_authenticated_workload(&connection, &positive_claim).await
             .expect("valid exact verifier profile should permit test-only transition"));
@@ -2451,7 +2462,7 @@ mod tests {
         overlap_request.idempotency_key = format!("profile-overlap-{suffix}");
         let overlap_execution = repo.create_intent(&principal, &overlap_request)
             .await.expect("create rotation-overlap intent");
-        let overlap_claim = repo.claim_one(&tenant_id, "rotation-overlap-worker", 60).await
+        let overlap_claim = repo.claim_one(&principal, 60).await
             .expect("claim rotation-overlap intent").expect("rotation-overlap claim");
 
         let registrar = crate::postgres_verifier_profile_repository::VerifiedRegistrarContext
@@ -2516,7 +2527,7 @@ mod tests {
         race_request.idempotency_key = format!("profile-revoke-race-{suffix}");
         let race_execution = repo.create_intent(&principal, &race_request)
             .await.expect("create profile-revocation race intent");
-        let race_claim = repo.claim_one(&tenant_id, "profile-revoke-race-worker", 60).await
+        let race_claim = repo.claim_one(&principal, 60).await
             .expect("claim profile-revocation race intent").expect("race claim");
 
         let mut revoke_profile = pool.begin().await.expect("begin concurrent profile revocation");
@@ -2598,27 +2609,32 @@ mod tests {
             Err(CreateExecutionError::IdempotencyConflict)
         ));
 
-        let claim = repo.claim_one(&tenant, "worker-a", 30).await.expect("claim work")
+        let claim = repo.claim_one(&principal, 30).await.expect("claim work")
             .expect("one pending intent");
         assert_eq!(claim.execution_id, first.execution_id);
         assert_eq!(claim.fencing_token, 1);
-        assert!(repo.renew_lease(&tenant, &claim, 45).await.expect("renew active lease"));
+        assert!(repo.renew_lease(&principal, &claim, 45).await.expect("renew active lease"));
         let stale_owner = ClaimedExecution {
             execution_id: claim.execution_id,
             fencing_token: claim.fencing_token,
             lease_owner: "stale-worker".into(),
         };
-        assert!(!repo.renew_lease(&tenant, &stale_owner, 45).await.expect("stale owner rejected"));
+        assert!(!repo.renew_lease(&principal, &stale_owner, 45).await.expect("stale owner rejected"));
         assert!(repo.begin_dispatch(&principal, &claim).await.expect("pre-dispatch authorization"));
-        assert!(!repo.renew_lease(&tenant, &claim, 45).await.expect("dispatching lease cannot renew"));
+        assert!(!repo.renew_lease(&principal, &claim, 45).await.expect("dispatching lease cannot renew"));
 
-        assert!(repo.claim_one(&tenant, "worker-b", 30).await.expect("no duplicate claim").is_none());
-        assert!(repo.claim_one(&format!("other-{suffix}"), "worker-c", 30).await.expect("cross-tenant claim denied").is_none());
+        assert!(repo.claim_one(&principal, 30).await.expect("no duplicate claim").is_none());
+        assert!(repo.claim_one(
+            &VerifiedExecutionPrincipal::from_verified_context(
+                format!("other-{suffix}"), "service".into(), "worker-c".into(),
+            ).expect("other-tenant worker principal"),
+            30,
+        ).await.expect("cross-tenant claim denied").is_none());
 
         let mut second = request.clone();
         second.idempotency_key = format!("idem-second-{suffix}");
         let second_execution = repo.create_intent(&principal, &second).await.expect("second intent");
-        let second_claim = repo.claim_one(&tenant, "worker-d", 30).await.expect("claim second")
+        let second_claim = repo.claim_one(&principal, 30).await.expect("claim second")
             .expect("second pending intent");
         assert_eq!(second_claim.execution_id, second_execution.execution_id);
         let mut revoke_tx = pool.begin().await.expect("begin revocation");
@@ -2642,7 +2658,7 @@ mod tests {
         let mut third = request.clone();
         third.idempotency_key = format!("idem-third-{suffix}");
         let third_execution = repo.create_intent(&principal, &third).await.expect("third intent");
-        let third_claim = repo.claim_one(&tenant, "worker-e", 30).await.expect("claim third")
+        let third_claim = repo.claim_one(&principal, 30).await.expect("claim third")
             .expect("third pending intent");
         assert_eq!(third_claim.execution_id, third_execution.execution_id);
         assert!(repo.begin_dispatch(&principal, &third_claim).await.expect("begin third dispatch"));
@@ -2928,7 +2944,7 @@ mod tests {
             },
         ).await.expect("create tenant-B authorized execution");
         let tenant_b_claim = repository.claim_one(
-            &tenant_b, "e2e-tenant-b-worker", 60,
+            &tenant_b_principal, 60,
         ).await.expect("claim tenant-B execution").expect("tenant-B execution claimed");
 
         assert_eq!(tenant_b_execution.execution_id, tenant_b_claim.execution_id);
@@ -3133,7 +3149,7 @@ mod tests {
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create authorized execution intent");
-        let claim = repository.claim_one(&tenant_id, "e2e-worker", 60).await
+        let claim = repository.claim_one(&principal, 60).await
             .expect("claim execution").expect("one execution claimed");
 
         assert_eq!(created.execution_id, claim.execution_id);
@@ -3233,7 +3249,7 @@ mod tests {
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create intent for unregistered workload");
-        let unknown_claim = repository.claim_one(&tenant_id, "e2e-worker-unregistered", 60).await
+        let unknown_claim = repository.claim_one(&principal, 60).await
             .expect("claim unregistered workload intent").expect("one negative-test intent claimed");
         assert_eq!(unknown_intent.execution_id, unknown_claim.execution_id);
         assert!(
@@ -3262,7 +3278,7 @@ mod tests {
             },
         ).await.expect("create intent for expired-lease test");
         let expired_lease_claim = repository.claim_one(
-            &tenant_id, "e2e-worker-expired-lease", 60,
+            &principal, 60,
         ).await.expect("claim expired-lease intent")
          .expect("one expired-lease intent claimed");
         assert_eq!(expired_lease_intent.execution_id, expired_lease_claim.execution_id);
