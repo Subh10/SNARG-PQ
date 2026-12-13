@@ -3406,6 +3406,9 @@ mod tests {
                 resource_id: "app:tenant-b-crm".into(),
                 idempotency_key: format!("e2e-cross-tenant-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-cross-tenant-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:tenant-b-crm"}),
             },
         ).await.expect("create tenant-B authorized execution");
@@ -3477,6 +3480,9 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-stale-fencing-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-stale-fencing-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create stale-fencing execution");
@@ -3557,6 +3563,9 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-resource-scope-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-resource-scope-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create in-scope resource execution");
@@ -3612,6 +3621,9 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-idempotency-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create authorized execution intent");
@@ -3712,6 +3724,9 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-unregistered-idempotency-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-unregistered-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create intent for unregistered workload");
@@ -3740,6 +3755,9 @@ mod tests {
                 operation_id: "list".into(), resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-expired-lease-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-expired-lease-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create intent for expired-lease test");
@@ -3868,6 +3886,9 @@ mod tests {
                 operation_id: "list".into(), resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-revoked-profile-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-revoked-profile-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create intent for revoked verifier-profile test");
@@ -3904,6 +3925,9 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-expired-registration-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-expired-registration-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create intent before workload registration expiry");
@@ -3956,6 +3980,9 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-environment-mismatch-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-environment-mismatch-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create intent before invocation environment mismatch");
@@ -4019,6 +4046,9 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-revoked-issuer-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-revoked-issuer-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create intent for revoked issuer test");
@@ -4073,6 +4103,9 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-revoked-certificate-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-revoked-certificate-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create intent for revoked certificate test");
@@ -4106,6 +4139,9 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-revoked-grant-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-revoked-grant-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create intent for revoked-grant test");
@@ -4150,6 +4186,9 @@ mod tests {
                 operation_id: "list".into(), resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-revoked-binding-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-revoked-binding-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create intent for revoked-binding test");
