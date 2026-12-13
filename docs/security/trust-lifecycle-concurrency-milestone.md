@@ -1,6 +1,6 @@
 # Trust lifecycle concurrency milestone
 
-Status: **integrated implementation; all 10 exact-head check-runs pass on PR #119 head `f7a937f257d1f64026d3d8479f710b709b3482cc`; broader lifecycle review, cross-entity race coverage, and independent security review remain**. Historical PR #113 evidence is identified separately below.
+Status: **integrated implementation; all 7 exact-head workflow runs pass on PR #119 head `d97ca4a4031a6bdd8cf72ef282701805f23e1806`; broader lifecycle review, cross-entity race coverage, and independent security review remain**. Historical PR #113 evidence is identified separately below.
 
 ## Scope
 
@@ -30,7 +30,7 @@ The baseline includes revocation-wins dispatch-gate tests for verifier profile, 
 
 The issuer dispatch-first test holds the later execution-intent row as a deterministic barrier, starts authenticated dispatch, verifies dispatch is waiting on that row after acquiring earlier authorization locks, and then starts authorized issuer revocation. The test verifies revocation is blocked behind dispatch's issuer `FOR SHARE` lock; releasing the intent barrier allows dispatch to commit first, after which the authorized revocation commits.
 
-This demonstrates issuer-level dispatch-first serialization. PR #119 now adds `concurrent_verifier_profile_revocation_waits_for_dispatch_linearization`, using the same deterministic execution-intent barrier and the authorized verifier-profile lifecycle API. Its exact-head CI passed all 10 check-runs on the current PR #119 head `f7a937f257d1f64026d3d8479f710b709b3482cc`. Dispatch-first ordering for every lifecycle entity is not yet demonstrated.
+This demonstrates issuer-level dispatch-first serialization. PR #119 now adds `concurrent_verifier_profile_revocation_waits_for_dispatch_linearization`, using the same deterministic execution-intent barrier and the authorized verifier-profile lifecycle API. Its exact-head CI passed all 10 check-runs on the current PR #119 head `d97ca4a4031a6bdd8cf72ef282701805f23e1806`. Dispatch-first ordering for every lifecycle entity is not yet demonstrated.
 
 ## Authorized lifecycle API requirements
 
@@ -50,6 +50,12 @@ Issuer activation now requires the issuer validity window to contain the current
 ## Audit atomicity
 
 The original PR #113 implementation adds a PostgreSQL integration test that installs a test-only trigger to inject an audit insert failure during an authorized issuer activation. The lifecycle call fails and the issuer remains pending at its original row version, demonstrating that the entity update rolls back with the audit insert. The expected injected database error appears in the successful test log.
+
+## PostgreSQL migration ordering
+
+The integrated migration sequence is now explicit: migration 0008 reserves verifier-profile versions, migration 0009 creates the tenant-scoped model-policy registry, and migration 0010 enforces immutable workload-certificate trust identity. The PostgreSQL CI job applies both 0009 and 0010 in that order and runs their corresponding smoke/contract tests on the reconciled head.
+
+The model-policy registry provides tenant-scoped policy identities, immutable revisions, agent bindings, audit events, and row-level security. Runtime enforcement of these model policies during agent dispatch is not implemented by this migration and remains a separate limitation.
 
 ## Provider boundary assertions
 
@@ -82,7 +88,7 @@ Denied dispatch should leave the intent `leased`, create no provider-attempt rec
 - [ ] Broaden cross-entity lifecycle API / dispatch race coverage.
 - [ ] Implement a provider-attempt ledger and provider transport boundary before adding denied-dispatch ledger/transport assertions; neither exists in this experiment.
 - [x] Add explicit CI invocations for verifier-profile and workload lifecycle PostgreSQL test modules.
-- [x] Run all required workflows successfully on current PR #119 head `f7a937f257d1f64026d3d8479f710b709b3482cc`; all 10 check-runs passed, including PostgreSQL lifecycle, audit rollback, issuer dispatch-first, and verifier-profile dispatch-first coverage.
+- [x] Run all required workflows successfully on current PR #119 head `d97ca4a4031a6bdd8cf72ef282701805f23e1806`; all 7 workflow runs passed, including PostgreSQL lifecycle, audit rollback, issuer dispatch-first, and verifier-profile dispatch-first coverage.
 - [ ] Complete independent security review before merge.
 
 ## Historical implementation evidence (PR #113)
