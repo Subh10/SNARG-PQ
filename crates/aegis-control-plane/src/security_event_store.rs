@@ -44,7 +44,9 @@ fn validate_event_tenant(
     session: &TenantSession,
     event: &SecurityEvent,
 ) -> Result<(), SecurityStoreError> {
-    event.validate().map_err(|_| SecurityStoreError::InvalidContract)?;
+    event
+        .validate()
+        .map_err(|_| SecurityStoreError::InvalidContract)?;
     if event.tenant_id != session.context().tenant_id() {
         return Err(SecurityStoreError::TenantMismatch);
     }
@@ -55,7 +57,9 @@ fn validate_evidence_tenant(
     session: &TenantSession,
     evidence: &EvidenceRecord,
 ) -> Result<(), SecurityStoreError> {
-    evidence.validate().map_err(|_| SecurityStoreError::InvalidContract)?;
+    evidence
+        .validate()
+        .map_err(|_| SecurityStoreError::InvalidContract)?;
     if evidence.tenant_id != session.context().tenant_id() {
         return Err(SecurityStoreError::TenantMismatch);
     }
@@ -136,7 +140,10 @@ mod tests {
 
     #[test]
     fn severity_labels_match_database_constraint() {
-        assert_eq!(severity_label(SecuritySeverity::Informational), "informational");
+        assert_eq!(
+            severity_label(SecuritySeverity::Informational),
+            "informational"
+        );
         assert_eq!(severity_label(SecuritySeverity::Low), "low");
         assert_eq!(severity_label(SecuritySeverity::Medium), "medium");
         assert_eq!(severity_label(SecuritySeverity::High), "high");
