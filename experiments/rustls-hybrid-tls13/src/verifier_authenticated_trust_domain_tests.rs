@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 mod tests {
-    use aegis_pq_rustls_hybrid_tls13_harness::authenticated_workload_connection::{
+    use crate::authenticated_workload_connection::{
         AuthenticatedWorkloadConnection, ConnectionReject, VerifierProfile, WorkloadTlsAcceptor,
     };
     use std::{

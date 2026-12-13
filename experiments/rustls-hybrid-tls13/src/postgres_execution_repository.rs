@@ -172,7 +172,7 @@ impl PostgresExecutionRepository {
 
     /// Atomically claims one pending/expired pre-dispatch intent for this tenant.
     /// The monotonically increasing token fences stale database writers.
-    pub async fn claim_one(
+    pub(crate) async fn claim_one(
         &self,
         tenant_id: &str,
         worker_id: &str,
@@ -207,7 +207,7 @@ impl PostgresExecutionRepository {
 
     /// Extends a live pre-dispatch lease only for its current owner and fencing token.
     /// An expired lease cannot be resurrected by its former worker.
-    pub async fn renew_lease(
+    pub(crate) async fn renew_lease(
         &self,
         tenant_id: &str,
         claim: &ClaimedExecution,
