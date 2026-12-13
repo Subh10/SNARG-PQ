@@ -462,6 +462,68 @@ mod tests {
             Err(WorkloadLifecycleError::StaleOrInvalidTransition)
         ), "expired certificate and registration window must not be activated");
 
+        let disabled_workload = format!("disabled-parent-workload-{suffix}");
+        let disabled_workload_san = format!("disabled-{suffix}.example.test");
+        sqlx::query(
+            r#"INSERT INTO aegis_authority.workload_identities
+               (tenant_id, workload_id, principal_subject_id, environment, dns_san,
+                status, created_by)
+               VALUES ($1, $2, $3, 'test', $4, 'disabled', $5)"#
+        )
+        .bind(&tenant).bind(&disabled_workload)
+        .bind(format!("spiffe://{tenant}/disabled-worker"))
+        .bind(&disabled_workload_san).bind(&actor)
+        .execute(&pool).await.expect("seed disabled parent workload");
+        let disabled_parent_certificate = format!("disabled-parent-certificate-{suffix}");
+        sqlx::query(
+            r#"INSERT INTO aegis_authority.workload_certificates
+               (tenant_id, certificate_id, workload_id, issuer_id, environment, dns_san,
+                certificate_serial_hex, certificate_fingerprint,
+                certificate_not_before, certificate_not_after,
+                registration_not_before, registration_not_after, status, created_by)
+               VALUES ($1, $2, $3, $4, 'test', $5, $6, $7, $8, $9, $8, $9, 'pending', $10)"#
+        )
+        .bind(&tenant).bind(&disabled_parent_certificate).bind(&disabled_workload).bind(&issuer)
+        .bind(&disabled_workload_san).bind(format!("de{}",&suffix[..16]))
+        .bind([0x75u8; 32].as_slice()).bind(now - Duration::minutes(5))
+        .bind(now + Duration::days(1)).bind(&actor)
+        .execute(&pool).await.expect("seed certificate with disabled workload");
+        assert!(matches!(
+            repository.activate_certificate(&authorized, &disabled_parent_certificate, 1, "inactive-parent", "corr-inactive-workload").await,
+            Err(WorkloadLifecycleError::StaleOrInvalidTransition)
+        ), "certificate must not activate when its workload is disabled");
+
+        let disabled_issuer = format!("disabled-parent-issuer-{suffix}");
+        sqlx::query(
+            r#"INSERT INTO aegis_authority.workload_trust_issuers
+               (tenant_id, issuer_id, environment, trust_domain, issuer_name,
+                certificate_fingerprint, status, not_before, not_after, created_by)
+               VALUES ($1, $2, 'test', $3, 'Disabled parent issuer',
+                       $4, 'disabled', $5, $6, $7)"#
+        )
+        .bind(&tenant).bind(&disabled_issuer).bind(format!("{tenant}.disabled.example.test"))
+        .bind([0x86u8; 32].as_slice()).bind(now - Duration::hours(1))
+        .bind(now + Duration::days(1)).bind(&actor)
+        .execute(&pool).await.expect("seed disabled parent issuer");
+        let disabled_issuer_certificate = format!("disabled-issuer-certificate-{suffix}");
+        sqlx::query(
+            r#"INSERT INTO aegis_authority.workload_certificates
+               (tenant_id, certificate_id, workload_id, issuer_id, environment, dns_san,
+                certificate_serial_hex, certificate_fingerprint,
+                certificate_not_before, certificate_not_after,
+                registration_not_before, registration_not_after, status, created_by)
+               VALUES ($1, $2, $3, $4, 'test', $5, $6, $7, $8, $9, $8, $9, 'pending', $10)"#
+        )
+        .bind(&tenant).bind(&disabled_issuer_certificate).bind(&workload).bind(&disabled_issuer)
+        .bind(&dns_san).bind(format!("ef{}",&suffix[..16]))
+        .bind([0x97u8; 32].as_slice()).bind(now - Duration::minutes(5))
+        .bind(now + Duration::days(1)).bind(&actor)
+        .execute(&pool).await.expect("seed certificate with disabled issuer");
+        assert!(matches!(
+            repository.activate_certificate(&authorized, &disabled_issuer_certificate, 1, "inactive-parent", "corr-inactive-issuer").await,
+            Err(WorkloadLifecycleError::StaleOrInvalidTransition)
+        ), "certificate must not activate when its issuer is disabled");
+
         let certificate_result = repository.activate_certificate(
             &authorized, &certificate, 1, "certificate-activation", "corr-certificate"
         ).await.expect("activate pending certificate");
