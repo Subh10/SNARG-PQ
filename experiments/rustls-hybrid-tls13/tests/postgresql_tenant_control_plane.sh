@@ -136,7 +136,6 @@ SQL
 
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 -- Security event/evidence persistence is tenant-scoped and append-only.
 SELECT set_config('aegis.tenant_id', 'tenant-a', false);
 INSERT INTO aegis_control_plane.connector_installations
