@@ -1,8 +1,10 @@
 //! Initial control-plane configuration and PostgreSQL runtime boundary.
 //!
-//! This crate does not implement HTTP routing, authentication, OIDC verification,
-//! tenant resolution, or application authorization.
+//! This crate provides configuration, database readiness, OIDC ID-token
+//! verification and tenant-session contracts. It does not provide HTTP routing
+//! or application-level role/permission authorization.
 
+pub mod oidc;
 pub mod tenant_session;
 
 use std::{fmt, net::SocketAddr, time::Duration};
@@ -142,7 +144,6 @@ impl ControlPlaneConfig {
 }
 
 /// Creates a bounded pool and verifies that PostgreSQL accepts a query.
-/// The caller must retain this pool for the service lifetime.
 pub async fn connect_database(config: &ControlPlaneConfig) -> Result<PgPool, sqlx::Error> {
     let pool = PgPoolOptions::new()
         .max_connections(config.max_connections)
@@ -153,8 +154,7 @@ pub async fn connect_database(config: &ControlPlaneConfig) -> Result<PgPool, sql
     Ok(pool)
 }
 
-/// Checks the required relations from control-plane migration 0011.
-/// This is a schema-presence contract, not a migration-version ledger.
+/// Checks required relations from migration 0011; this is not a migration ledger.
 pub async fn verify_control_plane_schema(pool: &PgPool) -> Result<(), SchemaReadinessError> {
     const REQUIRED_RELATIONS: &[&str] = &[
         "aegis_control_plane.tenants",
@@ -166,7 +166,6 @@ pub async fn verify_control_plane_schema(pool: &PgPool) -> Result<(), SchemaRead
         "aegis_control_plane.membership_roles",
         "aegis_control_plane.audit_events",
     ];
-
     for relation in REQUIRED_RELATIONS {
         let present: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
             .bind(relation)
@@ -265,38 +264,37 @@ mod tests {
 
     #[test]
     fn rejects_out_of_range_pool_settings() {
-        assert_eq!(
-            ControlPlaneConfig::from_pairs([
-                ("DATABASE_URL", "postgres://localhost/db"),
-                ("AEGIS_DB_MAX_CONNECTIONS", "0")
-            ])
-            .unwrap_err(),
-            ConfigError::InvalidMaxConnections
-        );
-        assert_eq!(
-            ControlPlaneConfig::from_pairs([
-                ("DATABASE_URL", "postgres://localhost/db"),
-                ("AEGIS_DB_MAX_CONNECTIONS", "101")
-            ])
-            .unwrap_err(),
-            ConfigError::InvalidMaxConnections
-        );
-        assert_eq!(
-            ControlPlaneConfig::from_pairs([
-                ("DATABASE_URL", "postgres://localhost/db"),
-                ("AEGIS_DB_ACQUIRE_TIMEOUT_SECS", "0")
-            ])
-            .unwrap_err(),
-            ConfigError::InvalidAcquireTimeout
-        );
-        assert_eq!(
-            ControlPlaneConfig::from_pairs([
-                ("DATABASE_URL", "postgres://localhost/db"),
-                ("AEGIS_DB_ACQUIRE_TIMEOUT_SECS", "121")
-            ])
-            .unwrap_err(),
-            ConfigError::InvalidAcquireTimeout
-        );
+        for (key, value, expected) in [
+            (
+                "AEGIS_DB_MAX_CONNECTIONS",
+                "0",
+                ConfigError::InvalidMaxConnections,
+            ),
+            (
+                "AEGIS_DB_MAX_CONNECTIONS",
+                "101",
+                ConfigError::InvalidMaxConnections,
+            ),
+            (
+                "AEGIS_DB_ACQUIRE_TIMEOUT_SECS",
+                "0",
+                ConfigError::InvalidAcquireTimeout,
+            ),
+            (
+                "AEGIS_DB_ACQUIRE_TIMEOUT_SECS",
+                "121",
+                ConfigError::InvalidAcquireTimeout,
+            ),
+        ] {
+            assert_eq!(
+                ControlPlaneConfig::from_pairs([
+                    ("DATABASE_URL", "postgres://localhost/db"),
+                    (key, value)
+                ])
+                .unwrap_err(),
+                expected
+            );
+        }
     }
 
     #[test]
