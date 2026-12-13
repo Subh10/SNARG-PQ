@@ -127,21 +127,21 @@ fi
 
 # Model-policy registry RLS: each of the four new tables is tenant-isolated.
 for table in agent_model_policies agent_model_policy_revisions agent_model_policy_bindings agent_model_policy_audit_events; do
-  psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<SQL | grep -qx 1
+  psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --quiet --tuples-only --no-align <<SQL | grep -qx 1
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT count(*) FROM aegis_authority.${table} WHERE tenant_id = 'tenant-a';
 ROLLBACK;
 SQL
-  psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<SQL | grep -qx 0
+  psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --quiet --tuples-only --no-align <<SQL | grep -qx 0
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.${table} WHERE tenant_id = 'tenant-a';
 ROLLBACK;
 SQL
-  psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<SQL | grep -qx 0
+  psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --quiet --tuples-only --no-align <<SQL | grep -qx 0
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SELECT count(*) FROM aegis_authority.${table} WHERE tenant_id = 'tenant-a';
