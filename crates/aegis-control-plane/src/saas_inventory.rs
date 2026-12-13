@@ -142,7 +142,7 @@ pub async fn list_applications(
          ORDER BY lower(display_name), application_id
          LIMIT $2",
     )
-    .bind(session.context().tenant_id())
+    .bind(&tenant_id)
     .bind(limit)
     .fetch_all(&mut **session.transaction())
     .await
