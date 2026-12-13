@@ -771,9 +771,9 @@ mod tests {
         set_verified_context(&mut blocker, &tenant, "human:race-lock-holder").await.expect("set tenant context");
         let blocker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
             .fetch_one(&mut *blocker).await.expect("read blocker pid");
-        sqlx::query(
+        sqlx::query_scalar::<_, String>(
             "SELECT issuer_id FROM aegis_authority.workload_trust_issuers WHERE tenant_id = $1 AND issuer_id = $2 FOR UPDATE"
-        ).bind(&tenant).bind(&issuer).fetch_one::<(String,)>(&mut *blocker).await
+        ).bind(&tenant).bind(&issuer).fetch_one(&mut *blocker).await
             .expect("hold issuer row lock");
 
         let activation = tokio::spawn(async move {
@@ -814,9 +814,9 @@ mod tests {
         set_verified_context(&mut blocker, &tenant, "human:race-lock-holder").await.expect("set tenant context");
         let blocker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
             .fetch_one(&mut *blocker).await.expect("read blocker pid");
-        sqlx::query(
+        sqlx::query_scalar::<_, String>(
             "SELECT workload_id FROM aegis_authority.workload_identities WHERE tenant_id = $1 AND workload_id = $2 FOR UPDATE"
-        ).bind(&tenant).bind(&workload).fetch_one::<(String,)>(&mut *blocker).await
+        ).bind(&tenant).bind(&workload).fetch_one(&mut *blocker).await
             .expect("hold workload row lock");
 
         let activation = tokio::spawn(async move {
