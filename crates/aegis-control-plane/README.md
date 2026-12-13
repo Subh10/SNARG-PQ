@@ -30,6 +30,14 @@ The deployment layer must obtain JWKS only from the issuer's trusted HTTPS JWKS 
 
 This adapter verifies ID tokens only. It is not HTTP middleware, does not extract bearer tokens from requests, does not manage login sessions/cookies, and does not implement role/permission evaluation or per-action authorization.
 
+## JWKS lifecycle management (PR #129)
+
+The `jwks::JwksManager` fetches a JWKS document from one operator-configured HTTPS URL using a rustls-backed HTTP client. Redirects are disabled; URLs containing credentials or fragments and non-HTTPS URLs are rejected. Configure the endpoint as trusted deployment configuration, never from token claims or user input. The manager applies a bounded response size, request timeout and cache lifetime.
+
+A successful refresh replaces the cached snapshot atomically. During key rotation, publish overlapping old and new public keys at the issuer so tokens signed by either key remain verifiable during the overlap. An unknown `kid` triggers one forced refresh and one verification retry. If refresh fails, an existing unexpired snapshot may continue to be used for known keys; an expired or absent snapshot fails closed. Unknown keys remain rejected.
+
+This is a JWKS retrieval/cache component, not OIDC discovery, authorization-code flow, nonce storage, HTTP middleware, login/session management, or role/action authorization. The configured URL's DNS/network destination and egress policy remain deployment responsibilities; use an allowlisted issuer endpoint and restrict outbound network access.
+
 ## Tenant session boundary (PR #126)
 
 For a requested tenant, tenant_session sets aegis.tenant_id with transaction-local set_config(..., true) and then requires an active membership for the exact issuer/subject in an active tenant. The tenant ID is only a selector, not authorization proof. On failure no session is returned. Keep all tenant-scoped SQL in the returned transaction; the RLS setting is cleared at transaction end. This is a membership/session boundary, not a role/permission evaluator or tenant provisioning flow.

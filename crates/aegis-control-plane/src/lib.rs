@@ -4,6 +4,7 @@
 //! verification and tenant-session contracts. It does not provide HTTP routing
 //! or application-level role/permission authorization.
 
+pub mod jwks;
 pub mod oidc;
 pub mod tenant_session;
 
