@@ -233,6 +233,50 @@ impl PostgresWorkloadLifecycleRepository {
         let mut tx = self.pool.begin().await?;
         set_verified_context(&mut tx, &context.tenant_id, &context.actor_subject_id).await?;
 
+        // Certificate activation must serialize with issuer/workload lifecycle
+        // writers and with dispatch. Follow dispatch's parent lock order:
+        // issuer -> workload -> certificate. The subsequent UPDATE retains its
+        // status/validity predicates as a second fail-closed check.
+        if entity == EntityKind::Certificate && action == WorkloadLifecycleAction::Activate {
+            let parents: Option<(String, String, String)> = sqlx::query_as(
+                "SELECT issuer_id, workload_id, environment FROM aegis_authority.workload_certificates WHERE tenant_id = $1 AND certificate_id = $2"
+            )
+            .bind(&context.tenant_id)
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some((issuer_id, workload_id, environment)) = parents else {
+                tx.rollback().await?;
+                return Err(WorkloadLifecycleError::StaleOrInvalidTransition);
+            };
+
+            let issuer_active: Option<String> = sqlx::query_scalar(
+                "SELECT issuer_id FROM aegis_authority.workload_trust_issuers WHERE tenant_id = $1 AND issuer_id = $2 AND environment = $3 AND status = 'active' AND not_before <= clock_timestamp() AND not_after > clock_timestamp() FOR SHARE"
+            )
+            .bind(&context.tenant_id)
+            .bind(&issuer_id)
+            .bind(&environment)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if issuer_active.is_none() {
+                tx.rollback().await?;
+                return Err(WorkloadLifecycleError::StaleOrInvalidTransition);
+            }
+
+            let workload_active: Option<String> = sqlx::query_scalar(
+                "SELECT workload_id FROM aegis_authority.workload_identities WHERE tenant_id = $1 AND workload_id = $2 AND environment = $3 AND status = 'active' FOR SHARE"
+            )
+            .bind(&context.tenant_id)
+            .bind(&workload_id)
+            .bind(&environment)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if workload_active.is_none() {
+                tx.rollback().await?;
+                return Err(WorkloadLifecycleError::StaleOrInvalidTransition);
+            }
+        }
+
         // Identifiers and predicates above are closed enums, never caller input.
         let timestamp_set = timestamp_column
             .map(|column| format!(", {column} = clock_timestamp()"))
