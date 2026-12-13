@@ -309,6 +309,25 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn rejects_mixed_dns_and_uri_san_certificate() {
+        let mut params = rcgen::CertificateParams::new(vec![
+            "worker.prod.workloads.example".to_owned(),
+        ])
+        .expect("certificate params");
+        params.subject_alt_names.push(rcgen::SanType::URI(
+            "spiffe://workloads.example/worker".to_owned(),
+        ));
+        let key_pair = rcgen::KeyPair::generate().expect("generate key pair");
+        let identity = params.self_signed(&key_pair).expect("self-sign certificate");
+        let cert: CertificateDer<'static> = identity.der().clone();
+
+        assert!(matches!(
+            canonical_dns_san(&cert),
+            Err(IdentityError::InvalidDnsSan)
+        ));
+    }
+
     pub(crate) fn authenticated_hybrid_peer() -> (ServerConnection, Vec<u8>) {
         use rustls::{
             ClientConfig, ClientConnection, RootCertStore, ServerConfig,
