@@ -316,7 +316,8 @@ pub(crate) mod tests {
         ])
         .expect("certificate params");
         params.subject_alt_names.push(rcgen::SanType::URI(
-            "spiffe://workloads.example/worker".to_owned(),
+            rcgen::Ia5String::try_from("spiffe://workloads.example/worker")
+                .expect("valid URI SAN"),
         ));
         let key_pair = rcgen::KeyPair::generate().expect("generate key pair");
         let identity = params.self_signed(&key_pair).expect("self-sign certificate");
