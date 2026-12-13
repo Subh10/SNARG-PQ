@@ -27,3 +27,10 @@ Supply secrets through the deployment secret manager. Never commit them or inclu
 ## Explicit non-goals
 
 This crate does not start an HTTP server, authenticate requests, verify OIDC tokens, resolve tenant membership, set tenant RLS context, evaluate application permissions, provision tenants, or authorize operations. It does not expose a live health endpoint. The caller must ensure runtime connections use a least-privilege non-owner role without `BYPASSRLS`; this crate does not enforce database role grants.
+
+
+## Tenant session boundary (PR #126)
+
+The `tenant_session` module establishes a transaction-scoped tenant session only when an in-crate authentication adapter supplies a `VerifiedOidcIdentity`. Its constructor is crate-private: untrusted request fields or an unverified bearer token must never be used to create one. The module itself does not validate JWT signatures or OIDC claims; an authentication adapter must validate signature, issuer, audience, expiry and nonce before constructing the identity.
+
+For a requested tenant, the module sets `aegis.tenant_id` with transaction-local `set_config(..., true)` and then requires an active membership for the exact issuer/subject in an active tenant. The tenant ID is only a selector, not authorization proof. On failure no session is returned. Keep all tenant-scoped SQL in the returned transaction; the RLS setting is cleared at transaction end. This is a membership/session boundary, not a role/permission evaluator, HTTP middleware, token verifier, or tenant provisioning flow.

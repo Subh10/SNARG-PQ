@@ -3,6 +3,8 @@
 //! This crate does not implement HTTP routing, authentication, OIDC verification,
 //! tenant resolution, or application authorization.
 
+pub mod tenant_session;
+
 use std::{fmt, net::SocketAddr, time::Duration};
 
 use sqlx::{PgPool, postgres::PgPoolOptions};
