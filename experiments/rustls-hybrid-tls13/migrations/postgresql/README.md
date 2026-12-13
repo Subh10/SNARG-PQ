@@ -22,7 +22,7 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 6. `0006_workload_verifier_profiles.sql` — versioned verifier trust profiles.
 7. `0007_verifier_profile_immutable_lifecycle.sql` — immutable verifier profile trust configuration and one-way lifecycle.
 8. `0008_verifier_profile_version_reservations.sql` — durable profile-version reservations.
-9. `0009_workload_certificate_identity_immutable.sql` — database-enforced immutability of certificate identity, issuer/workload parent references, SAN, fingerprint, serial and validity windows. Certificate rotation must create a new row.
+9. `0009_workload_certificate_identity_immutable.sql` — database-enforced immutability of certificate identity, issuer/workload parent references, SAN, fingerprint, serial and certificate validity bounds. Operational registration windows remain lifecycle-mutable. Certificate rotation must create a new row.
 
 The executable smoke suite is `../tests/postgresql_migration_smoke.sh`; the CI workflow is `.github/workflows/postgresql-contract.yml`.
 
