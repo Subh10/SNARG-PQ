@@ -14,6 +14,7 @@ ALTER TABLE aegis_authority.tool_execution_intents
         OR
         (
             model_artifact_id IS NOT NULL AND length(btrim(model_artifact_id)) BETWEEN 1 AND 512
+            AND data_egress_classification IS NOT NULL
             AND data_egress_classification IN ('private', 'approved', 'public')
             AND required_tool_capability IS NOT NULL
             AND length(btrim(required_tool_capability)) BETWEEN 1 AND 256
