@@ -6,8 +6,6 @@
 
 use std::fmt;
 
-use sqlx::Postgres;
-
 use crate::{
     security_event::{EvidenceRecord, SecurityEvent, SecuritySeverity},
     tenant_session::TenantSession,
