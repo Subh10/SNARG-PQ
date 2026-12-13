@@ -669,4 +669,170 @@ mod tests {
         assert_eq!(EntityKind::Workload.audit_event(WorkloadLifecycleAction::Disable), "workload_disabled");
         assert_eq!(EntityKind::Certificate.audit_event(WorkloadLifecycleAction::Activate), "certificate_activated");
     }
+
+    async fn seed_active_parent_and_pending_certificate(
+        pool: &sqlx::PgPool,
+        suffix: &str,
+        tenant: &str,
+        actor: &str,
+    ) -> (String, String, String) {
+        use chrono::{Duration, Utc};
+        let issuer = format!("race-issuer-{suffix}");
+        let workload = format!("race-workload-{suffix}");
+        let certificate = format!("race-certificate-{suffix}");
+        let now = Utc::now();
+        let dns_san = format!("race-{suffix}.example.test");
+        sqlx::query(
+            r#"INSERT INTO aegis_authority.workload_trust_issuers
+               (tenant_id, issuer_id, environment, trust_domain, issuer_name,
+                certificate_fingerprint, status, not_before, not_after, created_by)
+               VALUES ($1, $2, 'test', $3, 'Race test issuer',
+                       $4, 'pending', $5, $6, $7)"#
+        )
+        .bind(tenant).bind(&issuer).bind(format!("{tenant}.race.example.test"))
+        .bind([0x51u8; 32].as_slice())
+        .bind(now - Duration::hours(1)).bind(now + Duration::days(2)).bind(actor)
+        .execute(pool).await.expect("seed race-test issuer");
+        sqlx::query(
+            r#"INSERT INTO aegis_authority.workload_identities
+               (tenant_id, workload_id, principal_subject_id, environment, dns_san,
+                status, created_by)
+               VALUES ($1, $2, $3, 'test', $4, 'pending', $5)"#
+        )
+        .bind(tenant).bind(&workload).bind(format!("spiffe://{tenant}/{workload}"))
+        .bind(&dns_san).bind(actor)
+        .execute(pool).await.expect("seed race-test workload");
+        sqlx::query(
+            r#"INSERT INTO aegis_authority.workload_certificates
+               (tenant_id, certificate_id, workload_id, issuer_id, environment, dns_san,
+                certificate_serial_hex, certificate_fingerprint,
+                certificate_not_before, certificate_not_after,
+                registration_not_before, registration_not_after, status, created_by)
+               VALUES ($1, $2, $3, $4, 'test', $5, $6, $7, $8, $9, $8, $9, 'pending', $10)"#
+        )
+        .bind(tenant).bind(&certificate).bind(&workload).bind(&issuer).bind(&dns_san)
+        .bind(format!("fa{}", &uuid::Uuid::new_v4().simple().to_string()[..16]))
+        .bind([0x62u8; 32].as_slice())
+        .bind(now - Duration::minutes(5)).bind(now + Duration::days(1)).bind(actor)
+        .execute(pool).await.expect("seed race-test certificate");
+        let repository = PostgresWorkloadLifecycleRepository::new(pool.clone());
+        let context = VerifiedWorkloadLifecycleContext::from_verified_server_context(
+            tenant.to_owned(), actor.to_owned(), [WorkloadLifecycleAction::Activate]
+        ).expect("race-test activation context");
+        repository.activate_issuer(&context, &issuer, 1, "race-setup", &format!("setup-{suffix}-issuer"))
+            .await.expect("activate race-test issuer");
+        repository.activate_workload(&context, &workload, 1, "race-setup", &format!("setup-{suffix}-workload"))
+            .await.expect("activate race-test workload");
+        (issuer, workload, certificate)
+    }
+
+    async fn wait_until_backend_is_blocked_by(
+        pool: &sqlx::PgPool,
+        blocker_pid: i32,
+    ) {
+        use std::time::Duration;
+        let wait = async {
+            loop {
+                let blocked: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(a.pid)))"
+                )
+                .bind(blocker_pid)
+                .fetch_one(pool)
+                .await
+                .expect("inspect PostgreSQL lock wait");
+                if blocked { break; }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), wait)
+            .await
+            .expect("activation query should reach the deliberately held parent-row lock");
+    }
+
+    #[tokio::test]
+    async fn certificate_activation_rechecks_issuer_after_concurrent_revocation() {
+        use sqlx::PgPool;
+        let Ok(database_url) = std::env::var("DATABASE_URL") else {
+            eprintln!("DATABASE_URL absent; skipping PostgreSQL issuer activation race test");
+            return;
+        };
+        let pool = PgPool::connect(&database_url).await.expect("connect PostgreSQL");
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let tenant = format!("race-tenant-{suffix}");
+        let actor = format!("human:race-operator-{suffix}");
+        let (issuer, _workload, certificate) =
+            seed_active_parent_and_pending_certificate(&pool, &suffix, &tenant, &actor).await;
+        let context = VerifiedWorkloadLifecycleContext::from_verified_server_context(
+            tenant.clone(), actor, [WorkloadLifecycleAction::Activate]
+        ).expect("certificate activation context");
+        let repository = PostgresWorkloadLifecycleRepository::new(pool.clone());
+
+        let mut blocker = pool.begin().await.expect("begin issuer lock transaction");
+        set_verified_context(&mut blocker, &tenant, "human:race-lock-holder").await.expect("set tenant context");
+        let blocker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *blocker).await.expect("read blocker pid");
+        sqlx::query(
+            "SELECT issuer_id FROM aegis_authority.workload_trust_issuers WHERE tenant_id = $1 AND issuer_id = $2 FOR UPDATE"
+        ).bind(&tenant).bind(&issuer).fetch_one::<(String,)>(&mut *blocker).await
+            .expect("hold issuer row lock");
+
+        let activation = tokio::spawn(async move {
+            repository.activate_certificate(&context, &certificate, 1, "concurrent-activation", "race-issuer-activation").await
+        });
+        wait_until_backend_is_blocked_by(&pool, blocker_pid).await;
+        sqlx::query(
+            "UPDATE aegis_authority.workload_trust_issuers SET status = 'revoked', row_version = row_version + 1 WHERE tenant_id = $1 AND issuer_id = $2"
+        ).bind(&tenant).bind(&issuer).execute(&mut *blocker).await
+            .expect("revoke issuer while holding its row lock");
+        blocker.commit().await.expect("commit issuer revocation");
+        assert!(matches!(
+            activation.await.expect("join activation task"),
+            Err(WorkloadLifecycleError::StaleOrInvalidTransition)
+        ), "certificate activation must observe the committed issuer revocation");
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn certificate_activation_rechecks_workload_after_concurrent_disablement() {
+        use sqlx::PgPool;
+        let Ok(database_url) = std::env::var("DATABASE_URL") else {
+            eprintln!("DATABASE_URL absent; skipping PostgreSQL workload activation race test");
+            return;
+        };
+        let pool = PgPool::connect(&database_url).await.expect("connect PostgreSQL");
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let tenant = format!("race-tenant-{suffix}");
+        let actor = format!("human:race-operator-{suffix}");
+        let (_issuer, workload, certificate) =
+            seed_active_parent_and_pending_certificate(&pool, &suffix, &tenant, &actor).await;
+        let context = VerifiedWorkloadLifecycleContext::from_verified_server_context(
+            tenant.clone(), actor, [WorkloadLifecycleAction::Activate]
+        ).expect("certificate activation context");
+        let repository = PostgresWorkloadLifecycleRepository::new(pool.clone());
+
+        let mut blocker = pool.begin().await.expect("begin workload lock transaction");
+        set_verified_context(&mut blocker, &tenant, "human:race-lock-holder").await.expect("set tenant context");
+        let blocker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *blocker).await.expect("read blocker pid");
+        sqlx::query(
+            "SELECT workload_id FROM aegis_authority.workload_identities WHERE tenant_id = $1 AND workload_id = $2 FOR UPDATE"
+        ).bind(&tenant).bind(&workload).fetch_one::<(String,)>(&mut *blocker).await
+            .expect("hold workload row lock");
+
+        let activation = tokio::spawn(async move {
+            repository.activate_certificate(&context, &certificate, 1, "concurrent-activation", "race-workload-activation").await
+        });
+        wait_until_backend_is_blocked_by(&pool, blocker_pid).await;
+        sqlx::query(
+            "UPDATE aegis_authority.workload_identities SET status = 'disabled', row_version = row_version + 1 WHERE tenant_id = $1 AND workload_id = $2"
+        ).bind(&tenant).bind(&workload).execute(&mut *blocker).await
+            .expect("disable workload while holding its row lock");
+        blocker.commit().await.expect("commit workload disablement");
+        assert!(matches!(
+            activation.await.expect("join activation task"),
+            Err(WorkloadLifecycleError::StaleOrInvalidTransition)
+        ), "certificate activation must observe the committed workload disablement");
+        pool.close().await;
+    }
+
 }
