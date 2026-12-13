@@ -21,10 +21,13 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
-      - name: Install build prerequisites
+      - name: Verify runner build prerequisites
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes build-essential perl ca-certificates curl
+          set -euo pipefail
+          for tool in make gcc perl curl; do
+            command -v "$tool"
+          done
+          test -r /etc/ssl/certs/ca-certificates.crt
       - name: Build pinned OpenSSL 3.5.9
         run: |
           curl --fail --location --retry 3 \
