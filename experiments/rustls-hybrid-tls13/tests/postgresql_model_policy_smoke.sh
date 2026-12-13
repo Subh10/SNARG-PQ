@@ -127,8 +127,14 @@ fi
 
 # Model-policy registry RLS: each of the four new tables is tenant-isolated.
 for table in agent_model_policies agent_model_policy_revisions agent_model_policy_bindings agent_model_policy_audit_events; do
-  echo "Checking matching-tenant RLS visibility: ${table}"
-  psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --quiet --tuples-only --no-align <<SQL | grep -qx 1
+  expected_rows=1
+  # The draft revision inserted above is intentionally retained after the
+  # rejected binding attempt, so this table has two tenant-A rows.
+  if [[ "$table" == "agent_model_policy_revisions" ]]; then
+    expected_rows=2
+  fi
+  echo "Checking matching-tenant RLS visibility: ${table} (expected ${expected_rows})"
+  psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --quiet --tuples-only --no-align <<SQL | grep -qx "$expected_rows"
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
