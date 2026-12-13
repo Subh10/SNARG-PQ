@@ -102,7 +102,9 @@ pub enum TenantSessionError {
 impl fmt::Display for TenantSessionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Database(error) => write!(f, "tenant session database operation failed: {error}"),
+            Self::Database(error) => {
+                write!(f, "tenant session database operation failed: {error}")
+            }
             Self::InvalidTenantId => f.write_str("tenant identifier must not be empty"),
             Self::InvalidVerifiedIdentity => {
                 f.write_str("verified OIDC issuer and subject must not be empty")
@@ -131,10 +133,7 @@ pub async fn begin_tenant_session(
         return Err(TenantSessionError::InvalidTenantId);
     }
 
-    let mut transaction = pool
-        .begin()
-        .await
-        .map_err(TenantSessionError::Database)?;
+    let mut transaction = pool.begin().await.map_err(TenantSessionError::Database)?;
 
     sqlx::query("SELECT set_config('aegis.tenant_id', $1, true)")
         .bind(requested_tenant_id)
@@ -206,9 +205,7 @@ mod tests {
         ));
     }
 
-    fn futures_free_tenant_id_validation(
-        tenant_id: &str,
-    ) -> Result<(), TenantSessionError> {
+    fn futures_free_tenant_id_validation(tenant_id: &str) -> Result<(), TenantSessionError> {
         if tenant_id.trim().is_empty() {
             Err(TenantSessionError::InvalidTenantId)
         } else {
