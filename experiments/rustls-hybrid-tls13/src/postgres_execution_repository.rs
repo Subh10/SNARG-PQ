@@ -2577,6 +2577,10 @@ mod tests {
             tenant.clone(), "human".into(), format!("human:operator-{suffix}")
         ).expect("verified test principal");
 
+        let worker_principal = VerifiedExecutionPrincipal::from_verified_context(
+            tenant.clone(), "service".into(), format!("service:worker-{suffix}")
+        ).expect("verified worker principal");
+
         let mut tx = pool.begin().await.expect("begin fixture");
         set_tenant(&mut tx, &tenant).await.expect("set fixture tenant");
         sqlx::query("INSERT INTO aegis_authority.agents (tenant_id,agent_id,display_name,purpose,owner_subject_id,agent_type,environment,status,model_policy_id) VALUES ($1,$2,'Execution test','Test durable execution','owner','test','test','active','model-policy:test')")
@@ -2609,12 +2613,12 @@ mod tests {
             Err(CreateExecutionError::IdempotencyConflict)
         ));
 
-        let claim = repo.claim_one(&principal, 30).await.expect("claim work")
+        let claim = repo.claim_one(&worker_principal, 30).await.expect("claim work")
             .expect("one pending intent");
         assert_eq!(claim.execution_id, first.execution_id);
         assert_eq!(claim.fencing_token, 1);
         assert_eq!(claim.lease_owner, principal.subject_id);
-        assert!(repo.renew_lease(&principal, &claim, 45).await.expect("renew active lease"));
+        assert!(repo.renew_lease(&worker_principal, &claim, 45).await.expect("renew active lease"));
 
         let other_worker = VerifiedExecutionPrincipal::from_verified_context(
             tenant.clone(), "service".into(), "service:other-worker".into(),
@@ -2639,7 +2643,7 @@ mod tests {
         assert!(repo.claim_one(&principal, 30).await.expect("no duplicate claim").is_none());
         assert!(repo.claim_one(
             &VerifiedExecutionPrincipal::from_verified_context(
-                format!("other-{suffix}"), "service".into(), "worker-c".into(),
+                format!("other-{suffix}"), "service".into(), "service:worker-c".into(),
             ).expect("other-tenant worker principal"),
             30,
         ).await.expect("cross-tenant claim denied").is_none());
