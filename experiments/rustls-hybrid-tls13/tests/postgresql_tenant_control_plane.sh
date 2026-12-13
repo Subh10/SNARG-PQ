@@ -125,5 +125,6 @@ BEGIN
     END;
 END;
 $$;
+SQL
 
 echo "Tenant control-plane migration and contract checks passed."
