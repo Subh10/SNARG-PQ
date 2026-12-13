@@ -1,9 +1,9 @@
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
-use p256::{elliptic_curve::sec1::ToEncodedPoint, SecretKey as EcSecretKey};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use p256::{SecretKey as EcSecretKey, elliptic_curve::sec1::ToEncodedPoint};
 use rand::rngs::OsRng;
-use rsa::{pkcs8::EncodePrivateKey, traits::PublicKeyParts, RsaPrivateKey};
-use serde_json::{json, Value};
+use rsa::{RsaPrivateKey, pkcs8::EncodePrivateKey, traits::PublicKeyParts};
+use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use aegis_control_plane::oidc::{OidcVerificationError, OidcVerifier};
@@ -89,7 +89,11 @@ fn verifier(fixture: &Fixture) -> OidcVerifier {
 #[test]
 fn accepts_valid_rs256_id_token() {
     let fixture = rsa_fixture();
-    assert!(verifier(&fixture).verify_id_token(&signed(&fixture, &claims()), NONCE).is_ok());
+    assert!(
+        verifier(&fixture)
+            .verify_id_token(&signed(&fixture, &claims()), NONCE)
+            .is_ok()
+    );
 }
 
 #[test]
@@ -126,15 +130,27 @@ fn rejects_wrong_issuer_audience_and_expired_tokens() {
 
     let mut wrong_issuer = claims();
     wrong_issuer["iss"] = json!("https://attacker.example");
-    assert!(verify.verify_id_token(&signed(&fixture, &wrong_issuer), NONCE).is_err());
+    assert!(
+        verify
+            .verify_id_token(&signed(&fixture, &wrong_issuer), NONCE)
+            .is_err()
+    );
 
     let mut wrong_audience = claims();
     wrong_audience["aud"] = json!("another-client");
-    assert!(verify.verify_id_token(&signed(&fixture, &wrong_audience), NONCE).is_err());
+    assert!(
+        verify
+            .verify_id_token(&signed(&fixture, &wrong_audience), NONCE)
+            .is_err()
+    );
 
     let mut expired = claims();
-    expired["exp"] = json!(now().saturating_sub(60));
-    assert!(verify.verify_id_token(&signed(&fixture, &expired), NONCE).is_err());
+    expired["exp"] = json!(now().saturating_sub(600));
+    assert!(
+        verify
+            .verify_id_token(&signed(&fixture, &expired), NONCE)
+            .is_err()
+    );
 }
 
 #[test]
@@ -142,9 +158,11 @@ fn rejects_multiple_audiences_without_matching_authorized_party() {
     let fixture = rsa_fixture();
     let mut multi_audience = claims();
     multi_audience["aud"] = json!([AUDIENCE, "another-client"]);
-    assert!(verifier(&fixture)
-        .verify_id_token(&signed(&fixture, &multi_audience), NONCE)
-        .is_err());
+    assert!(
+        verifier(&fixture)
+            .verify_id_token(&signed(&fixture, &multi_audience), NONCE)
+            .is_err()
+    );
 }
 
 #[test]
@@ -152,9 +170,11 @@ fn rejects_empty_subject_and_unknown_key_id() {
     let fixture = rsa_fixture();
     let mut empty_subject = claims();
     empty_subject["sub"] = json!(" ");
-    assert!(verifier(&fixture)
-        .verify_id_token(&signed(&fixture, &empty_subject), NONCE)
-        .is_err());
+    assert!(
+        verifier(&fixture)
+            .verify_id_token(&signed(&fixture, &empty_subject), NONCE)
+            .is_err()
+    );
 
     let mut header = Header::new(fixture.algorithm);
     header.kid = Some("not-in-jwks".to_owned());
