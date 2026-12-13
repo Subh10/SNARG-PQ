@@ -64,9 +64,7 @@ impl ControlPlaneConfig {
         let database_url = database_url
             .filter(|v| !v.trim().is_empty())
             .ok_or(ConfigError::MissingDatabaseUrl)?;
-        if !(database_url.starts_with("postgres://")
-            || database_url.starts_with("postgresql://"))
-        {
+        if !(database_url.starts_with("postgres://") || database_url.starts_with("postgresql://")) {
             return Err(ConfigError::InvalidDatabaseUrl);
         }
         let bind_addr = match bind_addr {
@@ -132,8 +130,7 @@ mod tests {
             ConfigError::MissingDatabaseUrl
         );
         assert_eq!(
-            ControlPlaneConfig::from_pairs([("DATABASE_URL", "mysql://localhost/db")])
-                .unwrap_err(),
+            ControlPlaneConfig::from_pairs([("DATABASE_URL", "mysql://localhost/db")]).unwrap_err(),
             ConfigError::InvalidDatabaseUrl
         );
     }
