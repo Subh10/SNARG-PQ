@@ -45,6 +45,7 @@ pub enum InventoryError {
     InvalidIdentifier,
     InvalidDisplayName,
     InvalidMetadata,
+    InvalidLimit,
     Database,
 }
 
@@ -54,6 +55,7 @@ impl fmt::Display for InventoryError {
             Self::InvalidIdentifier => "application and connector identifiers must be non-empty",
             Self::InvalidDisplayName => "application display name must be non-empty",
             Self::InvalidMetadata => "source metadata must be a JSON object",
+            Self::InvalidLimit => "inventory page limit must be between 1 and 500",
             Self::Database => "SaaS inventory database operation failed",
         })
     }
@@ -61,13 +63,7 @@ impl fmt::Display for InventoryError {
 
 impl std::error::Error for InventoryError {}
 
-/// Insert or refresh an application observation within an already-authorized
-/// tenant transaction. The unique key is (tenant, installation, external ID),
-/// so IDs from different connectors never silently collide.
-pub async fn upsert_application(
-    session: &mut TenantSession,
-    observation: &ApplicationObservation,
-) -> Result<(), InventoryError> {
+fn validate_observation(observation: &ApplicationObservation) -> Result<(), InventoryError> {
     if [
         observation.application_id.as_str(),
         observation.installation_id.as_str(),
@@ -84,6 +80,17 @@ pub async fn upsert_application(
     if !observation.source_metadata.is_object() {
         return Err(InventoryError::InvalidMetadata);
     }
+    Ok(())
+}
+
+/// Insert or refresh an application observation within an already-authorized
+/// tenant transaction. The unique key is (tenant, installation, external ID),
+/// so IDs from different connectors never silently collide.
+pub async fn upsert_application(
+    session: &mut TenantSession,
+    observation: &ApplicationObservation,
+) -> Result<(), InventoryError> {
+    validate_observation(observation)?;
 
     sqlx::query(
         "INSERT INTO aegis_control_plane.discovered_applications
@@ -121,7 +128,7 @@ pub async fn list_applications(
     limit: i64,
 ) -> Result<Vec<DiscoveredApplication>, InventoryError> {
     if !(1..=500).contains(&limit) {
-        return Err(InventoryError::InvalidIdentifier);
+        return Err(InventoryError::InvalidLimit);
     }
 
     let rows = sqlx::query(
@@ -175,17 +182,21 @@ mod tests {
     fn rejects_blank_external_identifiers() {
         let mut value = observation();
         value.external_id = "  ".to_owned();
-        assert_eq!(
-            [value.application_id.as_str(), value.installation_id.as_str(), value.external_id.as_str()]
-                .iter().any(|part| part.trim().is_empty()),
-            true
-        );
+        assert_eq!(validate_observation(&value), Err(InventoryError::InvalidIdentifier));
+    }
+
+    #[test]
+    fn rejects_blank_display_name() {
+        let mut value = observation();
+        value.display_name = "  ".to_owned();
+        assert_eq!(validate_observation(&value), Err(InventoryError::InvalidDisplayName));
     }
 
     #[test]
     fn rejects_non_object_source_metadata() {
-        let value = serde_json::json!([]);
-        assert!(!value.is_object());
+        let mut value = observation();
+        value.source_metadata = serde_json::json!([]);
+        assert_eq!(validate_observation(&value), Err(InventoryError::InvalidMetadata));
     }
 
     #[test]
