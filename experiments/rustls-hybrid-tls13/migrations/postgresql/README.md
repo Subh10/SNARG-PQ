@@ -1,6 +1,6 @@
 # PostgreSQL agent-authority migration (experimental)
 
-The PostgreSQL reference schema is an experimental DDL artifact, not yet connected to a production application service. The CI PostgreSQL contract workflow applies migrations `0001`–`0004` to a disposable PostgreSQL 16 service and exercises schema, tenant-isolation, durable-execution, and provider-ledger invariants; that CI coverage is not a production deployment.
+The PostgreSQL reference schema is an experimental DDL artifact, not yet connected to a production application service. The `postgresql-contract` job in `.github/workflows/ci.yml` applies migrations `0001`–`0010` in order across its disposable PostgreSQL 16 databases and exercises the base schema, tenant isolation, durable execution, provider ledger, verifier-profile allocation, model-policy registry, and certificate-identity immutability contracts. This CI coverage is not a production deployment.
 
 ## Baseline
 
@@ -8,7 +8,7 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 - Schema namespace: `aegis_authority`.
 - Transactional DDL: the migration is wrapped in `BEGIN` / `COMMIT`.
 - Timestamps use `timestamptz`; defaults use database `clock_timestamp()`.
-- Opaque identifiers are supplied by the application; this migration does not require an extension.
+- Opaque identifiers are supplied by the application. Migration 0009 requires PostgreSQL's `pgcrypto` extension for database-enforced SHA-256 verification of canonical JSONB policy documents; the migration creates it if absent. The migration role must therefore be permitted to install the trusted extension (or an administrator must pre-install it).
 - Budget limits are integer minor units paired with a three-letter currency code. The application must validate currency codes against its supported-currency registry.
 - `resource_scope` and `constraints` are JSONB objects only. The service must validate them against versioned schemas and evaluate them with typed policy code; they must never be converted into SQL or treated as authorization by themselves.
 
@@ -18,8 +18,14 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 2. `0002_durable_tool_execution.sql` — durable execution intents and lease-event history.
 3. `0003_tenant_row_level_security.sql` — forced tenant row-level security for the authority and execution tables.
 4. `0004_provider_attempt_ledger.sql` — Stripe **test-mode only** provider-attempt identity and append-only provider observations. It is deliberately applied after the execution tables and RLS baseline.
+5. `0005_workload_identity_registry.sql` — tenant-scoped issuer, workload, certificate and append-only lifecycle audit registry.
+6. `0006_workload_verifier_profiles.sql` — versioned verifier trust profiles.
+7. `0007_verifier_profile_immutable_lifecycle.sql` — immutable verifier profile trust configuration and one-way lifecycle.
+8. `0008_verifier_profile_version_reservations.sql` — durable profile-version reservations.
+9. `0009_agent_model_policy_registry.sql` — tenant-scoped model-policy identities, immutable revisions, agent bindings, append-only audit, and row-level security. It does not enable runtime policy enforcement or backfill legacy policy IDs.
+10. `0010_workload_certificate_identity_immutable.sql` — database-enforced immutability of certificate identity, issuer/workload parent references, SAN, fingerprint, serial and certificate validity bounds. Operational registration windows remain lifecycle-mutable. Certificate rotation must create a new row.
 
-The executable smoke suite is `../tests/postgresql_migration_smoke.sh`; the CI workflow is `.github/workflows/postgresql-contract.yml`.
+The executable contract scripts are `../tests/postgresql_migration_smoke.sh`, `../tests/postgresql_verifier_profile_allocation.sh`, `../tests/postgresql_model_policy_smoke.sh`, and `../tests/postgresql_certificate_identity_contract.sh`. The CI workflow is `../../../../.github/workflows/ci.yml`.
 
 ## Tables
 
