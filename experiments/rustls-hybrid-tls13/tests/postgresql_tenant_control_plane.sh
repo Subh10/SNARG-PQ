@@ -23,17 +23,26 @@ GRANT SELECT, INSERT ON aegis_control_plane.audit_events TO aegis_control_plane_
 GRANT SELECT ON aegis_control_plane.principals, aegis_control_plane.permissions
 TO aegis_control_plane_runtime;
 
+SELECT set_config('aegis.tenant_id', 'tenant-a', false);
 INSERT INTO aegis_control_plane.tenants (tenant_id, display_name, status)
-VALUES ('tenant-a', 'Tenant A', 'active'), ('tenant-b', 'Tenant B', 'active');
+VALUES ('tenant-a', 'Tenant A', 'active');
+SELECT set_config('aegis.tenant_id', 'tenant-b', false);
+INSERT INTO aegis_control_plane.tenants (tenant_id, display_name, status)
+VALUES ('tenant-b', 'Tenant B', 'active');
+SELECT set_config('aegis.tenant_id', 'tenant-a', false);
 INSERT INTO aegis_control_plane.principals (principal_id, issuer, subject)
 VALUES ('principal-a', 'https://idp.example', 'subject-a'),
        ('principal-b', 'https://idp.example', 'subject-b');
 INSERT INTO aegis_control_plane.memberships (tenant_id, membership_id, principal_id, status)
-VALUES ('tenant-a', 'membership-a', 'principal-a', 'active'),
-       ('tenant-b', 'membership-b', 'principal-b', 'active');
+VALUES ('tenant-a', 'membership-a', 'principal-a', 'active');
 INSERT INTO aegis_control_plane.roles (tenant_id, role_id, role_name, is_system_role)
-VALUES ('tenant-a', 'role-admin-a', 'admin', true),
-       ('tenant-b', 'role-admin-b', 'admin', true);
+VALUES ('tenant-a', 'role-admin-a', 'admin', true);
+SELECT set_config('aegis.tenant_id', 'tenant-b', false);
+INSERT INTO aegis_control_plane.memberships (tenant_id, membership_id, principal_id, status)
+VALUES ('tenant-b', 'membership-b', 'principal-b', 'active');
+INSERT INTO aegis_control_plane.roles (tenant_id, role_id, role_name, is_system_role)
+VALUES ('tenant-b', 'role-admin-b', 'admin', true);
+SELECT set_config('aegis.tenant_id', 'tenant-a', false);
 INSERT INTO aegis_control_plane.permissions (permission_id, description)
 VALUES ('identity.read', 'Read identity inventory');
 INSERT INTO aegis_control_plane.role_permissions (tenant_id, role_id, permission_id)
@@ -96,7 +105,8 @@ END;
 $$;
 
 -- Audit rows are immutable through ordinary UPDATE/DELETE paths.
-DO $$
+SELECT set_config('aegis.tenant_id', 'tenant-a', false);
+DO $
 BEGIN
     BEGIN
         UPDATE aegis_control_plane.audit_events
