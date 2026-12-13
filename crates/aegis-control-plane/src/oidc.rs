@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use jsonwebtoken::{decode, decode_header, jwk::JwkSet, Algorithm, DecodingKey, Validation};
+use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
 use serde::Deserialize;
 
 use crate::tenant_session::{TenantSessionError, VerifiedOidcIdentity};
@@ -37,7 +37,11 @@ impl OidcVerifier {
         if jwks.keys.is_empty() {
             return Err(OidcVerificationError::InvalidJwks);
         }
-        Ok(Self { issuer, audience, jwks })
+        Ok(Self {
+            issuer,
+            audience,
+            jwks,
+        })
     }
 
     /// Validates signature, issuer, audience, expiry and the caller's nonce.
@@ -56,9 +60,15 @@ impl OidcVerifier {
         if !matches!(header.alg, Algorithm::RS256 | Algorithm::ES256) {
             return Err(OidcVerificationError::UnsupportedAlgorithm);
         }
-        let kid = header.kid.as_deref().filter(|value| !value.is_empty())
+        let kid = header
+            .kid
+            .as_deref()
+            .filter(|value| !value.is_empty())
             .ok_or(OidcVerificationError::MissingKeyId)?;
-        let jwk = self.jwks.keys.iter()
+        let jwk = self
+            .jwks
+            .keys
+            .iter()
             .find(|key| key.common.key_id.as_deref() == Some(kid))
             .ok_or(OidcVerificationError::UnknownSigningKey)?;
         let key = DecodingKey::from_jwk(jwk).map_err(|_| OidcVerificationError::InvalidJwks)?;
@@ -69,13 +79,17 @@ impl OidcVerifier {
         validation.validate_exp = true;
 
         let claims = decode::<OidcClaims>(token, &key, &validation)
-            .map_err(|_| OidcVerificationError::InvalidToken)?.claims;
+            .map_err(|_| OidcVerificationError::InvalidToken)?
+            .claims;
         let audience_matches = match &claims.audience {
             serde_json::Value::String(value) => value == &self.audience,
-            serde_json::Value::Array(values) => values.iter().any(|value| value.as_str() == Some(&self.audience)),
+            serde_json::Value::Array(values) => values
+                .iter()
+                .any(|value| value.as_str() == Some(&self.audience)),
             _ => false,
         };
-        let multiple_audiences = matches!(&claims.audience, serde_json::Value::Array(values) if values.len() > 1);
+        let multiple_audiences =
+            matches!(&claims.audience, serde_json::Value::Array(values) if values.len() > 1);
         if claims.issuer != self.issuer
             || claims.subject.trim().is_empty()
             || claims.nonce != expected_nonce
@@ -136,8 +150,7 @@ impl std::error::Error for OidcVerificationError {}
 mod tests {
     use super::*;
 
-    const JWKS: &str =
-        r#"{ "keys": [{ "kty": "RSA", "kid": "known", "n": "AQ", "e": "AQ" }] }"#;
+    const JWKS: &str = r#"{ "keys": [{ "kty": "RSA", "kid": "known", "n": "AQ", "e": "AQ" }] }"#;
 
     #[test]
     fn rejects_empty_issuer_or_audience() {
@@ -166,7 +179,8 @@ mod tests {
     #[test]
     fn rejects_unsupported_algorithm_before_key_lookup() {
         let verifier = OidcVerifier::new("https://issuer.example", "client", JWKS).unwrap();
-        let token = "eyJhbGciOiJIUzI1NiIsImtpZCI6Imtub3duIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ1c2VyIn0.signature";
+        let token =
+            "eyJhbGciOiJIUzI1NiIsImtpZCI6Imtub3duIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ1c2VyIn0.signature";
         assert!(matches!(
             verifier.verify_id_token(token, "nonce"),
             Err(OidcVerificationError::UnsupportedAlgorithm)
