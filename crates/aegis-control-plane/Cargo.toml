@@ -1,0 +1,13 @@
+[package]
+name = "aegis-control-plane"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Initial service configuration and readiness contracts for AEGIS-PQ"
+
+[lib]
+path = "src/lib.rs"
+
+[lints]
+workspace = true

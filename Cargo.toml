@@ -4,6 +4,7 @@ members = [
     "crates/aegis-pq-core",
     "crates/aegis-pq-trust",
     "crates/aegis-pq-research",
+    "crates/aegis-control-plane",
 ]
 
 [workspace.package]
