@@ -19,6 +19,9 @@ pub struct VerifiedOidcIdentity {
 }
 
 impl VerifiedOidcIdentity {
+    // Reserved for the authentication adapter; intentionally not callable by
+    // external crates until that adapter is implemented.
+    #[allow(dead_code)]
     pub(crate) fn from_verified_claims(
         issuer: impl Into<String>,
         subject: impl Into<String>,
