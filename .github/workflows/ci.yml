@@ -238,3 +238,5 @@ jobs:
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0010_workload_certificate_identity_immutable.sql
       - name: Test workload certificate identity immutability
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_certificate_identity_contract.sh
+      - name: Test tenant control-plane registry and RLS contracts
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_tenant_control_plane.sh
