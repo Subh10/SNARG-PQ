@@ -132,14 +132,17 @@ impl PostgresExecutionRepository {
         )
         .bind(&principal.tenant_id).bind(&request.agent_id)
         .fetch_optional(&mut *tx).await?;
-        let binding_row: Option<String> = sqlx::query_scalar(
-            "SELECT binding_id FROM aegis_authority.agent_invocation_bindings WHERE tenant_id=$1 AND agent_id=$2 AND principal_type=$3 AND subject_id=$4 AND environment=$5 AND not_before <= clock_timestamp() AND expires_at > clock_timestamp() AND revoked_at IS NULL FOR SHARE"
+        // The verified principal carries no environment claim. Resolve it only
+        // from the server-managed binding registry, and fail closed unless exactly
+        // one active binding matches this principal and agent.
+        let binding_rows: Vec<String> = sqlx::query_scalar(
+            "SELECT binding_id FROM aegis_authority.agent_invocation_bindings WHERE tenant_id=$1 AND agent_id=$2 AND principal_type=$3 AND subject_id=$4 AND not_before <= clock_timestamp() AND expires_at > clock_timestamp() AND revoked_at IS NULL FOR SHARE"
         )
         .bind(&principal.tenant_id).bind(&request.agent_id)
         .bind(&principal.principal_type).bind(&principal.subject_id)
-        .fetch_optional(&mut *tx).await?;
+        .fetch_all(&mut *tx).await?;
         let agent_ok = agent_row.is_some();
-        let binding_ok = binding_row.is_some();
+        let binding_ok = binding_rows.len() == 1;
         let grant_version: Option<i64> = sqlx::query_scalar(
             "SELECT grant_version FROM aegis_authority.tool_grants WHERE tenant_id=$1 AND agent_id=$2 AND grant_id=$3 AND operation_id=$4 AND resource_scope @> jsonb_build_object('ids', jsonb_build_array($5::text)) AND not_before <= clock_timestamp() AND expires_at > clock_timestamp() AND revoked_at IS NULL FOR SHARE"
         )
