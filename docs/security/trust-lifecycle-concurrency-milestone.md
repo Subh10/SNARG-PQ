@@ -1,6 +1,6 @@
 # Trust lifecycle concurrency milestone
 
-Status: **integrated implementation; all 10 exact-head check-runs pass on PR #119 head `66fd47e4c148877be2fd418ca8689156cc29302d`; broader lifecycle review, cross-entity race coverage, and independent security review remain**. Historical PR #113 evidence is identified separately below.
+Status: **integrated implementation; all 10 exact-head check-runs pass on PR #119 head `f7a937f257d1f64026d3d8479f710b709b3482cc`; broader lifecycle review, cross-entity race coverage, and independent security review remain**. Historical PR #113 evidence is identified separately below.
 
 ## Scope
 
@@ -30,7 +30,7 @@ The baseline includes revocation-wins dispatch-gate tests for verifier profile, 
 
 The issuer dispatch-first test holds the later execution-intent row as a deterministic barrier, starts authenticated dispatch, verifies dispatch is waiting on that row after acquiring earlier authorization locks, and then starts authorized issuer revocation. The test verifies revocation is blocked behind dispatch's issuer `FOR SHARE` lock; releasing the intent barrier allows dispatch to commit first, after which the authorized revocation commits.
 
-This demonstrates issuer-level dispatch-first serialization. PR #119 now adds `concurrent_verifier_profile_revocation_waits_for_dispatch_linearization`, using the same deterministic execution-intent barrier and the authorized verifier-profile lifecycle API. Its exact-head CI passed all 10 check-runs on `f38769f88059ae0acec407742d6b1040ad3398be`. Dispatch-first ordering for every lifecycle entity is not yet demonstrated.
+This demonstrates issuer-level dispatch-first serialization. PR #119 now adds `concurrent_verifier_profile_revocation_waits_for_dispatch_linearization`, using the same deterministic execution-intent barrier and the authorized verifier-profile lifecycle API. Its exact-head CI passed all 10 check-runs on the current PR #119 head `f7a937f257d1f64026d3d8479f710b709b3482cc`. Dispatch-first ordering for every lifecycle entity is not yet demonstrated.
 
 ## Authorized lifecycle API requirements
 
@@ -82,7 +82,7 @@ Denied dispatch should leave the intent `leased`, create no provider-attempt rec
 - [ ] Broaden cross-entity lifecycle API / dispatch race coverage.
 - [ ] Implement a provider-attempt ledger and provider transport boundary before adding denied-dispatch ledger/transport assertions; neither exists in this experiment.
 - [x] Add explicit CI invocations for verifier-profile and workload lifecycle PostgreSQL test modules.
-- [x] Run all required workflows successfully on PR #119 head `f38769f88059ae0acec407742d6b1040ad3398be`; all 10 check-runs passed on exact PR #119 head `66fd47e4c148877be2fd418ca8689156cc29302d`, including PostgreSQL lifecycle, audit rollback, issuer dispatch-first, and verifier-profile dispatch-first coverage.
+- [x] Run all required workflows successfully on current PR #119 head `f7a937f257d1f64026d3d8479f710b709b3482cc`; all 10 check-runs passed, including PostgreSQL lifecycle, audit rollback, issuer dispatch-first, and verifier-profile dispatch-first coverage.
 - [ ] Complete independent security review before merge.
 
 ## Historical implementation evidence (PR #113)
