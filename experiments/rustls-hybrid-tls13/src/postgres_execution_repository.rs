@@ -133,7 +133,7 @@ impl PostgresExecutionRepository {
         .bind(&principal.tenant_id).bind(&request.agent_id)
         .fetch_optional(&mut *tx).await?;
         let binding_row: Option<String> = sqlx::query_scalar(
-            "SELECT binding_id FROM aegis_authority.agent_invocation_bindings WHERE tenant_id=$1 AND agent_id=$2 AND principal_type=$3 AND subject_id=$4 AND not_before <= clock_timestamp() AND expires_at > clock_timestamp() AND revoked_at IS NULL FOR SHARE"
+            "SELECT binding_id FROM aegis_authority.agent_invocation_bindings WHERE tenant_id=$1 AND agent_id=$2 AND principal_type=$3 AND subject_id=$4 AND environment=$5 AND not_before <= clock_timestamp() AND expires_at > clock_timestamp() AND revoked_at IS NULL FOR SHARE"
         )
         .bind(&principal.tenant_id).bind(&request.agent_id)
         .bind(&principal.principal_type).bind(&principal.subject_id)
@@ -282,15 +282,15 @@ impl PostgresExecutionRepository {
 
         // Read immutable intent attributes to discover the authorization rows.
         // The intent is locked and rechecked after registry/authority locks.
-        let intent: Option<(String, String, String, String, String, i64, String)> =
+        let intent: Option<(String, String, String, String, String, i64, String, Option<String>, Option<String>, Option<String>)> =
             sqlx::query_as(
-                "SELECT agent_id,grant_id,principal_type,principal_subject_id,operation_id,grant_version,COALESCE(intent->>'resource','') FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2"
+                "SELECT agent_id,grant_id,principal_type,principal_subject_id,operation_id,grant_version,COALESCE(intent->>'resource',''),model_artifact_id,data_egress_classification,required_tool_capability FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2"
             )
             .bind(tenant_id)
             .bind(claim.execution_id)
             .fetch_optional(&mut *tx)
             .await?;
-        let Some((agent_id, grant_id, principal_type, subject_id, operation_id, grant_version, resource_id)) = intent else {
+        let Some((agent_id, grant_id, principal_type, subject_id, operation_id, grant_version, resource_id, model_artifact_id, data_egress_classification, required_tool_capability)) = intent else {
             tx.rollback().await?;
             return Ok(false);
         };
@@ -410,21 +410,63 @@ impl PostgresExecutionRepository {
         .bind(tenant_id).bind(&agent_id).bind(&grant_id)
         .bind(&operation_id).bind(grant_version).bind(&resource_id)
         .fetch_optional(&mut *tx).await?;
-        if agent.is_none() || binding.is_none() || grant.is_none() {
+        if agent_environment.is_none() || binding.is_none() || grant.is_none() {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+
+        // Exactly one active policy binding must match the agent environment.
+        // The identity, immutable revision and binding stay locked through dispatch.
+        let policy_rows: Vec<(String, i32, serde_json::Value)> = sqlx::query_as(
+            "SELECT b.binding_id, r.schema_version, r.policy_document
+             FROM aegis_authority.agent_model_policy_bindings b
+             JOIN aegis_authority.agent_model_policies p
+               ON p.tenant_id=b.tenant_id AND p.policy_id=b.policy_id
+             JOIN aegis_authority.agent_model_policy_revisions r
+               ON r.tenant_id=b.tenant_id AND r.policy_id=b.policy_id AND r.policy_version=b.policy_version
+             WHERE b.tenant_id=$1 AND b.agent_id=$2 AND b.environment=$3
+               AND b.status='active' AND b.not_before <= clock_timestamp()
+               AND (b.expires_at IS NULL OR b.expires_at > clock_timestamp())
+               AND p.status='active' AND r.status='published'
+             FOR SHARE OF b, p, r"
+        )
+        .bind(tenant_id).bind(&agent_id).bind(expected_environment)
+        .fetch_all(&mut *tx).await?;
+        if policy_rows.len() != 1 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        let (_, policy_schema, policy_document) = &policy_rows[0];
+        let (Some(model_id), Some(egress), Some(capability)) = (
+            model_artifact_id.as_deref(), data_egress_classification.as_deref(),
+            required_tool_capability.as_deref(),
+        ) else {
+            tx.rollback().await?;
+            return Ok(false);
+        };
+        let policy = match crate::model_policy::ModelPolicyV1::parse(*policy_schema, policy_document) {
+            Ok(policy) => policy,
+            Err(_) => { tx.rollback().await?; return Ok(false); }
+        };
+        if policy.authorize(&crate::model_policy::ExecutionModelContext {
+            model_artifact_id: model_id,
+            data_egress_classification: egress,
+            required_tool_capability: capability,
+        }).is_err() {
             tx.rollback().await?;
             return Ok(false);
         }
 
         // Lock and re-read the intent only after the authority rows, then make
         // the conditional transition under the same transaction snapshot/locks.
-        let current: Option<(String, String, String, String, String, i64, String)> = sqlx::query_as(
-            "SELECT principal_type,principal_subject_id,agent_id,grant_id,operation_id,grant_version,COALESCE(intent->>'resource','') FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2 AND status='leased' AND lease_owner=$3 AND fencing_token=$4 AND lease_expires_at > clock_timestamp() FOR UPDATE"
+        let current: Option<(String, String, String, String, String, i64, String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT principal_type,principal_subject_id,agent_id,grant_id,operation_id,grant_version,COALESCE(intent->>'resource',''),model_artifact_id,data_egress_classification,required_tool_capability FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2 AND status='leased' AND lease_owner=$3 AND fencing_token=$4 AND lease_expires_at > clock_timestamp() FOR UPDATE"
         )
         .bind(tenant_id).bind(claim.execution_id)
         .bind(&claim.lease_owner).bind(claim.fencing_token)
         .fetch_optional(&mut *tx).await?;
         let valid_intent = current.as_ref().is_some_and(
-            |(kind, subject, agent, current_grant, current_operation, version, current_resource)| {
+            |(kind, subject, agent, current_grant, current_operation, version, current_resource, current_model, current_egress, current_capability)| {
                 kind == "service"
                     && subject == &principal.subject_id
                     && agent == &agent_id
@@ -432,6 +474,9 @@ impl PostgresExecutionRepository {
                     && current_operation == &operation_id
                     && *version == grant_version
                     && current_resource == &resource_id
+                    && current_model == &model_artifact_id
+                    && current_egress == &data_egress_classification
+                    && current_capability == &required_tool_capability
             },
         );
         if !valid_intent {
@@ -500,12 +545,12 @@ impl PostgresExecutionRepository {
         let mut tx = self.pool.begin().await?;
         set_tenant(&mut tx, &principal.tenant_id).await?;
 
-        let row: Option<(String, String, String, String, String, i64, String)> = sqlx::query_as(
-            "SELECT agent_id,grant_id,principal_type,principal_subject_id,operation_id,grant_version,COALESCE(intent->>'resource','') FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2"
+        let row: Option<(String, String, String, String, String, i64, String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT agent_id,grant_id,principal_type,principal_subject_id,operation_id,grant_version,COALESCE(intent->>'resource',''),model_artifact_id,data_egress_classification,required_tool_capability FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2"
         )
         .bind(&principal.tenant_id).bind(claim.execution_id)
         .fetch_optional(&mut *tx).await?;
-        let Some((agent_id, grant_id, principal_type, subject_id, operation_id, grant_version, resource_id)) = row else {
+        let Some((agent_id, grant_id, principal_type, subject_id, operation_id, grant_version, resource_id, model_artifact_id, data_egress_classification, required_tool_capability)) = row else {
             tx.rollback().await?;
             return Ok(false);
         };
@@ -518,8 +563,8 @@ impl PostgresExecutionRepository {
 
         // Keep the authorization lock order consistent with intent creation:
         // agent, invocation binding, grant, then conditional intent transition.
-        let agent: Option<String> = sqlx::query_scalar(
-            "SELECT agent_id FROM aegis_authority.agents WHERE tenant_id=$1 AND agent_id=$2 AND status='active' AND (expires_at IS NULL OR expires_at > clock_timestamp()) FOR SHARE"
+        let agent_environment: Option<String> = sqlx::query_scalar(
+            "SELECT environment FROM aegis_authority.agents WHERE tenant_id=$1 AND agent_id=$2 AND status='active' AND (expires_at IS NULL OR expires_at > clock_timestamp()) FOR SHARE"
         )
         .bind(&principal.tenant_id).bind(&agent_id)
         .fetch_optional(&mut *tx).await?;
@@ -528,6 +573,7 @@ impl PostgresExecutionRepository {
         )
         .bind(&principal.tenant_id).bind(&agent_id)
         .bind(&principal.principal_type).bind(&principal.subject_id)
+        .bind(agent_environment.as_deref().unwrap_or(""))
         .fetch_optional(&mut *tx).await?;
         let grant: Option<i64> = sqlx::query_scalar(
             "SELECT grant_version FROM aegis_authority.tool_grants WHERE tenant_id=$1 AND agent_id=$2 AND grant_id=$3 AND operation_id=$4 AND grant_version=$5 AND resource_scope @> jsonb_build_object('ids',jsonb_build_array($6::text)) AND not_before <= clock_timestamp() AND expires_at > clock_timestamp() AND revoked_at IS NULL FOR SHARE"
@@ -536,6 +582,50 @@ impl PostgresExecutionRepository {
         .bind(&operation_id).bind(grant_version).bind(&resource_id)
         .fetch_optional(&mut *tx).await?;
         if agent.is_none() || binding.is_none() || grant.is_none() {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+
+        let Some(environment) = agent_environment.as_deref() else {
+            tx.rollback().await?;
+            return Ok(false);
+        };
+        let policy_rows: Vec<(String, i32, serde_json::Value)> = sqlx::query_as(
+            "SELECT b.binding_id, r.schema_version, r.policy_document
+             FROM aegis_authority.agent_model_policy_bindings b
+             JOIN aegis_authority.agent_model_policies p
+               ON p.tenant_id=b.tenant_id AND p.policy_id=b.policy_id
+             JOIN aegis_authority.agent_model_policy_revisions r
+               ON r.tenant_id=b.tenant_id AND r.policy_id=b.policy_id AND r.policy_version=b.policy_version
+             WHERE b.tenant_id=$1 AND b.agent_id=$2 AND b.environment=$3
+               AND b.status='active' AND b.not_before <= clock_timestamp()
+               AND (b.expires_at IS NULL OR b.expires_at > clock_timestamp())
+               AND p.status='active' AND r.status='published'
+             FOR SHARE OF b, p, r"
+        )
+        .bind(&principal.tenant_id).bind(&agent_id).bind(environment)
+        .fetch_all(&mut *tx).await?;
+        if policy_rows.len() != 1 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        let (_, policy_schema, policy_document) = &policy_rows[0];
+        let (Some(model_id), Some(egress), Some(capability)) = (
+            model_artifact_id.as_deref(), data_egress_classification.as_deref(),
+            required_tool_capability.as_deref(),
+        ) else {
+            tx.rollback().await?;
+            return Ok(false);
+        };
+        let policy = match crate::model_policy::ModelPolicyV1::parse(*policy_schema, policy_document) {
+            Ok(policy) => policy,
+            Err(_) => { tx.rollback().await?; return Ok(false); }
+        };
+        if policy.authorize(&crate::model_policy::ExecutionModelContext {
+            model_artifact_id: model_id,
+            data_egress_classification: egress,
+            required_tool_capability: capability,
+        }).is_err() {
             tx.rollback().await?;
             return Ok(false);
         }
