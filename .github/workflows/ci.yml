@@ -230,3 +230,13 @@ jobs:
         run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml postgres_execution_repository::tests::legacy_dispatch_rejects_service_principal_without_database_access -- --exact --nocapture
       - name: Test persisted authorization contract
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_authorization_contract.sh
+      - name: Apply verifier-profile version reservation migration to contract database
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0008_verifier_profile_version_reservations.sql
+      - name: Apply model-policy registry migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0009_agent_model_policy_registry.sql
+      - name: Test model-policy registry publication, lifecycle, and tenant RLS
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_model_policy_smoke.sh
+      - name: Apply workload certificate identity immutability migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0010_workload_certificate_identity_immutable.sql
+      - name: Test workload certificate identity immutability
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_certificate_identity_contract.sh
