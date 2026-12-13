@@ -54,8 +54,14 @@ pub struct NewExecutionIntent {
     pub operation_id: String,
     pub resource_id: String,
     pub idempotency_key: String,
-    /// SHA-256 over versioned canonical semantic request bytes.
+    /// SHA-256 over versioned canonical semantic request bytes, including policy context.
     pub request_digest: [u8; 32],
+    /// Exact selected model artifact identifier; never inferred from model output.
+    pub model_artifact_id: String,
+    /// Explicit data-egress classification supplied by the trusted caller.
+    pub data_egress_classification: String,
+    /// Exact tool capability required by this execution.
+    pub required_tool_capability: String,
     /// Validated, secret-free semantic intent. Never pass raw model output.
     pub intent: serde_json::Value,
 }
@@ -105,6 +111,11 @@ impl PostgresExecutionRepository {
             || request.operation_id.trim().is_empty()
             || request.resource_id.trim().is_empty()
             || !(22..=200).contains(&request.idempotency_key.len())
+            || request.model_artifact_id.trim().is_empty()
+            || request.model_artifact_id.len() > 512
+            || !matches!(request.data_egress_classification.as_str(), "private" | "approved" | "public")
+            || request.required_tool_capability.trim().is_empty()
+            || request.required_tool_capability.len() > 256
             || !request.intent.is_object()
             || request.intent.get("resource").and_then(serde_json::Value::as_str) != Some(request.resource_id.as_str())
         {
@@ -121,14 +132,17 @@ impl PostgresExecutionRepository {
         )
         .bind(&principal.tenant_id).bind(&request.agent_id)
         .fetch_optional(&mut *tx).await?;
-        let binding_row: Option<String> = sqlx::query_scalar(
+        // The verified principal carries no environment claim. Resolve it only
+        // from the server-managed binding registry, and fail closed unless exactly
+        // one active binding matches this principal and agent.
+        let binding_rows: Vec<String> = sqlx::query_scalar(
             "SELECT binding_id FROM aegis_authority.agent_invocation_bindings WHERE tenant_id=$1 AND agent_id=$2 AND principal_type=$3 AND subject_id=$4 AND not_before <= clock_timestamp() AND expires_at > clock_timestamp() AND revoked_at IS NULL FOR SHARE"
         )
         .bind(&principal.tenant_id).bind(&request.agent_id)
         .bind(&principal.principal_type).bind(&principal.subject_id)
-        .fetch_optional(&mut *tx).await?;
+        .fetch_all(&mut *tx).await?;
         let agent_ok = agent_row.is_some();
-        let binding_ok = binding_row.is_some();
+        let binding_ok = binding_rows.len() == 1;
         let grant_version: Option<i64> = sqlx::query_scalar(
             "SELECT grant_version FROM aegis_authority.tool_grants WHERE tenant_id=$1 AND agent_id=$2 AND grant_id=$3 AND operation_id=$4 AND resource_scope @> jsonb_build_object('ids', jsonb_build_array($5::text)) AND not_before <= clock_timestamp() AND expires_at > clock_timestamp() AND revoked_at IS NULL FOR SHARE"
         )
@@ -143,12 +157,14 @@ impl PostgresExecutionRepository {
         let grant_version = grant_version.expect("checked above");
         let proposed_id = Uuid::new_v4();
         let inserted: Option<Uuid> = sqlx::query_scalar(
-            "INSERT INTO aegis_authority.tool_execution_intents (tenant_id, execution_id, agent_id, grant_id, grant_version, principal_type, principal_subject_id, operation_id, idempotency_key, request_digest, intent, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending') ON CONFLICT (tenant_id, principal_type, principal_subject_id, operation_id, idempotency_key) DO NOTHING RETURNING execution_id"
+            "INSERT INTO aegis_authority.tool_execution_intents (tenant_id, execution_id, agent_id, grant_id, grant_version, principal_type, principal_subject_id, operation_id, idempotency_key, request_digest, model_artifact_id, data_egress_classification, required_tool_capability, intent, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'pending') ON CONFLICT (tenant_id, principal_type, principal_subject_id, operation_id, idempotency_key) DO NOTHING RETURNING execution_id"
         )
         .bind(&principal.tenant_id).bind(proposed_id).bind(&request.agent_id)
         .bind(&request.grant_id).bind(grant_version).bind(&principal.principal_type)
         .bind(&principal.subject_id).bind(&request.operation_id).bind(&request.idempotency_key)
-        .bind(request.request_digest.as_slice()).bind(&request.intent)
+        .bind(request.request_digest.as_slice()).bind(&request.model_artifact_id)
+        .bind(&request.data_egress_classification).bind(&request.required_tool_capability)
+        .bind(&request.intent)
         .fetch_optional(&mut *tx).await?;
 
         let result = if let Some(execution_id) = inserted {
@@ -191,7 +207,7 @@ impl PostgresExecutionRepository {
         let mut tx = self.pool.begin().await?;
         set_tenant(&mut tx, tenant_id).await?;
         let claimed: Option<(Uuid, i64)> = sqlx::query_as(
-            "WITH candidate AS (SELECT i.tenant_id, i.execution_id FROM aegis_authority.tool_execution_intents i WHERE i.tenant_id=$1 AND (i.status='pending' OR (i.status='leased' AND i.lease_expires_at <= clock_timestamp())) AND EXISTS (SELECT 1 FROM aegis_authority.agents a WHERE a.tenant_id=i.tenant_id AND a.agent_id=i.agent_id AND a.status='active' AND (a.expires_at IS NULL OR a.expires_at > clock_timestamp())) AND EXISTS (SELECT 1 FROM aegis_authority.agent_invocation_bindings b WHERE b.tenant_id=i.tenant_id AND b.agent_id=i.agent_id AND b.principal_type='service' AND b.subject_id=$2 AND b.not_before <= clock_timestamp() AND b.expires_at > clock_timestamp() AND b.revoked_at IS NULL) ORDER BY i.created_at FOR UPDATE OF i SKIP LOCKED LIMIT 1) UPDATE aegis_authority.tool_execution_intents i SET status='leased', lease_owner=$2, lease_expires_at=clock_timestamp() + ($3 * interval '1 second'), fencing_token=i.fencing_token + 1, updated_at=clock_timestamp() FROM candidate c WHERE i.tenant_id=c.tenant_id AND i.execution_id=c.execution_id RETURNING i.execution_id, i.fencing_token"
+            "WITH candidate AS (SELECT i.tenant_id, i.execution_id FROM aegis_authority.tool_execution_intents i WHERE i.tenant_id=$1 AND (i.status='pending' OR (i.status='leased' AND i.lease_expires_at <= clock_timestamp())) AND EXISTS (SELECT 1 FROM aegis_authority.agents a WHERE a.tenant_id=i.tenant_id AND a.agent_id=i.agent_id AND a.status='active' AND (a.expires_at IS NULL OR a.expires_at > clock_timestamp())) AND EXISTS (SELECT 1 FROM aegis_authority.agents a JOIN aegis_authority.agent_invocation_bindings b ON b.tenant_id=a.tenant_id AND b.agent_id=a.agent_id AND b.environment=a.environment WHERE a.tenant_id=i.tenant_id AND a.agent_id=i.agent_id AND b.principal_type='service' AND b.subject_id=$2 AND b.not_before <= clock_timestamp() AND b.expires_at > clock_timestamp() AND b.revoked_at IS NULL) ORDER BY i.created_at FOR UPDATE OF i SKIP LOCKED LIMIT 1) UPDATE aegis_authority.tool_execution_intents i SET status='leased', lease_owner=$2, lease_expires_at=clock_timestamp() + ($3 * interval '1 second'), fencing_token=i.fencing_token + 1, updated_at=clock_timestamp() FROM candidate c WHERE i.tenant_id=c.tenant_id AND i.execution_id=c.execution_id RETURNING i.execution_id, i.fencing_token"
         )
         .bind(tenant_id).bind(worker_id).bind(lease_seconds)
         .fetch_optional(&mut *tx).await?;
@@ -269,15 +285,15 @@ impl PostgresExecutionRepository {
 
         // Read immutable intent attributes to discover the authorization rows.
         // The intent is locked and rechecked after registry/authority locks.
-        let intent: Option<(String, String, String, String, String, i64, String)> =
+        let intent: Option<(String, String, String, String, String, i64, String, Option<String>, Option<String>, Option<String>)> =
             sqlx::query_as(
-                "SELECT agent_id,grant_id,principal_type,principal_subject_id,operation_id,grant_version,COALESCE(intent->>'resource','') FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2"
+                "SELECT agent_id,grant_id,principal_type,principal_subject_id,operation_id,grant_version,COALESCE(intent->>'resource',''),model_artifact_id,data_egress_classification,required_tool_capability FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2"
             )
             .bind(tenant_id)
             .bind(claim.execution_id)
             .fetch_optional(&mut *tx)
             .await?;
-        let Some((agent_id, grant_id, principal_type, subject_id, operation_id, grant_version, resource_id)) = intent else {
+        let Some((agent_id, grant_id, principal_type, subject_id, operation_id, grant_version, resource_id, model_artifact_id, data_egress_classification, required_tool_capability)) = intent else {
             tx.rollback().await?;
             return Ok(false);
         };
@@ -402,16 +418,58 @@ impl PostgresExecutionRepository {
             return Ok(false);
         }
 
+        // Exactly one active policy binding must match the agent environment.
+        // The identity, immutable revision and binding stay locked through dispatch.
+        let policy_rows: Vec<(String, i32, serde_json::Value)> = sqlx::query_as(
+            "SELECT b.binding_id, r.schema_version, r.policy_document
+             FROM aegis_authority.agent_model_policy_bindings b
+             JOIN aegis_authority.agent_model_policies p
+               ON p.tenant_id=b.tenant_id AND p.policy_id=b.policy_id
+             JOIN aegis_authority.agent_model_policy_revisions r
+               ON r.tenant_id=b.tenant_id AND r.policy_id=b.policy_id AND r.policy_version=b.policy_version
+             WHERE b.tenant_id=$1 AND b.agent_id=$2 AND b.environment=$3
+               AND b.status='active' AND b.not_before <= clock_timestamp()
+               AND (b.expires_at IS NULL OR b.expires_at > clock_timestamp())
+               AND p.status='active' AND r.status='published'
+             FOR SHARE OF b, p, r"
+        )
+        .bind(tenant_id).bind(&agent_id).bind(expected_environment)
+        .fetch_all(&mut *tx).await?;
+        if policy_rows.len() != 1 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        let (_, policy_schema, policy_document) = &policy_rows[0];
+        let (Some(model_id), Some(egress), Some(capability)) = (
+            model_artifact_id.as_deref(), data_egress_classification.as_deref(),
+            required_tool_capability.as_deref(),
+        ) else {
+            tx.rollback().await?;
+            return Ok(false);
+        };
+        let policy = match crate::model_policy::ModelPolicyV1::parse(*policy_schema, policy_document) {
+            Ok(policy) => policy,
+            Err(_) => { tx.rollback().await?; return Ok(false); }
+        };
+        if policy.authorize(&crate::model_policy::ExecutionModelContext {
+            model_artifact_id: model_id,
+            data_egress_classification: egress,
+            required_tool_capability: capability,
+        }).is_err() {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+
         // Lock and re-read the intent only after the authority rows, then make
         // the conditional transition under the same transaction snapshot/locks.
-        let current: Option<(String, String, String, String, String, i64, String)> = sqlx::query_as(
-            "SELECT principal_type,principal_subject_id,agent_id,grant_id,operation_id,grant_version,COALESCE(intent->>'resource','') FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2 AND status='leased' AND lease_owner=$3 AND fencing_token=$4 AND lease_expires_at > clock_timestamp() FOR UPDATE"
+        let current: Option<(String, String, String, String, String, i64, String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT principal_type,principal_subject_id,agent_id,grant_id,operation_id,grant_version,COALESCE(intent->>'resource',''),model_artifact_id,data_egress_classification,required_tool_capability FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2 AND status='leased' AND lease_owner=$3 AND fencing_token=$4 AND lease_expires_at > clock_timestamp() FOR UPDATE"
         )
         .bind(tenant_id).bind(claim.execution_id)
         .bind(&claim.lease_owner).bind(claim.fencing_token)
         .fetch_optional(&mut *tx).await?;
         let valid_intent = current.as_ref().is_some_and(
-            |(kind, subject, agent, current_grant, current_operation, version, current_resource)| {
+            |(kind, subject, agent, current_grant, current_operation, version, current_resource, current_model, current_egress, current_capability)| {
                 kind == "service"
                     && subject == &principal.subject_id
                     && agent == &agent_id
@@ -419,6 +477,9 @@ impl PostgresExecutionRepository {
                     && current_operation == &operation_id
                     && *version == grant_version
                     && current_resource == &resource_id
+                    && current_model == &model_artifact_id
+                    && current_egress == &data_egress_classification
+                    && current_capability == &required_tool_capability
             },
         );
         if !valid_intent {
@@ -487,12 +548,12 @@ impl PostgresExecutionRepository {
         let mut tx = self.pool.begin().await?;
         set_tenant(&mut tx, &principal.tenant_id).await?;
 
-        let row: Option<(String, String, String, String, String, i64, String)> = sqlx::query_as(
-            "SELECT agent_id,grant_id,principal_type,principal_subject_id,operation_id,grant_version,COALESCE(intent->>'resource','') FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2"
+        let row: Option<(String, String, String, String, String, i64, String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT agent_id,grant_id,principal_type,principal_subject_id,operation_id,grant_version,COALESCE(intent->>'resource',''),model_artifact_id,data_egress_classification,required_tool_capability FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2"
         )
         .bind(&principal.tenant_id).bind(claim.execution_id)
         .fetch_optional(&mut *tx).await?;
-        let Some((agent_id, grant_id, principal_type, subject_id, operation_id, grant_version, resource_id)) = row else {
+        let Some((agent_id, grant_id, principal_type, subject_id, operation_id, grant_version, resource_id, model_artifact_id, data_egress_classification, required_tool_capability)) = row else {
             tx.rollback().await?;
             return Ok(false);
         };
@@ -505,8 +566,8 @@ impl PostgresExecutionRepository {
 
         // Keep the authorization lock order consistent with intent creation:
         // agent, invocation binding, grant, then conditional intent transition.
-        let agent: Option<String> = sqlx::query_scalar(
-            "SELECT agent_id FROM aegis_authority.agents WHERE tenant_id=$1 AND agent_id=$2 AND status='active' AND (expires_at IS NULL OR expires_at > clock_timestamp()) FOR SHARE"
+        let agent_environment: Option<String> = sqlx::query_scalar(
+            "SELECT environment FROM aegis_authority.agents WHERE tenant_id=$1 AND agent_id=$2 AND status='active' AND (expires_at IS NULL OR expires_at > clock_timestamp()) FOR SHARE"
         )
         .bind(&principal.tenant_id).bind(&agent_id)
         .fetch_optional(&mut *tx).await?;
@@ -515,6 +576,7 @@ impl PostgresExecutionRepository {
         )
         .bind(&principal.tenant_id).bind(&agent_id)
         .bind(&principal.principal_type).bind(&principal.subject_id)
+        .bind(agent_environment.as_deref().unwrap_or(""))
         .fetch_optional(&mut *tx).await?;
         let grant: Option<i64> = sqlx::query_scalar(
             "SELECT grant_version FROM aegis_authority.tool_grants WHERE tenant_id=$1 AND agent_id=$2 AND grant_id=$3 AND operation_id=$4 AND grant_version=$5 AND resource_scope @> jsonb_build_object('ids',jsonb_build_array($6::text)) AND not_before <= clock_timestamp() AND expires_at > clock_timestamp() AND revoked_at IS NULL FOR SHARE"
@@ -522,7 +584,51 @@ impl PostgresExecutionRepository {
         .bind(&principal.tenant_id).bind(&agent_id).bind(&grant_id)
         .bind(&operation_id).bind(grant_version).bind(&resource_id)
         .fetch_optional(&mut *tx).await?;
-        if agent.is_none() || binding.is_none() || grant.is_none() {
+        if agent_environment.is_none() || binding.is_none() || grant.is_none() {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+
+        let Some(environment) = agent_environment.as_deref() else {
+            tx.rollback().await?;
+            return Ok(false);
+        };
+        let policy_rows: Vec<(String, i32, serde_json::Value)> = sqlx::query_as(
+            "SELECT b.binding_id, r.schema_version, r.policy_document
+             FROM aegis_authority.agent_model_policy_bindings b
+             JOIN aegis_authority.agent_model_policies p
+               ON p.tenant_id=b.tenant_id AND p.policy_id=b.policy_id
+             JOIN aegis_authority.agent_model_policy_revisions r
+               ON r.tenant_id=b.tenant_id AND r.policy_id=b.policy_id AND r.policy_version=b.policy_version
+             WHERE b.tenant_id=$1 AND b.agent_id=$2 AND b.environment=$3
+               AND b.status='active' AND b.not_before <= clock_timestamp()
+               AND (b.expires_at IS NULL OR b.expires_at > clock_timestamp())
+               AND p.status='active' AND r.status='published'
+             FOR SHARE OF b, p, r"
+        )
+        .bind(&principal.tenant_id).bind(&agent_id).bind(environment)
+        .fetch_all(&mut *tx).await?;
+        if policy_rows.len() != 1 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        let (_, policy_schema, policy_document) = &policy_rows[0];
+        let (Some(model_id), Some(egress), Some(capability)) = (
+            model_artifact_id.as_deref(), data_egress_classification.as_deref(),
+            required_tool_capability.as_deref(),
+        ) else {
+            tx.rollback().await?;
+            return Ok(false);
+        };
+        let policy = match crate::model_policy::ModelPolicyV1::parse(*policy_schema, policy_document) {
+            Ok(policy) => policy,
+            Err(_) => { tx.rollback().await?; return Ok(false); }
+        };
+        if policy.authorize(&crate::model_policy::ExecutionModelContext {
+            model_artifact_id: model_id,
+            data_egress_classification: egress,
+            required_tool_capability: capability,
+        }).is_err() {
             tx.rollback().await?;
             return Ok(false);
         }
@@ -699,6 +805,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -852,6 +961,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -1005,6 +1117,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -1158,6 +1273,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -1311,6 +1429,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -1465,6 +1586,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -1619,6 +1743,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -1773,6 +1900,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -1925,6 +2055,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -2077,6 +2210,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -2262,6 +2398,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -2448,6 +2587,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -2601,6 +2743,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -2754,6 +2899,9 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(),
             intent: serde_json::json!({"resource":"app:crm"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
@@ -2978,7 +3126,10 @@ mod tests {
         let request = NewExecutionIntent {
             agent_id: agent.clone(), grant_id: grant, operation_id: "list".into(),
             resource_id: "app:crm".into(), idempotency_key: format!("idem-key-{suffix}"),
-            request_digest: [7u8; 32], intent: serde_json::json!({"resource":"app:crm"}),
+            request_digest: [7u8; 32],
+            model_artifact_id: "model-artifact:sha256:abc".into(),
+            data_egress_classification: "private".into(),
+            required_tool_capability: "saas.inventory:list".into(), intent: serde_json::json!({"resource":"app:crm"}),
         };
         let first = repo.create_intent(&principal, &request).await.expect("create intent");
         assert!(!first.already_existed);
@@ -3345,6 +3496,9 @@ mod tests {
                 resource_id: "app:tenant-b-crm".into(),
                 idempotency_key: format!("e2e-cross-tenant-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-cross-tenant-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:tenant-b-crm"}),
             },
         ).await.expect("create tenant-B authorized execution");
@@ -3416,6 +3570,9 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-stale-fencing-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-stale-fencing-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create stale-fencing execution");
@@ -3496,6 +3653,9 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-resource-scope-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-resource-scope-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create in-scope resource execution");
@@ -3551,6 +3711,9 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-idempotency-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create authorized execution intent");
@@ -3651,6 +3814,9 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-unregistered-idempotency-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-unregistered-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create intent for unregistered workload");
@@ -3679,6 +3845,9 @@ mod tests {
                 operation_id: "list".into(), resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-expired-lease-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-expired-lease-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create intent for expired-lease test");
@@ -3807,6 +3976,9 @@ mod tests {
                 operation_id: "list".into(), resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-revoked-profile-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-revoked-profile-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create intent for revoked verifier-profile test");
@@ -3843,6 +4015,9 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-expired-registration-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-expired-registration-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create intent before workload registration expiry");
@@ -3895,6 +4070,9 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-environment-mismatch-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-environment-mismatch-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create intent before invocation environment mismatch");
@@ -3958,6 +4136,9 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-revoked-issuer-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-revoked-issuer-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create intent for revoked issuer test");
@@ -4012,6 +4193,9 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-revoked-certificate-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-revoked-certificate-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create intent for revoked certificate test");
@@ -4045,6 +4229,9 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-revoked-grant-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-revoked-grant-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create intent for revoked-grant test");
@@ -4089,6 +4276,9 @@ mod tests {
                 operation_id: "list".into(), resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-revoked-binding-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-revoked-binding-request-{suffix}").as_bytes()).into(),
+                model_artifact_id: "model-artifact:sha256:abc".into(),
+                data_egress_classification: "private".into(),
+                required_tool_capability: "saas.inventory:list".into(),
                 intent: serde_json::json!({"resource":"app:crm"}),
             },
         ).await.expect("create intent for revoked-binding test");

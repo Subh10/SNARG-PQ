@@ -5,6 +5,7 @@
 //! byte-forwarding TCP proxy. The proxy does not terminate TLS.
 
 pub mod authenticated_workload_connection;
+pub mod model_policy;
 pub mod postgres_agent_repository;
 pub mod postgres_execution_repository;
 pub mod postgres_verifier_profile_repository;
