@@ -18,8 +18,6 @@ BEGIN
        OR NEW.certificate_fingerprint IS DISTINCT FROM OLD.certificate_fingerprint
        OR NEW.certificate_not_before IS DISTINCT FROM OLD.certificate_not_before
        OR NEW.certificate_not_after IS DISTINCT FROM OLD.certificate_not_after
-       OR NEW.registration_not_before IS DISTINCT FROM OLD.registration_not_before
-       OR NEW.registration_not_after IS DISTINCT FROM OLD.registration_not_after
        OR NEW.created_by IS DISTINCT FROM OLD.created_by
        OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
         RAISE EXCEPTION 'workload certificate trust identity and parent references are immutable'
@@ -34,8 +32,7 @@ CREATE TRIGGER workload_certificate_identity_immutable
     BEFORE UPDATE OF
         tenant_id, certificate_id, workload_id, issuer_id, environment, dns_san,
         certificate_serial_hex, certificate_fingerprint,
-        certificate_not_before, certificate_not_after,
-        registration_not_before, registration_not_after, created_by, created_at
+        certificate_not_before, certificate_not_after, created_by, created_at
     ON aegis_authority.workload_certificates
     FOR EACH ROW
     EXECUTE FUNCTION aegis_authority.prevent_workload_certificate_identity_mutation();
