@@ -79,12 +79,11 @@ impl JwksManager {
         let verifier = self.verifier(false).await?;
         match verifier.verify_id_token(token, expected_nonce) {
             Ok(identity) => Ok(identity),
-            Err(OidcVerificationError::UnknownSigningKey) => {
-                self.verifier(true)
-                    .await?
-                    .verify_id_token(token, expected_nonce)
-                    .map_err(JwksError::Verification)
-            }
+            Err(OidcVerificationError::UnknownSigningKey) => self
+                .verifier(true)
+                .await?
+                .verify_id_token(token, expected_nonce)
+                .map_err(JwksError::Verification),
             Err(error) => Err(JwksError::Verification(error)),
         }
     }
@@ -127,7 +126,10 @@ impl JwksManager {
         let response = self
             .client
             .get(self.endpoint.clone())
-            .header(reqwest::header::ACCEPT, "application/jwk-set+json, application/json")
+            .header(
+                reqwest::header::ACCEPT,
+                "application/jwk-set+json, application/json",
+            )
             .send()
             .await
             .map_err(|_| JwksError::Transport)?;
@@ -138,15 +140,11 @@ impl JwksManager {
         {
             return Err(JwksError::InvalidResponse);
         }
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|_| JwksError::Transport)?;
+        let bytes = response.bytes().await.map_err(|_| JwksError::Transport)?;
         if bytes.is_empty() || bytes.len() > MAX_JWKS_BYTES {
             return Err(JwksError::InvalidResponse);
         }
-        let set: JwkSet =
-            serde_json::from_slice(&bytes).map_err(|_| JwksError::InvalidJwks)?;
+        let set: JwkSet = serde_json::from_slice(&bytes).map_err(|_| JwksError::InvalidJwks)?;
         if set.keys.is_empty() {
             return Err(JwksError::InvalidJwks);
         }
@@ -227,13 +225,15 @@ mod tests {
 
     #[test]
     fn accepts_explicit_https_endpoint() {
-        assert!(JwksManager::new(
-            "https://issuer.example/.well-known/jwks.json",
-            "https://issuer.example",
-            "client",
-            Duration::from_secs(300),
-            Duration::from_secs(5)
-        )
-        .is_ok());
+        assert!(
+            JwksManager::new(
+                "https://issuer.example/.well-known/jwks.json",
+                "https://issuer.example",
+                "client",
+                Duration::from_secs(300),
+                Duration::from_secs(5)
+            )
+            .is_ok()
+        );
     }
 }
