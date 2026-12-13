@@ -23,9 +23,9 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 7. `0007_verifier_profile_immutable_lifecycle.sql` — immutable verifier profile trust configuration and one-way lifecycle.
 8. `0008_verifier_profile_version_reservations.sql` — durable profile-version reservations.
 9. `0009_agent_model_policy_registry.sql` — tenant-scoped model-policy identities, immutable revisions, agent bindings, append-only audit, and row-level security. It does not enable runtime policy enforcement or backfill legacy policy IDs.
-10. `0010_workload_certificate_identity_immutable.sql` — database-enforced immutability of certificate identity, issuer/workload parent references, SAN, fingerprint, serial and certificate validity bounds. Operational registration windows remain lifecycle-mutable. Certificate rotation must create a new row.
+10. `0010_workload_certificate_identity_immutable.sql` — database-enforced immutability of certificate identity, issuer/workload parent references, SAN, fingerprint, serial and certificate validity bounds. Operational registration windows remain lifecycle-mutable. Certificate rotation must create a new row.\n11. `0011_tenant_control_plane.sql` — initial tenant, external principal, membership, tenant-scoped role/permission assignment and append-only control-plane audit registries with forced tenant RLS.
 
-The executable contract scripts are `../tests/postgresql_migration_smoke.sh`, `../tests/postgresql_verifier_profile_allocation.sh`, `../tests/postgresql_model_policy_smoke.sh`, and `../tests/postgresql_certificate_identity_contract.sh`. The CI workflow is `../../../../.github/workflows/ci.yml`.
+The executable contract scripts are `../tests/postgresql_migration_smoke.sh`, `../tests/postgresql_verifier_profile_allocation.sh`, `../tests/postgresql_model_policy_smoke.sh`, `../tests/postgresql_certificate_identity_contract.sh`, and `../tests/postgresql_tenant_control_plane.sh`. The CI workflow is `../../../../.github/workflows/ci.yml`.
 
 ## Tables
 
@@ -55,3 +55,10 @@ Composite tenant-aware foreign keys are used for every agent-owned record. The s
 This migration does not implement authentication middleware, agent credential issuance, caller-to-agent policy evaluation, tool execution, rate limiting, approval verification, durable idempotency/outbox, tamper-evident external audit retention, or production secrets management. The append-only trigger blocks ordinary row UPDATE/DELETE, but database owners/superusers can alter triggers or privileges; external audit protection and administrative separation remain deployment responsibilities.
 
 No production readiness, security certification, defence accreditation, or dual-database support is implied.
+
+
+## Tenant control-plane foundation (0011)
+
+The initial product control-plane schema lives in the separate `aegis_control_plane` namespace. It records tenant lifecycle, external OIDC issuer/subject identities, tenant memberships, tenant-scoped roles, permission assignments and append-only audit events. Tenant-owned tables use forced RLS against the transaction/session setting `aegis.tenant_id`; a missing setting returns no tenant rows. Composite foreign keys prevent assigning a role from one tenant to a membership in another.
+
+This is a persistence foundation only. It does not validate OIDC tokens, authenticate users, provision tenants securely, implement an API, evaluate effective permissions in application code, or provide break-glass/admin workflows. The service must derive issuer, subject and tenant context from verified authentication and authorized membership state, set tenant context transaction-locally, and use a non-owner runtime role without `BYPASSRLS`. Tenant bootstrap requires a separately reviewed privileged provisioning path. The audit trigger blocks ordinary UPDATE/DELETE; it is not tamper-proof against database owners/superusers and does not replace external immutable retention.
