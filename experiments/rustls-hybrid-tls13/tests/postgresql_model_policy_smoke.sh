@@ -74,6 +74,17 @@ then
   exit 1
 fi
 
+# A draft revision cannot be revoked before it has ever been published.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ UPDATE aegis_authority.agent_model_policy_revisions
+ SET status='revoked', revoked_by='human:security-approver',
+     revoked_at=clock_timestamp(), row_version=row_version+1
+ WHERE tenant_id='tenant-a' AND policy_id='policy-a' AND policy_version=2;
+"; then
+  echo "ERROR: draft model policy revision was revoked without publication" >&2
+  exit 1
+fi
+
 # Published policy content and digest cannot be changed in place.
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  UPDATE aegis_authority.agent_model_policy_revisions
