@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     security_event::{EvidenceRecord, SecurityEvent},
-    security_event_store::{insert_evidence_record, insert_security_event, SecurityStoreError},
+    security_event_store::{SecurityStoreError, insert_evidence_record, insert_security_event},
     tenant_session::TenantSession,
 };
 
@@ -80,7 +80,9 @@ impl IngestionBatch {
 
         let mut event_ids = HashSet::with_capacity(self.events.len());
         for event in &self.events {
-            event.validate().map_err(|_| IngestionError::InvalidRecord)?;
+            event
+                .validate()
+                .map_err(|_| IngestionError::InvalidRecord)?;
             if !event_ids.insert(event.event_id.as_str()) {
                 return Err(IngestionError::DuplicateEventId);
             }
@@ -119,7 +121,9 @@ impl fmt::Display for IngestionError {
             Self::InvalidRecord => "one or more normalized records failed contract validation",
             Self::DuplicateEventId => "ingestion batch contains duplicate event identifiers",
             Self::DuplicateEvidenceId => "ingestion batch contains duplicate evidence identifiers",
-            Self::ConnectorSourceMismatch => "normalized event source does not match connector identity",
+            Self::ConnectorSourceMismatch => {
+                "normalized event source does not match connector identity"
+            },
             Self::TenantMismatch => "record tenant does not match the verified tenant session",
             Self::PersistenceFailed => "security ingestion persistence failed",
         })
@@ -145,8 +149,14 @@ pub async fn ingest_batch(
     batch.validate()?;
     let tenant_id = session.context().tenant_id().to_owned();
 
-    if batch.events.iter().any(|event| event.tenant_id != tenant_id)
-        || batch.evidence.iter().any(|item| item.tenant_id != tenant_id)
+    if batch
+        .events
+        .iter()
+        .any(|event| event.tenant_id != tenant_id)
+        || batch
+            .evidence
+            .iter()
+            .any(|item| item.tenant_id != tenant_id)
     {
         return Err(IngestionError::TenantMismatch);
     }
