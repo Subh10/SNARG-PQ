@@ -835,4 +835,65 @@ mod tests {
         pool.close().await;
     }
 
+    #[tokio::test]
+    async fn certificate_trust_identity_cannot_be_reassigned_after_registration() {
+        use chrono::{Duration, Utc};
+        use sqlx::PgPool;
+
+        let Ok(database_url) = std::env::var("DATABASE_URL") else {
+            eprintln!("DATABASE_URL absent; skipping PostgreSQL certificate identity immutability test");
+            return;
+        };
+        let pool = PgPool::connect(&database_url).await.expect("connect PostgreSQL");
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let tenant = format!("certificate-identity-tenant-{suffix}");
+        let actor = format!("human:certificate-identity-operator-{suffix}");
+        let (issuer, _workload, certificate) =
+            seed_active_parent_and_pending_certificate(&pool, &suffix, &tenant, &actor).await;
+
+        // Seed a second valid issuer in the same tenant. The attempted update
+        // must be rejected by the immutability trigger, not by a missing FK.
+        sqlx::query(
+            "INSERT INTO aegis_authority.workload_trust_issuers (tenant_id,issuer_id,environment,trust_domain,issuer_name,certificate_fingerprint,status,not_before,not_after,created_by) VALUES ($1,$2,'test',$3,'Alternate issuer',$4,'active',$5,$6,$7)"
+        )
+        .bind(&tenant)
+        .bind(format!("alternate-issuer-{suffix}"))
+        .bind(format!("{tenant}.alternate.example.test"))
+        .bind([0x73u8; 32].as_slice())
+        .bind(Utc::now() - Duration::hours(1))
+        .bind(Utc::now() + Duration::days(1))
+        .bind(&actor)
+        .execute(&pool)
+        .await
+        .expect("seed alternate valid issuer");
+
+        let mut tx = pool.begin().await.expect("begin certificate reassignment attempt");
+        set_verified_context(&mut tx, &tenant, &actor).await.expect("set verified tenant context");
+        let reassignment = sqlx::query(
+            "UPDATE aegis_authority.workload_certificates SET issuer_id = $3, row_version = row_version + 1, updated_at = clock_timestamp() WHERE tenant_id = $1 AND certificate_id = $2"
+        )
+        .bind(&tenant)
+        .bind(&certificate)
+        .bind(format!("alternate-issuer-{suffix}"))
+        .execute(&mut *tx)
+        .await;
+        assert!(
+            reassignment.is_err(),
+            "certificate issuer reassignment must be rejected by the immutable trust-identity trigger"
+        );
+        tx.rollback().await.expect("rollback rejected reassignment transaction");
+
+        let stored_issuer: String = sqlx::query_scalar(
+            "SELECT issuer_id FROM aegis_authority.workload_certificates WHERE tenant_id = $1 AND certificate_id = $2"
+        )
+        .bind(&tenant)
+        .bind(&certificate)
+        .fetch_one(&pool)
+        .await
+        .expect("read unchanged certificate issuer");
+        assert_eq!(stored_issuer, issuer, "certificate parent issuer must remain unchanged");
+
+        pool.close().await;
+    }
+
 }
