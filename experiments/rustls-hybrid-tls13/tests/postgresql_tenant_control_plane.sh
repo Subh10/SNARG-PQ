@@ -12,8 +12,8 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$MIGRATION"
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 CREATE ROLE aegis_control_plane_runtime NOLOGIN;
 GRANT USAGE ON SCHEMA aegis_control_plane TO aegis_control_plane_runtime;
+GRANT SELECT ON aegis_control_plane.tenants TO aegis_control_plane_runtime;
 GRANT SELECT, INSERT, UPDATE ON
-    aegis_control_plane.tenants,
     aegis_control_plane.memberships,
     aegis_control_plane.roles,
     aegis_control_plane.role_permissions,
