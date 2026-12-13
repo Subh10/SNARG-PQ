@@ -122,7 +122,7 @@ impl PostgresExecutionRepository {
         .bind(&principal.tenant_id).bind(&request.agent_id)
         .fetch_optional(&mut *tx).await?;
         let binding_row: Option<String> = sqlx::query_scalar(
-            "SELECT binding_id FROM aegis_authority.agent_invocation_bindings WHERE tenant_id=$1 AND agent_id=$2 AND principal_type=$3 AND subject_id=$4 AND not_before <= clock_timestamp() AND expires_at > clock_timestamp() AND revoked_at IS NULL FOR SHARE"
+            "SELECT b.binding_id FROM aegis_authority.agent_invocation_bindings b JOIN aegis_authority.agents a ON a.tenant_id=b.tenant_id AND a.agent_id=b.agent_id AND a.environment=b.environment WHERE b.tenant_id=$1 AND b.agent_id=$2 AND a.status='active' AND (a.expires_at IS NULL OR a.expires_at > clock_timestamp()) AND b.principal_type=$3 AND b.subject_id=$4 AND b.not_before <= clock_timestamp() AND b.expires_at > clock_timestamp() AND b.revoked_at IS NULL FOR SHARE OF b"
         )
         .bind(&principal.tenant_id).bind(&request.agent_id)
         .bind(&principal.principal_type).bind(&principal.subject_id)
@@ -231,6 +231,39 @@ impl PostgresExecutionRepository {
         let tenant_id = principal.tenant_id.as_str();
         let mut tx = self.pool.begin().await?;
         set_tenant(&mut tx, tenant_id).await?;
+
+        // Revalidate the current agent and worker binding before extending the
+        // lease. Lock authority rows before the intent, matching dispatch order.
+        let agent_id: Option<String> = sqlx::query_scalar(
+            "SELECT agent_id FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2 AND status='leased' AND lease_owner=$3 AND fencing_token=$4 AND lease_expires_at > clock_timestamp()"
+        )
+        .bind(tenant_id).bind(claim.execution_id).bind(&claim.lease_owner)
+        .bind(claim.fencing_token)
+        .fetch_optional(&mut *tx).await?;
+        let Some(agent_id) = agent_id else {
+            tx.rollback().await?;
+            return Ok(false);
+        };
+        let agent_environment: Option<String> = sqlx::query_scalar(
+            "SELECT environment FROM aegis_authority.agents WHERE tenant_id=$1 AND agent_id=$2 AND status='active' AND (expires_at IS NULL OR expires_at > clock_timestamp()) FOR SHARE"
+        )
+        .bind(tenant_id).bind(&agent_id)
+        .fetch_optional(&mut *tx).await?;
+        let Some(agent_environment) = agent_environment else {
+            tx.rollback().await?;
+            return Ok(false);
+        };
+        let binding: Option<String> = sqlx::query_scalar(
+            "SELECT binding_id FROM aegis_authority.agent_invocation_bindings WHERE tenant_id=$1 AND agent_id=$2 AND principal_type='service' AND subject_id=$3 AND environment=$4 AND not_before <= clock_timestamp() AND expires_at > clock_timestamp() AND revoked_at IS NULL FOR SHARE"
+        )
+        .bind(tenant_id).bind(&agent_id).bind(&principal.subject_id)
+        .bind(&agent_environment)
+        .fetch_optional(&mut *tx).await?;
+        if binding.is_none() {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+
         let renewed: Option<Uuid> = sqlx::query_scalar(
             "UPDATE aegis_authority.tool_execution_intents SET lease_expires_at=clock_timestamp() + ($5 * interval '1 second'), updated_at=clock_timestamp() WHERE tenant_id=$1 AND execution_id=$2 AND status='leased' AND lease_owner=$3 AND fencing_token=$4 AND lease_expires_at > clock_timestamp() RETURNING execution_id"
         )
@@ -3001,6 +3034,12 @@ mod tests {
         let wrong_environment_principal = VerifiedExecutionPrincipal::from_verified_context(
             tenant.clone(), "service".into(), wrong_environment_worker,
         ).expect("wrong-environment worker principal");
+        let mut wrong_environment_request = request.clone();
+        wrong_environment_request.idempotency_key = format!("idem-wrong-environment-{suffix}");
+        assert!(matches!(
+            repo.create_intent(&wrong_environment_principal, &wrong_environment_request).await,
+            Err(CreateExecutionError::NotAuthorized)
+        ), "a service binding for a different agent environment cannot create an intent");
         assert!(repo.claim_one(&wrong_environment_principal, 30).await
             .expect("wrong-environment worker claim check").is_none(),
             "a service binding for a different agent environment cannot reserve this intent");
@@ -3017,6 +3056,25 @@ mod tests {
         assert_eq!(claim.fencing_token, 1);
         assert_eq!(claim.lease_owner, worker_principal.subject_id);
         assert!(repo.renew_lease(&worker_principal, &claim, 45).await.expect("renew active lease"));
+
+        // A revoked worker binding must not keep extending an otherwise live lease.
+        let mut revoke_worker_tx = pool.begin().await.expect("begin worker-binding revocation");
+        set_tenant(&mut revoke_worker_tx, &tenant).await.expect("set worker-binding tenant");
+        sqlx::query("UPDATE aegis_authority.agent_invocation_bindings SET revoked_at=clock_timestamp() WHERE tenant_id=$1 AND agent_id=$2 AND subject_id=$3 AND principal_type='service' AND environment='test' AND revoked_at IS NULL")
+            .bind(&tenant).bind(&agent).bind(&worker_principal.subject_id)
+            .execute(&mut *revoke_worker_tx).await.expect("revoke worker invocation binding");
+        revoke_worker_tx.commit().await.expect("commit worker-binding revocation");
+        assert!(!repo.renew_lease(&worker_principal, &claim, 45).await
+            .expect("revoked worker cannot renew lease"));
+
+        let mut restore_worker_tx = pool.begin().await.expect("begin worker-binding restoration");
+        set_tenant(&mut restore_worker_tx, &tenant).await.expect("set restoration tenant");
+        sqlx::query("INSERT INTO aegis_authority.agent_invocation_bindings (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by) VALUES ($1,$2,$3,'service',$4,'test',$5,$6,'test-admin')")
+            .bind(&tenant).bind(&agent).bind(format!("worker-binding-restored-{suffix}"))
+            .bind(&worker_principal.subject_id).bind(Utc::now()-Duration::minutes(1))
+            .bind(Utc::now()+Duration::hours(1))
+            .execute(&mut *restore_worker_tx).await.expect("restore worker invocation binding");
+        restore_worker_tx.commit().await.expect("commit restored worker binding");
 
         let other_worker = VerifiedExecutionPrincipal::from_verified_context(
             tenant.clone(), "service".into(), "service:other-worker".into(),
