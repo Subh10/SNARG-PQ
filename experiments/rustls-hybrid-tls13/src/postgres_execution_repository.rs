@@ -56,9 +56,6 @@ pub struct NewExecutionIntent {
     pub idempotency_key: String,
     /// SHA-256 over versioned canonical semantic request bytes, including policy context.
     pub request_digest: [u8; 32],
-            model_artifact_id: "model-artifact:sha256:abc".into(),
-            data_egress_classification: "private".into(),
-            required_tool_capability: "saas.inventory:list".into(),
     /// Exact selected model artifact identifier; never inferred from model output.
     pub model_artifact_id: String,
     /// Explicit data-egress classification supplied by the trusted caller.
