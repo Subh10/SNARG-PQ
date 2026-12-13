@@ -415,6 +415,23 @@ mod tests {
         sqlx::query(&format!("DROP FUNCTION {fail_function}()"))
             .execute(&pool).await.expect("drop isolated audit failure trigger function");
 
+        let expired_issuer = format!("expired-issuer-{suffix}");
+        sqlx::query(
+            r#"INSERT INTO aegis_authority.workload_trust_issuers
+               (tenant_id, issuer_id, environment, trust_domain, issuer_name,
+                certificate_fingerprint, status, not_before, not_after, created_by)
+               VALUES ($1, $2, 'test', $3, 'Expired lifecycle test issuer',
+                       $4, 'pending', $5, $6, $7)"#
+        )
+        .bind(&tenant).bind(&expired_issuer).bind(format!("{tenant}.expired.example.test"))
+        .bind([0x53u8; 32].as_slice())
+        .bind(now - Duration::hours(3)).bind(now - Duration::hours(1)).bind(&actor)
+        .execute(&pool).await.expect("seed expired pending issuer");
+        assert!(matches!(
+            repository.activate_issuer(&authorized, &expired_issuer, 1, "expired-issuer", "corr-expired-issuer").await,
+            Err(WorkloadLifecycleError::StaleOrInvalidTransition)
+        ), "expired issuer must not be activated");
+
         let issuer_result = repository.activate_issuer(
             &authorized, &issuer, 1, "issuer-activation", "corr-issuer"
         ).await.expect("activate pending issuer");
@@ -426,6 +443,24 @@ mod tests {
         ).await.expect("activate pending workload");
         assert_eq!((workload_result.entity_id.as_str(), workload_result.status.as_str(), workload_result.row_version),
                    (workload.as_str(), "active", 2));
+
+        let expired_certificate = format!("expired-certificate-{suffix}");
+        sqlx::query(
+            r#"INSERT INTO aegis_authority.workload_certificates
+               (tenant_id, certificate_id, workload_id, issuer_id, environment, dns_san,
+                certificate_serial_hex, certificate_fingerprint,
+                certificate_not_before, certificate_not_after,
+                registration_not_before, registration_not_after, status, created_by)
+               VALUES ($1, $2, $3, $4, 'test', $5, $6, $7, $8, $9, $8, $9, 'pending', $10)"#
+        )
+        .bind(&tenant).bind(&expired_certificate).bind(&workload).bind(&issuer).bind(&dns_san)
+        .bind(format!("cd{}",&suffix[..16])).bind([0x64u8; 32].as_slice())
+        .bind(now - Duration::hours(3)).bind(now - Duration::hours(1)).bind(&actor)
+        .execute(&pool).await.expect("seed expired pending certificate");
+        assert!(matches!(
+            repository.activate_certificate(&authorized, &expired_certificate, 1, "expired-certificate", "corr-expired-certificate").await,
+            Err(WorkloadLifecycleError::StaleOrInvalidTransition)
+        ), "expired certificate and registration window must not be activated");
 
         let certificate_result = repository.activate_certificate(
             &authorized, &certificate, 1, "certificate-activation", "corr-certificate"
