@@ -3,7 +3,7 @@
 **Status:** Proposed architecture and delivery baseline; documentation only.  
 **Target product:** AEGIS-PQ Enterprise Security Platform.  
 **Initial commercial scope:** SaaS/AI identity governance plus AI-assisted security operations.  
-**Strategic continuation:** Retain the existing cryptographic discovery and PQC engineering as a distinct expansion pillar.
+**Strategic continuation:** Build a model-ready defensive intelligence platform, retain cryptographic discovery/PQC engineering as a distinct pillar, and progressively add specialized cybersecurity models behind evaluated, policy-controlled interfaces.
 
 ## 1. Executive decision
 
@@ -48,7 +48,7 @@ The MVP is not:
 - A universal SaaS discovery product with hundreds of connectors on day one.
 - A full SIEM, EDR, SOAR, IAM, IGA, ITSM, or XDR replacement.
 - An autonomous SOC that can disable accounts, isolate hosts, delete data, or change production controls without policy and approval.
-- A foundation-model training project. Use replaceable model providers and task-specific evaluations.
+- A claim that an LLM integration is a frontier cybersecurity model. The initial MVP uses replaceable external model providers and task-specific evaluations; specialized model research is a separately gated strategic program. Do not train or fine-tune on customer data without explicit rights, consent, isolation, retention controls and evaluation.
 - A full SandboxAQ-equivalent cryptographic-management platform in this release.
 - A compliance certification, security guarantee, or claim of independent assurance.
 
@@ -73,7 +73,7 @@ Start with a modular monolith and independently deployable workers, not a fleet 
 3. **Security operations:** source events, normalized alerts, detections, incidents/cases, evidence, timelines, analyst decisions and response tasks.
 4. **Workflow engine:** versioned workflows, typed steps, triggers, durable state, retries, timeouts, idempotency, approvals, compensation and reconciliation.
 5. **Policy and authority:** action scopes, resource constraints, risk rules, approval thresholds, expiry, revocation and decision evidence.
-6. **AI gateway:** provider/model registry, policy-controlled routing, prompt/template versions, retrieval, evaluation, budgets and observability.
+6. **AI gateway:** provider/model registry, policy-controlled routing, prompt/template versions, retrieval, evaluation, budgets and observability. It is the replaceable inference boundary for both external frontier models and future AEGIS-PQ-specialized defensive models; it is not itself a model.
 7. **Integration framework:** connector SDK, webhook verification, polling/sync cursors, rate-limit handling, secret references and connector conformance tests.
 8. **Evidence and audit:** append-only business audit events, source provenance, actor/decision/action links, retention and export.
 
@@ -274,6 +274,21 @@ This is a dependency-ordered plan, not a fixed PR-count promise. Each phase ends
 
 A narrow MVP planning estimate remains roughly 4–8 weeks for a capable 4–6 engineer team, assuming focused scope and prompt access to test systems and design partners. This is a planning estimate, not a delivery commitment; production-grade enterprise assurance and broad connector coverage take longer. A short demonstrator is not a commercial enterprise release.
 
+### Phase G — Frontier defensive intelligence research and productization
+This is a strategic capability track that builds on the shared data, evidence, identity, policy, workflow and AI-gateway foundations. It may proceed incrementally alongside pilot hardening, but must not be represented as a delivered frontier model until its gates are met.
+
+- Establish a permissioned, tenant-isolated security telemetry and evidence corpus with source provenance, retention controls, data minimization and customer-controlled export/deletion.
+- Build a canonical security context layer connecting assets, identities, applications, workloads, cryptographic posture, events, vulnerabilities and incidents; preserve observed facts separately from inferred relationships.
+- Add model-provider abstraction and routing for approved external models, with region, retention, training-use, data-classification and outage policies enforced before inference.
+- Create reproducible defensive-security evaluation suites: detection precision/recall, false-positive rate, evidence-grounded investigation quality, calibration/abstention, time-to-triage, response correctness and unsafe-action resistance.
+- Build task-specific defensive capabilities first: alert triage, evidence summarization, attack-path hypotheses, incident timeline reconstruction, control-gap explanation and remediation recommendations.
+- Add adversarial evaluation for prompt injection, poisoned telemetry, cross-tenant retrieval, data exfiltration, tool misuse, fabricated evidence and model/provider compromise.
+- Collect feedback only from authorized analyst dispositions and verified outcomes; retain provenance, consent, data rights, dataset lineage and rollback/version controls.
+- Research domain adaptation, fine-tuning and specialized model training only when the evaluation corpus, legal rights, compute economics and measurable advantage justify it. Keep customer data out of training by default.
+- Introduce agentic investigation and response through typed, least-privilege tools. Model output never grants authority; consequential actions remain governed by independent policy, approval, durable execution and post-action verification.
+
+**Exit gates:** a versioned benchmark with held-out data; reproducible baseline comparisons against approved general models; documented threat model and data governance; demonstrated evidence attribution and safe abstention; no cross-tenant leakage in adversarial tests; bounded tool permissions; and independent review of any production-impacting autonomous action. Passing these gates supports a specialized defensive capability claim—not automatically a claim of frontier-model status or superiority.
+
 ## 11. MVP acceptance criteria
 
 ### Identity governance
@@ -309,7 +324,7 @@ Continue the current cryptographic discovery and experimental PQC work on its ow
 - Add enterprise cryptographic inventory, certificate/PKI metadata and migration workflows only with explicit evidence contracts and read-only connector controls initially.
 - Do not label the platform quantum-safe or claim PQC compliance based on package inventory or hybrid TLS experiments alone.
 
-The eventual platform can unify identity, agent authority, security operations and cryptographic posture through shared tenant, policy, evidence and workflow primitives. That integration should be incremental and independently validated.
+The eventual platform can unify identity, agent authority, security operations, defensive intelligence and cryptographic posture through shared tenant, policy, evidence and workflow primitives. The Frontier Defensive Intelligence research track is specified in [docs/FRONTIER_DEFENSIVE_INTELLIGENCE_ROADMAP.md](FRONTIER_DEFENSIVE_INTELLIGENCE_ROADMAP.md). That integration should be incremental and independently validated.
 
 ## 13. Product success metrics
 
@@ -322,6 +337,7 @@ Track outcomes, not feature counts:
 - Analyst time saved per investigated case, measured against a baseline.
 - AI recommendation acceptance/override rate and evidence-grounded evaluation score.
 - Unsafe action attempts denied, approval bypass tests and cross-tenant leakage tests.
+- Defensive intelligence benchmark quality, evidence attribution, calibration/abstention and false-positive rates, reported by task and dataset.
 - Pilot conversion, repeat usage and willingness to pay.
 
 Do not optimize for number of connectors, agents, models or PRs at the expense of reliability, evidence quality and customer outcomes.
