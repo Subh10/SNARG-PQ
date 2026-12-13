@@ -319,10 +319,8 @@ mod tests {
         );
         worker.join().unwrap();
 
-        let (endpoint, worker) = mock_endpoint(vec![
-            (200, OLD_KEYS.to_owned()),
-            (503, String::new()),
-        ]);
+        let (endpoint, worker) =
+            mock_endpoint(vec![(200, OLD_KEYS.to_owned()), (503, String::new())]);
         let manager = manager_for_test(&endpoint, Duration::from_millis(1));
         manager.verifier(false).await.unwrap();
         tokio::time::sleep(Duration::from_millis(10)).await;
