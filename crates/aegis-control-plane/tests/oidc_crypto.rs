@@ -99,7 +99,11 @@ fn accepts_valid_rs256_id_token() {
 #[test]
 fn accepts_valid_es256_id_token() {
     let fixture = ec_fixture();
-    assert!(verifier(&fixture).verify_id_token(&signed(&fixture, &claims()), NONCE).is_ok());
+    assert!(
+        verifier(&fixture)
+            .verify_id_token(&signed(&fixture, &claims()), NONCE)
+            .is_ok()
+    );
 }
 
 #[test]
