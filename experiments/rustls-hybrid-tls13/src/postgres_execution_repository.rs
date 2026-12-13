@@ -191,7 +191,7 @@ impl PostgresExecutionRepository {
         let mut tx = self.pool.begin().await?;
         set_tenant(&mut tx, tenant_id).await?;
         let claimed: Option<(Uuid, i64)> = sqlx::query_as(
-            "WITH candidate AS (SELECT i.tenant_id, i.execution_id FROM aegis_authority.tool_execution_intents i WHERE i.tenant_id=$1 AND (i.status='pending' OR (i.status='leased' AND i.lease_expires_at <= clock_timestamp())) AND EXISTS (SELECT 1 FROM aegis_authority.agents a WHERE a.tenant_id=i.tenant_id AND a.agent_id=i.agent_id AND a.status='active' AND (a.expires_at IS NULL OR a.expires_at > clock_timestamp())) AND EXISTS (SELECT 1 FROM aegis_authority.agent_invocation_bindings b WHERE b.tenant_id=i.tenant_id AND b.agent_id=i.agent_id AND b.principal_type='service' AND b.subject_id=$2 AND b.not_before <= clock_timestamp() AND b.expires_at > clock_timestamp() AND b.revoked_at IS NULL) ORDER BY i.created_at FOR UPDATE OF i SKIP LOCKED LIMIT 1) UPDATE aegis_authority.tool_execution_intents i SET status='leased', lease_owner=$2, lease_expires_at=clock_timestamp() + ($3 * interval '1 second'), fencing_token=i.fencing_token + 1, updated_at=clock_timestamp() FROM candidate c WHERE i.tenant_id=c.tenant_id AND i.execution_id=c.execution_id RETURNING i.execution_id, i.fencing_token"
+            "WITH candidate AS (SELECT i.tenant_id, i.execution_id FROM aegis_authority.tool_execution_intents i WHERE i.tenant_id=$1 AND (i.status='pending' OR (i.status='leased' AND i.lease_expires_at <= clock_timestamp())) AND EXISTS (SELECT 1 FROM aegis_authority.agents a JOIN aegis_authority.agent_invocation_bindings b ON b.tenant_id=a.tenant_id AND b.agent_id=a.agent_id AND b.environment=a.environment WHERE a.tenant_id=i.tenant_id AND a.agent_id=i.agent_id AND a.status='active' AND (a.expires_at IS NULL OR a.expires_at > clock_timestamp()) AND b.principal_type='service' AND b.subject_id=$2 AND b.not_before <= clock_timestamp() AND b.expires_at > clock_timestamp() AND b.revoked_at IS NULL) ORDER BY i.created_at FOR UPDATE OF i SKIP LOCKED LIMIT 1) UPDATE aegis_authority.tool_execution_intents i SET status='leased', lease_owner=$2, lease_expires_at=clock_timestamp() + ($3 * interval '1 second'), fencing_token=i.fencing_token + 1, updated_at=clock_timestamp() FROM candidate c WHERE i.tenant_id=c.tenant_id AND i.execution_id=c.execution_id RETURNING i.execution_id, i.fencing_token"
         )
         .bind(tenant_id).bind(worker_id).bind(lease_seconds)
         .fetch_optional(&mut *tx).await?;
@@ -2969,6 +2969,11 @@ mod tests {
             .bind(&tenant).bind(&agent).bind(format!("worker-binding-{suffix}")).bind(&worker_principal.subject_id)
             .bind(Utc::now()-Duration::minutes(1)).bind(Utc::now()+Duration::hours(1))
             .execute(&mut *tx).await.expect("insert worker invocation binding");
+        let wrong_environment_worker = format!("service:wrong-environment-worker-{suffix}");
+        sqlx::query("INSERT INTO aegis_authority.agent_invocation_bindings (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by) VALUES ($1,$2,$3,'service',$4,'production',$5,$6,'test-admin')")
+            .bind(&tenant).bind(&agent).bind(format!("worker-binding-wrong-env-{suffix}")).bind(&wrong_environment_worker)
+            .bind(Utc::now()-Duration::minutes(1)).bind(Utc::now()+Duration::hours(1))
+            .execute(&mut *tx).await.expect("insert wrong-environment worker binding");
         sqlx::query("INSERT INTO aegis_authority.tool_grants (tenant_id,agent_id,grant_id,grant_version,tool_id,operation_id,schema_version,side_effect_class,resource_scope,constraints,not_before,expires_at,created_by) VALUES ($1,$2,$3,1,'inventory.read','list',1,'read',$4,'{}'::jsonb,$5,$6,'test-admin')")
             .bind(&tenant).bind(&agent).bind(&grant).bind(serde_json::json!({"ids":["app:crm"]}))
             .bind(Utc::now()-Duration::minutes(1)).bind(Utc::now()+Duration::hours(1))
@@ -2992,6 +2997,13 @@ mod tests {
             repo.create_intent(&principal, &changed).await,
             Err(CreateExecutionError::IdempotencyConflict)
         ));
+
+        let wrong_environment_principal = VerifiedExecutionPrincipal::from_verified_context(
+            tenant.clone(), "service".into(), wrong_environment_worker,
+        ).expect("wrong-environment worker principal");
+        assert!(repo.claim_one(&wrong_environment_principal, 30).await
+            .expect("wrong-environment worker claim check").is_none(),
+            "a service binding for a different agent environment cannot reserve this intent");
 
         let unauthorized_worker = VerifiedExecutionPrincipal::from_verified_context(
             tenant.clone(), "service".into(), "service:unbound-worker".into(),
