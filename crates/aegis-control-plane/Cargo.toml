@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Initial service configuration and readiness contracts for AEGIS-PQ"
 
+[dependencies]
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres"] }
+
 [lib]
 path = "src/lib.rs"
 
