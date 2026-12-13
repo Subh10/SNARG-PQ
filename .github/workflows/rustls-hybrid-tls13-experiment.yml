@@ -157,6 +157,12 @@ jobs:
       - name: Apply verifier-profile version reservation migration
         run: |
           psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0008_verifier_profile_version_reservations.sql
+      - name: Apply immutable workload certificate identity migration
+        run: |
+          psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0009_workload_certificate_identity_immutable.sql
+      - name: Verify certificate trust identity cannot be reassigned
+        run: |
+          bash experiments/rustls-hybrid-tls13/tests/postgresql_certificate_identity_contract.sh
       - name: Run Rust PostgreSQL repository integration tests
         run: |
           cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml --lib postgres_repository_tests -- --nocapture
