@@ -69,6 +69,7 @@ pub async fn insert_security_event(
     event: &SecurityEvent,
 ) -> Result<(), SecurityStoreError> {
     validate_event_tenant(session, event)?;
+    let tenant_id = session.context().tenant_id().to_owned();
 
     sqlx::query(
         "INSERT INTO aegis_control_plane.security_events
@@ -78,7 +79,7 @@ pub async fn insert_security_event(
                  to_timestamp($8::double precision / 1000.0),
                  to_timestamp($9::double precision / 1000.0), $10, $11)",
     )
-    .bind(session.context().tenant_id())
+    .bind(&tenant_id)
     .bind(&event.event_id)
     .bind(i16::try_from(event.schema_version).map_err(|_| SecurityStoreError::InvalidContract)?)
     .bind(&event.source)
@@ -103,6 +104,7 @@ pub async fn insert_evidence_record(
     evidence: &EvidenceRecord,
 ) -> Result<(), SecurityStoreError> {
     validate_evidence_tenant(session, evidence)?;
+    let tenant_id = session.context().tenant_id().to_owned();
 
     sqlx::query(
         "INSERT INTO aegis_control_plane.security_evidence
