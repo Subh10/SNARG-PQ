@@ -22,6 +22,11 @@ GRANT SELECT, INSERT, UPDATE ON
     aegis_control_plane.membership_roles
 TO aegis_control_plane_runtime;
 GRANT SELECT, INSERT ON aegis_control_plane.audit_events TO aegis_control_plane_runtime;
+GRANT SELECT, INSERT ON aegis_control_plane.connector_installations,
+    aegis_control_plane.discovered_applications,
+    aegis_control_plane.security_events,
+    aegis_control_plane.security_evidence
+TO aegis_control_plane_runtime;
 GRANT SELECT ON aegis_control_plane.principals, aegis_control_plane.permissions
 TO aegis_control_plane_runtime;
 
@@ -131,6 +136,7 @@ SQL
 
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 -- Security event/evidence persistence is tenant-scoped and append-only.
 SELECT set_config('aegis.tenant_id', 'tenant-a', false);
 INSERT INTO aegis_control_plane.connector_installations
@@ -163,7 +169,7 @@ RESET ROLE;
 
 -- RLS must reject a write that names a different tenant than the session.
 SET ROLE aegis_control_plane_runtime;
-DO $
+DO $$
 BEGIN
     BEGIN
         INSERT INTO aegis_control_plane.security_events
@@ -176,12 +182,12 @@ BEGIN
         NULL;
     END;
 END;
-$;
+$$;
 RESET ROLE;
 
--- The composite foreign key rejects evidence without an event in the same tenant.
+-- Composite foreign key rejects evidence without an event in the same tenant.
 SET ROLE aegis_control_plane_runtime;
-DO $
+DO $$
 BEGIN
     BEGIN
         INSERT INTO aegis_control_plane.security_evidence
@@ -194,7 +200,7 @@ BEGIN
         NULL;
     END;
 END;
-$;
+$$;
 RESET ROLE;
 
 -- Ordinary UPDATE and DELETE are blocked by append-only triggers.
