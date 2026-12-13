@@ -1962,6 +1962,191 @@ mod tests {
         pool.close().await;
     }
     #[tokio::test]
+    async fn concurrent_workload_issuer_revocation_waits_for_dispatch_linearization() {
+        let Some(pool) = pool().await else { return };
+        let (raw_connection, client_der) =
+            crate::workload_identity_repository::tests::authenticated_hybrid_peer();
+        let suffix = Uuid::new_v4().to_string();
+        let tenant_id = format!("atomic-tenant-{suffix}");
+        let issuer_id = format!("issuer-{suffix}");
+        let workload_id = format!("workload-{suffix}");
+        let certificate_id = format!("certificate-{suffix}");
+        let agent_id = format!("agent-{suffix}");
+        let binding_id = format!("binding-{suffix}");
+        let grant_id = format!("grant-{suffix}");
+        let subject_id = "worker-service".to_owned();
+        let fingerprint = crate::workload_identity_repository::tests::sha256_for_test(&client_der);
+        let anchor: [u8; 32] = fingerprint.as_slice().try_into().expect("32-byte trust anchor fingerprint");
+        let connection = crate::authenticated_workload_connection::AuthenticatedWorkloadConnection::from_test_connection(
+            raw_connection, tenant_id.clone(), "prod".into(), "test-profile".into(), 1, anchor,
+        );
+        let principal = VerifiedExecutionPrincipal::from_verified_context(
+            tenant_id.clone(), "service".into(), subject_id.clone()
+        ).expect("verified service principal");
+
+        let mut fixture = pool.begin().await.expect("begin fixture");
+        set_tenant(&mut fixture, &tenant_id).await.expect("set fixture tenant");
+        sqlx::query(
+            "INSERT INTO aegis_authority.workload_trust_issuers (tenant_id,issuer_id,environment,trust_domain,issuer_name,certificate_fingerprint,status,not_before,not_after,created_by) VALUES ($1,$2,'prod','workloads.example','test-root',$3,'active',clock_timestamp()-interval '1 hour',clock_timestamp()+interval '1 hour','test')"
+        ).bind(&tenant_id).bind(&issuer_id).bind(fingerprint.clone())
+         .execute(&mut *fixture).await.expect("insert issuer");
+        fixture.commit().await.expect("commit trust issuer before profile allocation");
+        let registrar = crate::postgres_verifier_profile_repository::VerifiedRegistrarContext
+            ::from_verified_server_context(tenant_id.clone(), format!("human:registrar-{suffix}"))
+            .expect("verified registrar context");
+        let profile_repository =
+            crate::postgres_verifier_profile_repository::PostgresVerifierProfileRepository::new(pool.clone());
+        let registered = profile_repository.reserve_and_register(
+            &registrar,
+            &crate::postgres_verifier_profile_repository::NewVerifierProfile {
+                profile_id: "test-profile".into(),
+                issuer_id: issuer_id.clone(),
+                environment: "prod".into(),
+                trust_anchor_sha256: anchor,
+                not_before: chrono::Utc::now() - chrono::Duration::hours(1),
+                not_after: chrono::Utc::now() + chrono::Duration::hours(1),
+                reason_code: format!("dispatch-test-{suffix}"),
+            },
+        ).await.expect("reserve and register verifier profile");
+        assert_eq!(registered.profile_version, 1);
+        let lifecycle =
+            crate::postgres_verifier_profile_lifecycle::PostgresVerifierProfileLifecycleRepository::new(pool.clone());
+        let lifecycle_context =
+            crate::postgres_verifier_profile_lifecycle::VerifiedProfileLifecycleContext
+                ::from_verified_server_context(
+                    tenant_id.clone(),
+                    format!("human:profile-admin-{suffix}"),
+                    [
+                        crate::postgres_verifier_profile_lifecycle::ProfileLifecycleAction::Activate,
+                        crate::postgres_verifier_profile_lifecycle::ProfileLifecycleAction::Disable,
+                        crate::postgres_verifier_profile_lifecycle::ProfileLifecycleAction::Revoke,
+                    ],
+                ).expect("authorized lifecycle context");
+        lifecycle.activate(
+            &lifecycle_context, "test-profile", 1, 1,
+            &format!("activate-test-profile-{suffix}"),
+            &format!("corr-activate-test-profile-{suffix}"),
+        ).await.expect("activate exact verifier profile");
+
+        let mut fixture = pool.begin().await.expect("begin workload fixture");
+        set_tenant(&mut fixture, &tenant_id).await.expect("set workload fixture tenant");
+        sqlx::query(
+            "INSERT INTO aegis_authority.workload_identities (tenant_id,workload_id,principal_subject_id,environment,dns_san,status,created_by) VALUES ($1,$2,$3,'prod','worker.prod.workloads.example','active','test')"
+        ).bind(&tenant_id).bind(&workload_id).bind(&subject_id)
+         .execute(&mut *fixture).await.expect("insert workload");
+        sqlx::query(
+            "INSERT INTO aegis_authority.workload_certificates (tenant_id,certificate_id,workload_id,issuer_id,environment,dns_san,certificate_serial_hex,certificate_fingerprint,certificate_not_before,certificate_not_after,registration_not_before,registration_not_after,status,activated_at,created_by) VALUES ($1,$2,$3,$4,'prod','worker.prod.workloads.example','01',$5,clock_timestamp()-interval '1 hour',clock_timestamp()+interval '2 hours',clock_timestamp()-interval '1 hour',clock_timestamp()+interval '1 hour','active',clock_timestamp(),'test')"
+        ).bind(&tenant_id).bind(&certificate_id).bind(&workload_id).bind(&issuer_id).bind(fingerprint)
+         .execute(&mut *fixture).await.expect("insert certificate");
+        sqlx::query(
+            "INSERT INTO aegis_authority.agents (tenant_id,agent_id,display_name,purpose,owner_subject_id,agent_type,environment,status,model_policy_id) VALUES ($1,$2,'Atomic dispatch test','Test workload dispatch','owner','service','prod','active','model-policy:test')"
+        ).bind(&tenant_id).bind(&agent_id)
+         .execute(&mut *fixture).await.expect("insert agent");
+        sqlx::query(
+            "INSERT INTO aegis_authority.agent_invocation_bindings (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by) VALUES ($1,$2,$3,'service',$4,'prod',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour','test')"
+        ).bind(&tenant_id).bind(&agent_id).bind(&binding_id).bind(&subject_id)
+         .execute(&mut *fixture).await.expect("insert binding");
+        sqlx::query(
+            "INSERT INTO aegis_authority.tool_grants (tenant_id,agent_id,grant_id,grant_version,tool_id,operation_id,schema_version,side_effect_class,resource_scope,constraints,not_before,expires_at,created_by) VALUES ($1,$2,$3,1,'inventory.read','list',1,'read',$4,'{}'::jsonb,clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour','test')"
+        ).bind(&tenant_id).bind(&agent_id).bind(&grant_id)
+         .bind(serde_json::json!({"ids":["app:crm"]}))
+         .execute(&mut *fixture).await.expect("insert grant");
+        fixture.commit().await.expect("commit fixture");
+
+        let repo = PostgresExecutionRepository::new(pool.clone());
+        let intent = NewExecutionIntent {
+            agent_id: agent_id.clone(),
+            grant_id: grant_id.clone(),
+            operation_id: "list".into(),
+            resource_id: "app:crm".into(),
+            idempotency_key: format!("atomic-gate-{suffix}"),
+            request_digest: [9u8; 32],
+            intent: serde_json::json!({"resource":"app:crm"}),
+        };
+        let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
+        let claim = repo.claim_one(&tenant_id, "atomic-worker", 60).await
+            .expect("claim intent").expect("one claim");
+
+        // Hold the later execution-intent row first. Dispatch must acquire
+        // the profile and issuer FOR SHARE locks before it blocks on this row.
+        // This gives us a deterministic barrier without a production test hook.
+        let mut hold_intent = pool.begin().await.expect("begin intent barrier");
+        set_tenant(&mut hold_intent, &tenant_id).await.expect("set intent barrier tenant");
+        sqlx::query(
+            "SELECT execution_id FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2 FOR UPDATE"
+        ).bind(&tenant_id).bind(created.execution_id)
+         .fetch_one(&mut *hold_intent).await.expect("hold execution intent row");
+
+        // Use the exact authenticated connection whose leaf certificate is
+        // registered in this fixture. Dispatch should now hold the issuer lock
+        // and wait only for the intent barrier.
+        let gate_pool = pool.clone();
+        let gate = tokio::spawn(async move {
+            PostgresExecutionRepository::new(gate_pool)
+                .begin_dispatch_with_authenticated_workload(&connection, &claim)
+                .await
+        });
+        let dispatch_waiting_on_intent = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%tool_execution_intents%' AND query LIKE '%FOR UPDATE%')"
+                ).fetch_one(&pool).await.expect("inspect dispatch intent lock wait");
+                if waiting { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await;
+        assert!(dispatch_waiting_on_intent.is_ok(),
+            "dispatch must acquire earlier authority locks before waiting on the intent barrier");
+
+        // Revocation now contends with the issuer FOR SHARE lock already held
+        // by dispatch. It must wait until the dispatch transaction commits.
+        let issuer_lifecycle =
+            crate::postgres_workload_lifecycle::PostgresWorkloadLifecycleRepository::new(pool.clone());
+        let issuer_lifecycle_context =
+            crate::postgres_workload_lifecycle::VerifiedWorkloadLifecycleContext
+                ::from_verified_server_context(
+                    tenant_id.clone(),
+                    format!("human:issuer-admin-{suffix}"),
+                    [crate::postgres_workload_lifecycle::WorkloadLifecycleAction::Revoke],
+                ).expect("verified issuer revocation context");
+        let revoke_task = tokio::spawn(async move {
+            issuer_lifecycle.revoke_issuer(
+                &issuer_lifecycle_context,
+                &issuer_id,
+                1,
+                "dispatch-first-race",
+                &format!("corr-dispatch-first-race-{suffix}"),
+            ).await.expect("authorized issuer revocation must commit after dispatch");
+        });
+        let revocation_waiting_on_issuer = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%workload_trust_issuers%' AND query LIKE 'UPDATE%')"
+                ).fetch_one(&pool).await.expect("inspect issuer revocation lock wait");
+                if waiting { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await;
+        assert!(revocation_waiting_on_issuer.is_ok(),
+            "issuer revocation must block behind dispatch's earlier FOR SHARE lock");
+
+        // Releasing the intent row lets dispatch commit first. Only then can
+        // the issuer revocation commit; future dispatches must observe it.
+        hold_intent.commit().await.expect("release intent barrier");
+        assert!(matches!(gate.await.expect("join dispatch gate"), Ok(true)),
+            "dispatch that linearized before revocation must be authorized");
+        revoke_task.await.expect("join issuer revocation");
+        let mut cleanup = pool.begin().await.expect("begin fixture cleanup");
+        set_tenant(&mut cleanup, &tenant_id).await.expect("set cleanup tenant");
+        sqlx::query("DELETE FROM aegis_authority.workload_certificates WHERE tenant_id=$1 AND certificate_id=$2")
+            .bind(&tenant_id).bind(&certificate_id).execute(&mut *cleanup).await.expect("delete certificate");
+        sqlx::query("DELETE FROM aegis_authority.workload_identities WHERE tenant_id=$1 AND workload_id=$2")
+            .bind(&tenant_id).bind(&workload_id).execute(&mut *cleanup).await.expect("delete workload");
+        cleanup.commit().await.expect("commit cleanup");
+        let _ = created;
+        pool.close().await;
+    }
+    #[tokio::test]
     async fn concurrent_workload_registration_expiry_wins_before_dispatch_linearization() {
         let Some(pool) = pool().await else { return };
         let (raw_connection, client_der) =
