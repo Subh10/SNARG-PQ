@@ -1,6 +1,6 @@
 # Trust lifecycle concurrency milestone
 
-Status: **integrated implementation; all 10 exact-head check-runs pass on PR #119 head `f38769f88059ae0acec407742d6b1040ad3398be`; broader lifecycle review, cross-entity race coverage, and independent security review remain**. Historical PR #113 evidence is identified separately below.
+Status: **integrated implementation; all 10 exact-head check-runs pass on PR #119 head `66fd47e4c148877be2fd418ca8689156cc29302d`; broader lifecycle review, cross-entity race coverage, and independent security review remain**. Historical PR #113 evidence is identified separately below.
 
 ## Scope
 
@@ -82,7 +82,7 @@ Denied dispatch should leave the intent `leased`, create no provider-attempt rec
 - [ ] Broaden cross-entity lifecycle API / dispatch race coverage.
 - [ ] Implement a provider-attempt ledger and provider transport boundary before adding denied-dispatch ledger/transport assertions; neither exists in this experiment.
 - [x] Add explicit CI invocations for verifier-profile and workload lifecycle PostgreSQL test modules.
-- [x] Run all required workflows successfully on PR #119 head `f38769f88059ae0acec407742d6b1040ad3398be`; all 10 check-runs passed, including PostgreSQL lifecycle, audit rollback, issuer dispatch-first, and verifier-profile dispatch-first coverage.
+- [x] Run all required workflows successfully on PR #119 head `f38769f88059ae0acec407742d6b1040ad3398be`; all 10 check-runs passed on exact PR #119 head `66fd47e4c148877be2fd418ca8689156cc29302d`, including PostgreSQL lifecycle, audit rollback, issuer dispatch-first, and verifier-profile dispatch-first coverage.
 - [ ] Complete independent security review before merge.
 
 ## Historical implementation evidence (PR #113)
