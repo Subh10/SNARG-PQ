@@ -2617,7 +2617,7 @@ mod tests {
             .expect("one pending intent");
         assert_eq!(claim.execution_id, first.execution_id);
         assert_eq!(claim.fencing_token, 1);
-        assert_eq!(claim.lease_owner, principal.subject_id);
+        assert_eq!(claim.lease_owner, worker_principal.subject_id);
         assert!(repo.renew_lease(&worker_principal, &claim, 45).await.expect("renew active lease"));
 
         let other_worker = VerifiedExecutionPrincipal::from_verified_context(
@@ -2636,11 +2636,11 @@ mod tests {
             fencing_token: claim.fencing_token,
             lease_owner: "stale-worker".into(),
         };
-        assert!(!repo.renew_lease(&principal, &stale_owner, 45).await.expect("stale owner rejected"));
+        assert!(!repo.renew_lease(&worker_principal, &stale_owner, 45).await.expect("stale owner rejected"));
         assert!(repo.begin_dispatch(&principal, &claim).await.expect("pre-dispatch authorization"));
-        assert!(!repo.renew_lease(&principal, &claim, 45).await.expect("dispatching lease cannot renew"));
+        assert!(!repo.renew_lease(&worker_principal, &claim, 45).await.expect("dispatching lease cannot renew"));
 
-        assert!(repo.claim_one(&principal, 30).await.expect("no duplicate claim").is_none());
+        assert!(repo.claim_one(&worker_principal, 30).await.expect("no duplicate claim").is_none());
         assert!(repo.claim_one(
             &VerifiedExecutionPrincipal::from_verified_context(
                 format!("other-{suffix}"), "service".into(), "service:worker-c".into(),
@@ -2651,7 +2651,7 @@ mod tests {
         let mut second = request.clone();
         second.idempotency_key = format!("idem-second-{suffix}");
         let second_execution = repo.create_intent(&principal, &second).await.expect("second intent");
-        let second_claim = repo.claim_one(&principal, 30).await.expect("claim second")
+        let second_claim = repo.claim_one(&worker_principal, 30).await.expect("claim second")
             .expect("second pending intent");
         assert_eq!(second_claim.execution_id, second_execution.execution_id);
         let mut revoke_tx = pool.begin().await.expect("begin revocation");
@@ -2675,7 +2675,7 @@ mod tests {
         let mut third = request.clone();
         third.idempotency_key = format!("idem-third-{suffix}");
         let third_execution = repo.create_intent(&principal, &third).await.expect("third intent");
-        let third_claim = repo.claim_one(&principal, 30).await.expect("claim third")
+        let third_claim = repo.claim_one(&worker_principal, 30).await.expect("claim third")
             .expect("third pending intent");
         assert_eq!(third_claim.execution_id, third_execution.execution_id);
         assert!(repo.begin_dispatch(&principal, &third_claim).await.expect("begin third dispatch"));
