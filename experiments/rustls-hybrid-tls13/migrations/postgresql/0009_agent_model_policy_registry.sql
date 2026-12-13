@@ -3,6 +3,10 @@
 -- This migration intentionally does not backfill legacy agents.model_policy_id.
 BEGIN;
 
+-- pgcrypto supplies a database-side SHA-256 check so direct SQL writes cannot
+-- persist a digest that does not match the canonical JSONB representation.
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
 CREATE TABLE aegis_authority.agent_model_policies (
     tenant_id text NOT NULL,
     policy_id text NOT NULL,
@@ -21,7 +25,9 @@ CREATE TABLE aegis_authority.agent_model_policy_revisions (
     policy_version bigint NOT NULL CHECK (policy_version > 0),
     schema_version integer NOT NULL CHECK (schema_version > 0),
     policy_document jsonb NOT NULL CHECK (jsonb_typeof(policy_document) = 'object'),
-    policy_digest bytea NOT NULL CHECK (octet_length(policy_digest) = 32),
+    policy_digest bytea NOT NULL CHECK (
+        policy_digest = public.digest(convert_to(policy_document::text, 'UTF8'), 'sha256')
+    ),
     status text NOT NULL CHECK (status IN ('draft', 'published', 'revoked')),
     created_by text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
