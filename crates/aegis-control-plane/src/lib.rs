@@ -1,8 +1,10 @@
 //! Initial control-plane configuration and PostgreSQL runtime boundary.
 //!
-//! This crate does not implement HTTP routing, authentication, OIDC verification,
-//! tenant resolution, or application authorization.
+//! This crate provides configuration, database readiness, OIDC ID-token
+//! verification and tenant-session contracts. It does not provide HTTP routing
+//! or application-level role/permission authorization.
 
+pub mod oidc;
 pub mod tenant_session;
 
 use std::{fmt, net::SocketAddr, time::Duration};
@@ -46,15 +48,9 @@ impl fmt::Display for ConfigError {
             Self::MissingDatabaseUrl => "DATABASE_URL is required",
             Self::InvalidDatabaseUrl => "DATABASE_URL must use postgres:// or postgresql://",
             Self::InvalidBindAddress => "AEGIS_BIND_ADDR must be a valid socket address",
-            Self::InvalidServiceName => {
-                "AEGIS_SERVICE_NAME must be non-empty and contain no control characters"
-            }
-            Self::InvalidMaxConnections => {
-                "AEGIS_DB_MAX_CONNECTIONS must be an integer from 1 to 100"
-            }
-            Self::InvalidAcquireTimeout => {
-                "AEGIS_DB_ACQUIRE_TIMEOUT_SECS must be an integer from 1 to 120"
-            }
+            Self::InvalidServiceName => "AEGIS_SERVICE_NAME must be non-empty and contain no control characters",
+            Self::InvalidMaxConnections => "AEGIS_DB_MAX_CONNECTIONS must be an integer from 1 to 100",
+            Self::InvalidAcquireTimeout => "AEGIS_DB_ACQUIRE_TIMEOUT_SECS must be an integer from 1 to 120",
         })
     }
 }
@@ -79,9 +75,7 @@ impl ControlPlaneConfig {
                 "AEGIS_BIND_ADDR" => bind_addr = Some(value.as_ref().to_owned()),
                 "AEGIS_SERVICE_NAME" => service_name = Some(value.as_ref().to_owned()),
                 "AEGIS_DB_MAX_CONNECTIONS" => max_connections = Some(value.as_ref().to_owned()),
-                "AEGIS_DB_ACQUIRE_TIMEOUT_SECS" => {
-                    acquire_timeout = Some(value.as_ref().to_owned())
-                }
+                "AEGIS_DB_ACQUIRE_TIMEOUT_SECS" => acquire_timeout = Some(value.as_ref().to_owned()),
                 _ => {}
             }
         }
@@ -100,18 +94,12 @@ impl ControlPlaneConfig {
             return Err(ConfigError::InvalidServiceName);
         }
         let max_connections = match max_connections {
-            Some(value) => value
-                .parse::<u32>()
-                .ok()
-                .filter(|v| (1..=100).contains(v))
+            Some(value) => value.parse::<u32>().ok().filter(|v| (1..=100).contains(v))
                 .ok_or(ConfigError::InvalidMaxConnections)?,
             None => 10,
         };
         let acquire_timeout = match acquire_timeout {
-            Some(value) => value
-                .parse::<u64>()
-                .ok()
-                .filter(|v| (1..=120).contains(v))
+            Some(value) => value.parse::<u64>().ok().filter(|v| (1..=120).contains(v))
                 .ok_or(ConfigError::InvalidAcquireTimeout)?,
             None => 5,
         };
@@ -124,25 +112,14 @@ impl ControlPlaneConfig {
         })
     }
 
-    pub fn database_url(&self) -> &str {
-        &self.database_url
-    }
-    pub fn bind_addr(&self) -> SocketAddr {
-        self.bind_addr
-    }
-    pub fn service_name(&self) -> &str {
-        &self.service_name
-    }
-    pub fn max_connections(&self) -> u32 {
-        self.max_connections
-    }
-    pub fn acquire_timeout(&self) -> Duration {
-        self.acquire_timeout
-    }
+    pub fn database_url(&self) -> &str { &self.database_url }
+    pub fn bind_addr(&self) -> SocketAddr { self.bind_addr }
+    pub fn service_name(&self) -> &str { &self.service_name }
+    pub fn max_connections(&self) -> u32 { self.max_connections }
+    pub fn acquire_timeout(&self) -> Duration { self.acquire_timeout }
 }
 
 /// Creates a bounded pool and verifies that PostgreSQL accepts a query.
-/// The caller must retain this pool for the service lifetime.
 pub async fn connect_database(config: &ControlPlaneConfig) -> Result<PgPool, sqlx::Error> {
     let pool = PgPoolOptions::new()
         .max_connections(config.max_connections)
@@ -153,8 +130,7 @@ pub async fn connect_database(config: &ControlPlaneConfig) -> Result<PgPool, sql
     Ok(pool)
 }
 
-/// Checks the required relations from control-plane migration 0011.
-/// This is a schema-presence contract, not a migration-version ledger.
+/// Checks required relations from migration 0011; this is not a migration ledger.
 pub async fn verify_control_plane_schema(pool: &PgPool) -> Result<(), SchemaReadinessError> {
     const REQUIRED_RELATIONS: &[&str] = &[
         "aegis_control_plane.tenants",
@@ -166,17 +142,11 @@ pub async fn verify_control_plane_schema(pool: &PgPool) -> Result<(), SchemaRead
         "aegis_control_plane.membership_roles",
         "aegis_control_plane.audit_events",
     ];
-
     for relation in REQUIRED_RELATIONS {
         let present: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
-            .bind(relation)
-            .fetch_one(pool)
-            .await
-            .map_err(SchemaReadinessError::Database)?;
+            .bind(relation).fetch_one(pool).await.map_err(SchemaReadinessError::Database)?;
         if !present {
-            return Err(SchemaReadinessError::MissingRelation(
-                (*relation).to_owned(),
-            ));
+            return Err(SchemaReadinessError::MissingRelation((*relation).to_owned()));
         }
     }
     Ok(())
@@ -192,9 +162,7 @@ impl fmt::Display for SchemaReadinessError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Database(error) => write!(f, "schema readiness query failed: {error}"),
-            Self::MissingRelation(relation) => {
-                write!(f, "required control-plane relation is missing: {relation}")
-            }
+            Self::MissingRelation(relation) => write!(f, "required control-plane relation is missing: {relation}"),
         }
     }
 }
@@ -233,70 +201,34 @@ mod tests {
 
     #[test]
     fn rejects_missing_or_non_postgres_database_url() {
-        assert_eq!(
-            ControlPlaneConfig::from_pairs(Vec::<(&str, &str)>::new()).unwrap_err(),
-            ConfigError::MissingDatabaseUrl
-        );
-        assert_eq!(
-            ControlPlaneConfig::from_pairs([("DATABASE_URL", "mysql://localhost/db")]).unwrap_err(),
-            ConfigError::InvalidDatabaseUrl
-        );
+        assert_eq!(ControlPlaneConfig::from_pairs(Vec::<(&str, &str)>::new()).unwrap_err(), ConfigError::MissingDatabaseUrl);
+        assert_eq!(ControlPlaneConfig::from_pairs([("DATABASE_URL", "mysql://localhost/db")]).unwrap_err(), ConfigError::InvalidDatabaseUrl);
     }
 
     #[test]
     fn rejects_invalid_bind_address_and_service_name() {
-        assert_eq!(
-            ControlPlaneConfig::from_pairs([
-                ("DATABASE_URL", "postgres://localhost/db"),
-                ("AEGIS_BIND_ADDR", "bad")
-            ])
-            .unwrap_err(),
-            ConfigError::InvalidBindAddress
-        );
-        assert_eq!(
-            ControlPlaneConfig::from_pairs([
-                ("DATABASE_URL", "postgres://localhost/db"),
-                ("AEGIS_SERVICE_NAME", "bad\nname")
-            ])
-            .unwrap_err(),
-            ConfigError::InvalidServiceName
-        );
+        assert_eq!(ControlPlaneConfig::from_pairs([
+            ("DATABASE_URL", "postgres://localhost/db"),
+            ("AEGIS_BIND_ADDR", "bad")
+        ]).unwrap_err(), ConfigError::InvalidBindAddress);
+        assert_eq!(ControlPlaneConfig::from_pairs([
+            ("DATABASE_URL", "postgres://localhost/db"),
+            ("AEGIS_SERVICE_NAME", "bad\nname")
+        ]).unwrap_err(), ConfigError::InvalidServiceName);
     }
 
     #[test]
     fn rejects_out_of_range_pool_settings() {
-        assert_eq!(
-            ControlPlaneConfig::from_pairs([
-                ("DATABASE_URL", "postgres://localhost/db"),
-                ("AEGIS_DB_MAX_CONNECTIONS", "0")
-            ])
-            .unwrap_err(),
-            ConfigError::InvalidMaxConnections
-        );
-        assert_eq!(
-            ControlPlaneConfig::from_pairs([
-                ("DATABASE_URL", "postgres://localhost/db"),
-                ("AEGIS_DB_MAX_CONNECTIONS", "101")
-            ])
-            .unwrap_err(),
-            ConfigError::InvalidMaxConnections
-        );
-        assert_eq!(
-            ControlPlaneConfig::from_pairs([
-                ("DATABASE_URL", "postgres://localhost/db"),
-                ("AEGIS_DB_ACQUIRE_TIMEOUT_SECS", "0")
-            ])
-            .unwrap_err(),
-            ConfigError::InvalidAcquireTimeout
-        );
-        assert_eq!(
-            ControlPlaneConfig::from_pairs([
-                ("DATABASE_URL", "postgres://localhost/db"),
-                ("AEGIS_DB_ACQUIRE_TIMEOUT_SECS", "121")
-            ])
-            .unwrap_err(),
-            ConfigError::InvalidAcquireTimeout
-        );
+        for (key, value, expected) in [
+            ("AEGIS_DB_MAX_CONNECTIONS", "0", ConfigError::InvalidMaxConnections),
+            ("AEGIS_DB_MAX_CONNECTIONS", "101", ConfigError::InvalidMaxConnections),
+            ("AEGIS_DB_ACQUIRE_TIMEOUT_SECS", "0", ConfigError::InvalidAcquireTimeout),
+            ("AEGIS_DB_ACQUIRE_TIMEOUT_SECS", "121", ConfigError::InvalidAcquireTimeout),
+        ] {
+            assert_eq!(ControlPlaneConfig::from_pairs([
+                ("DATABASE_URL", "postgres://localhost/db"), (key, value)
+            ]).unwrap_err(), expected);
+        }
     }
 
     #[test]
@@ -309,32 +241,10 @@ mod tests {
 
     #[test]
     fn readiness_requires_every_dependency() {
-        let ready = Readiness {
-            configuration_valid: true,
-            database_available: true,
-            schema_present: true,
-        };
+        let ready = Readiness { configuration_valid: true, database_available: true, schema_present: true };
         assert!(ready.is_ready());
-        assert!(
-            !Readiness {
-                database_available: false,
-                ..ready
-            }
-            .is_ready()
-        );
-        assert!(
-            !Readiness {
-                schema_present: false,
-                ..ready
-            }
-            .is_ready()
-        );
-        assert!(
-            !Readiness {
-                configuration_valid: false,
-                ..ready
-            }
-            .is_ready()
-        );
+        assert!(!Readiness { database_available: false, ..ready }.is_ready());
+        assert!(!Readiness { schema_present: false, ..ready }.is_ready());
+        assert!(!Readiness { configuration_valid: false, ..ready }.is_ready());
     }
 }
