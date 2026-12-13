@@ -106,7 +106,7 @@ $$;
 
 -- Audit rows are immutable through ordinary UPDATE/DELETE paths.
 SELECT set_config('aegis.tenant_id', 'tenant-a', false);
-DO $
+DO $$
 BEGIN
     BEGIN
         UPDATE aegis_control_plane.audit_events
