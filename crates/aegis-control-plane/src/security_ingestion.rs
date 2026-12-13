@@ -175,7 +175,7 @@ fn map_store_error(error: SecurityStoreError) -> IngestionError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::security_event::{SecuritySeverity, EVIDENCE_SCHEMA_VERSION, SECURITY_EVENT_SCHEMA_VERSION};
+    use crate::security_event::{\n        EVIDENCE_SCHEMA_VERSION, SECURITY_EVENT_SCHEMA_VERSION, SecuritySeverity,\n    };
 
     fn event(id: &str) -> SecurityEvent {
         SecurityEvent {
@@ -210,34 +210,34 @@ mod tests {
 
     #[test]
     fn accepts_a_valid_batch() {
-        let batch = IngestionBatch { events: vec![event("event-1")], evidence: vec![evidence("evidence-1")] };
+        let batch = IngestionBatch {\n            events: vec![event("event-1")],\n            evidence: vec![evidence("evidence-1")],\n        };
         assert_eq!(batch.validate(), Ok(()));
     }
 
     #[test]
     fn rejects_empty_and_oversized_batches() {
-        assert_eq!(IngestionBatch::default().validate(), Err(IngestionError::InvalidBatchSize));
-        let batch = IngestionBatch { events: (0..=MAX_EVENTS_PER_BATCH).map(|i| event(&format!("event-{i}"))).collect(), evidence: vec![] };
+        assert_eq!(\n            IngestionBatch::default().validate(),\n            Err(IngestionError::InvalidBatchSize)\n        );
+        let batch = IngestionBatch {\n            events: (0..=MAX_EVENTS_PER_BATCH)\n                .map(|i| event(&format!("event-{i}")))\n                .collect(),\n            evidence: vec![],\n        };
         assert_eq!(batch.validate(), Err(IngestionError::InvalidBatchSize));
     }
 
     #[test]
     fn rejects_duplicate_event_and_evidence_ids() {
-        let events = IngestionBatch { events: vec![event("same"), event("same")], evidence: vec![] };
+        let events = IngestionBatch {\n            events: vec![event("same"), event("same")],\n            evidence: vec![],\n        };
         assert_eq!(events.validate(), Err(IngestionError::DuplicateEventId));
-        let items = IngestionBatch { events: vec![event("event-1")], evidence: vec![evidence("same"), evidence("same")] };
+        let items = IngestionBatch {\n            events: vec![event("event-1")],\n            evidence: vec![evidence("same"), evidence("same")],\n        };
         assert_eq!(items.validate(), Err(IngestionError::DuplicateEvidenceId));
     }
 
     #[test]
     fn rejects_invalid_connector_descriptors() {
         let descriptor = ConnectorDescriptor { connector_id: "edr\nspoof".into(), display_name: "EDR".into(), version: "1".into() };
-        assert_eq!(descriptor.validate(), Err(IngestionError::InvalidIdentifier));
+        assert_eq!(\n            descriptor.validate(),\n            Err(IngestionError::InvalidIdentifier)\n        );
     }
 
     #[test]
     fn rejects_too_many_evidence_records() {
-        let batch = IngestionBatch { events: vec![event("event-1")], evidence: (0..=MAX_EVIDENCE_PER_BATCH).map(|i| evidence(&format!("evidence-{i}"))).collect() };
-        assert_eq!(batch.validate(), Err(IngestionError::TooManyEvidenceRecords));
+        let batch = IngestionBatch {\n            events: vec![event("event-1")],\n            evidence: (0..=MAX_EVIDENCE_PER_BATCH)\n                .map(|i| evidence(&format!("evidence-{i}")))\n                .collect(),\n        };
+        assert_eq!(\n            batch.validate(),\n            Err(IngestionError::TooManyEvidenceRecords)\n        );
     }
 }
