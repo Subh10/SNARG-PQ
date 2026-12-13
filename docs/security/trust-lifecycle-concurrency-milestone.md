@@ -30,7 +30,7 @@ The baseline includes revocation-wins dispatch-gate tests for verifier profile, 
 
 The issuer dispatch-first test holds the later execution-intent row as a deterministic barrier, starts authenticated dispatch, verifies dispatch is waiting on that row after acquiring earlier authorization locks, and then starts authorized issuer revocation. The test verifies revocation is blocked behind dispatch's issuer `FOR SHARE` lock; releasing the intent barrier allows dispatch to commit first, after which the authorized revocation commits.
 
-This demonstrates issuer-level dispatch-first serialization. It does **not** yet demonstrate the dispatch-first ordering for verifier-profile revocation or every lifecycle entity.
+This demonstrates issuer-level dispatch-first serialization. PR #119 now adds `concurrent_verifier_profile_revocation_waits_for_dispatch_linearization`, using the same deterministic execution-intent barrier and the authorized verifier-profile lifecycle API. Its exact-head CI result is pending. Dispatch-first ordering for every lifecycle entity is not yet demonstrated.
 
 ## Authorized lifecycle API requirements
 
@@ -53,15 +53,15 @@ The original PR #113 implementation adds a PostgreSQL integration test that inst
 
 ## Provider boundary assertions
 
-Denied dispatch should leave the intent `leased`, create no provider-attempt record, and invoke no provider transport. The dispatch gate ends at the durable `dispatching` transition; it does not itself execute provider I/O. A complete denied-dispatch/provider-ledger assertion remains outstanding. No external provider call is implied by these tests.
+Denied dispatch should leave the intent `leased`, create no provider-attempt record, and invoke no provider transport. The dispatch gate ends at the durable `dispatching` transition; it does not itself execute provider I/O. The current experiment has no provider-attempt ledger table and no provider transport/adapter invocation boundary (the execution repository contains no provider-attempt writes or transport calls). Therefore a provider-attempt row assertion or transport invocation counter cannot truthfully be tested in this scope. The existing negative tests assert the durable intent remains `leased`; any provider-ledger/transport assertion must be added with a separately implemented provider boundary, not simulated here. No external provider call is implied by these tests.
 
 ## Acceptance evidence
 
 - PostgreSQL integration tests, not mocks alone.
-- Explicit lock/barrier coverage for revocation-first races and issuer dispatch-first serialization.
+- Explicit lock/barrier coverage for revocation-first races plus issuer and verifier-profile dispatch-first serialization (the latter awaits exact-head CI).
 - Exact-head CI results.
 - Assertions for lifecycle state, row versions, and audit atomicity.
-- Further tests should cover denied-dispatch intent state, provider-attempt ledger, and transport invocation counter where a transport boundary is under test.
+- Denied-dispatch intent state is asserted as `leased`; provider-attempt and transport assertions are deferred until those components exist.
 - No production PKI, deployment, cryptographic certification, or external provider operation is implied.
 
 ## Checklist
@@ -78,10 +78,11 @@ Denied dispatch should leave the intent `leased`, create no provider-attempt rec
 - [x] Test expired issuer, expired certificate, disabled issuer parent, and disabled workload parent activation rejection.
 - [x] Correct certificate activation to set the schema's `activated_at` timestamp.
 - [ ] Complete a broader review of lifecycle state transitions and issuer/certificate schema-specific behavior.
-- [ ] Add verifier-profile dispatch-first serialization and broaden cross-entity lifecycle API / dispatch race coverage.
-- [ ] Assert denied dispatch creates no provider-attempt row and invokes no provider transport.
+- [x] Add an authorized verifier-profile dispatch-first / revocation-second serialization test (`concurrent_verifier_profile_revocation_waits_for_dispatch_linearization`); exact-head CI pending.
+- [ ] Broaden cross-entity lifecycle API / dispatch race coverage.
+- [ ] Implement a provider-attempt ledger and provider transport boundary before adding denied-dispatch ledger/transport assertions; neither exists in this experiment.
 - [x] Add explicit CI invocations for verifier-profile and workload lifecycle PostgreSQL test modules.
-- [x] Run all seven required workflow runs successfully on integrated PR #119 head `5ad02e750574a4e94c4907355f0a4b7522875866`; the PostgreSQL lifecycle, audit rollback, and adapted dispatch-first issuer race tests passed in the Rustls hybrid TLS 1.3 workflow.
+- [x] Run all seven required workflow runs successfully on PR #119 head `558d85e00a98fd4f2dda1bab2295759f9cc777da`; PostgreSQL lifecycle, audit rollback, and dispatch-first issuer race tests passed. The newer verifier-profile race test is on `e573b5dc7811894b4e2fd889ebd34a27b6c959ad` and awaits exact-head CI.
 - [ ] Complete independent security review before merge.
 
 ## Historical implementation evidence (PR #113)
