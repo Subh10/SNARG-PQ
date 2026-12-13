@@ -143,7 +143,7 @@ pub async fn ingest_batch(
     batch: &IngestionBatch,
 ) -> Result<(), IngestionError> {
     batch.validate()?;
-    let tenant_id = session.context().tenant_id();
+    let tenant_id = session.context().tenant_id().to_owned();
 
     if batch.events.iter().any(|event| event.tenant_id != tenant_id)
         || batch.evidence.iter().any(|item| item.tenant_id != tenant_id)
