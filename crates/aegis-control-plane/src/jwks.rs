@@ -348,6 +348,4 @@ mod tests {
             Err(JwksError::InvalidResponse)
         ));
         worker.join().unwrap();
-    }
-
-}
+   }
