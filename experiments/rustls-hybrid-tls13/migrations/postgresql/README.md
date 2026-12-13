@@ -18,6 +18,11 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 2. `0002_durable_tool_execution.sql` — durable execution intents and lease-event history.
 3. `0003_tenant_row_level_security.sql` — forced tenant row-level security for the authority and execution tables.
 4. `0004_provider_attempt_ledger.sql` — Stripe **test-mode only** provider-attempt identity and append-only provider observations. It is deliberately applied after the execution tables and RLS baseline.
+5. `0005_workload_identity_registry.sql` — tenant-scoped issuer, workload, certificate and append-only lifecycle audit registry.
+6. `0006_workload_verifier_profiles.sql` — versioned verifier trust profiles.
+7. `0007_verifier_profile_immutable_lifecycle.sql` — immutable verifier profile trust configuration and one-way lifecycle.
+8. `0008_verifier_profile_version_reservations.sql` — durable profile-version reservations.
+9. `0009_workload_certificate_identity_immutable.sql` — database-enforced immutability of certificate identity, issuer/workload parent references, SAN, fingerprint, serial and validity windows. Certificate rotation must create a new row.
 
 The executable smoke suite is `../tests/postgresql_migration_smoke.sh`; the CI workflow is `.github/workflows/postgresql-contract.yml`.
 
