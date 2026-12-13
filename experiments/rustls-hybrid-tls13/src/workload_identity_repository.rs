@@ -109,30 +109,44 @@ fn canonical_dns_san(leaf: &CertificateDer<'_>) -> Result<String, IdentityError>
     if !remaining.is_empty() {
         return Err(IdentityError::InvalidCertificate);
     }
-    let san = certificate
-        .subject_alternative_name()
-        .map_err(|_| IdentityError::InvalidCertificate)?
-        .ok_or(IdentityError::MissingOrAmbiguousDnsSan)?;
-    let names: Vec<&str> = san
-        .value
-        .general_names
+    // Match the authenticated-connection parser exactly: require one SAN
+    // extension containing exactly one DNS GeneralName. Do not silently ignore
+    // URI, IP, email, or other SAN identities when deriving a workload name.
+    let san_extensions: Vec<_> = certificate
+        .extensions()
         .iter()
-        .filter_map(|name| match name {
-            GeneralName::DNSName(value) => Some(*value),
-            _ => None,
-        })
+        .filter(|extension| extension.oid.to_id_string() == "2.5.29.17")
         .collect();
-    if names.len() != 1 {
+    if san_extensions.len() != 1 {
         return Err(IdentityError::MissingOrAmbiguousDnsSan);
     }
-    let name = names[0];
+    let san = match san_extensions[0].parsed_extension() {
+        x509_parser::prelude::ParsedExtension::SubjectAlternativeName(value) => value,
+        _ => return Err(IdentityError::InvalidCertificate),
+    };
+    let mut dns_names = Vec::new();
+    for general_name in &san.general_names {
+        match general_name {
+            GeneralName::DNSName(value) => dns_names.push(*value),
+            _ => return Err(IdentityError::InvalidDnsSan),
+        }
+    }
+    if dns_names.len() != 1 {
+        return Err(IdentityError::MissingOrAmbiguousDnsSan);
+    }
+    let name = dns_names[0];
+    let labels: Vec<&str> = name.split('.').collect();
     if name.is_empty()
         || name.len() > 253
-        || name.contains('*')
-        || name.contains(':')
-        || name.ends_with('.')
         || name != name.to_ascii_lowercase()
-        || !name.contains('.')
+        || labels.len() < 2
+        || labels.iter().any(|label| {
+            label.is_empty()
+                || label.len() > 63
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
     {
         return Err(IdentityError::InvalidDnsSan);
     }
@@ -280,6 +294,10 @@ pub(crate) mod tests {
             "*.prod.workloads.example",
             "Worker.prod.workloads.example",
             "worker.prod.workloads.example.",
+            "-worker.prod.workloads.example",
+            "worker-.prod.workloads.example",
+            "worker..prod.workloads.example",
+            "worker_prod.workloads.example",
         ] {
             let identity = rcgen::generate_simple_self_signed(vec![san.to_owned()])
                 .expect("generate certificate");
