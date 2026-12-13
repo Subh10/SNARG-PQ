@@ -157,6 +157,12 @@ jobs:
       - name: Apply verifier-profile version reservation migration
         run: |
           psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0008_verifier_profile_version_reservations.sql
+      - name: Apply tenant-scoped model-policy registry migration
+        run: |
+          psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0009_agent_model_policy_registry.sql
+      - name: Validate model-policy registry lifecycle and tenant isolation
+        run: |
+          bash experiments/rustls-hybrid-tls13/tests/postgresql_model_policy_smoke.sh
       - name: Run Rust PostgreSQL repository integration tests
         run: |
           cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml --lib postgres_repository_tests -- --nocapture
