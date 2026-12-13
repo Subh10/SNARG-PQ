@@ -191,7 +191,7 @@ impl PostgresExecutionRepository {
         let mut tx = self.pool.begin().await?;
         set_tenant(&mut tx, tenant_id).await?;
         let claimed: Option<(Uuid, i64)> = sqlx::query_as(
-            "WITH candidate AS (SELECT tenant_id, execution_id FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND (status='pending' OR (status='leased' AND lease_expires_at <= clock_timestamp())) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE aegis_authority.tool_execution_intents i SET status='leased', lease_owner=$2, lease_expires_at=clock_timestamp() + ($3 * interval '1 second'), fencing_token=i.fencing_token + 1, updated_at=clock_timestamp() FROM candidate c WHERE i.tenant_id=c.tenant_id AND i.execution_id=c.execution_id RETURNING i.execution_id, i.fencing_token"
+            "WITH candidate AS (SELECT i.tenant_id, i.execution_id FROM aegis_authority.tool_execution_intents i WHERE i.tenant_id=$1 AND (i.status='pending' OR (i.status='leased' AND i.lease_expires_at <= clock_timestamp())) AND EXISTS (SELECT 1 FROM aegis_authority.agents a WHERE a.tenant_id=i.tenant_id AND a.agent_id=i.agent_id AND a.status='active' AND (a.expires_at IS NULL OR a.expires_at > clock_timestamp())) AND EXISTS (SELECT 1 FROM aegis_authority.agent_invocation_bindings b WHERE b.tenant_id=i.tenant_id AND b.agent_id=i.agent_id AND b.principal_type='service' AND b.subject_id=$2 AND b.not_before <= clock_timestamp() AND b.expires_at > clock_timestamp() AND b.revoked_at IS NULL) ORDER BY i.created_at FOR UPDATE OF i SKIP LOCKED LIMIT 1) UPDATE aegis_authority.tool_execution_intents i SET status='leased', lease_owner=$2, lease_expires_at=clock_timestamp() + ($3 * interval '1 second'), fencing_token=i.fencing_token + 1, updated_at=clock_timestamp() FROM candidate c WHERE i.tenant_id=c.tenant_id AND i.execution_id=c.execution_id RETURNING i.execution_id, i.fencing_token"
         )
         .bind(tenant_id).bind(worker_id).bind(lease_seconds)
         .fetch_optional(&mut *tx).await?;
@@ -441,12 +441,17 @@ impl PostgresExecutionRepository {
     /// happened; provider-specific reconciliation must resolve these records.
     pub async fn recover_expired_dispatches(
         &self,
-        tenant_id: &str,
+        principal: &VerifiedExecutionPrincipal,
         batch_size: i64,
     ) -> Result<u64, sqlx::Error> {
-        if tenant_id.trim().is_empty() || !(1..=500).contains(&batch_size) {
-            return Err(sqlx::Error::Protocol("invalid recovery parameters".into()));
+        if principal.principal_type != "service"
+            || principal.tenant_id.trim().is_empty()
+            || principal.subject_id.trim().is_empty()
+            || !(1..=500).contains(&batch_size)
+        {
+            return Err(sqlx::Error::Protocol("invalid verified recovery context".into()));
         }
+        let tenant_id = principal.tenant_id.as_str();
         let mut tx = self.pool.begin().await?;
         set_tenant(&mut tx, tenant_id).await?;
         let recovered: Vec<(Uuid, i64, String)> = sqlx::query_as(
@@ -2960,6 +2965,10 @@ mod tests {
             .bind(&tenant).bind(&agent).bind(&binding).bind(&principal.subject_id)
             .bind(Utc::now()-Duration::minutes(1)).bind(Utc::now()+Duration::hours(1))
             .execute(&mut *tx).await.expect("insert binding");
+        sqlx::query("INSERT INTO aegis_authority.agent_invocation_bindings (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by) VALUES ($1,$2,$3,'service',$4,'test',$5,$6,'test-admin')")
+            .bind(&tenant).bind(&agent).bind(format!("worker-binding-{suffix}")).bind(&worker_principal.subject_id)
+            .bind(Utc::now()-Duration::minutes(1)).bind(Utc::now()+Duration::hours(1))
+            .execute(&mut *tx).await.expect("insert worker invocation binding");
         sqlx::query("INSERT INTO aegis_authority.tool_grants (tenant_id,agent_id,grant_id,grant_version,tool_id,operation_id,schema_version,side_effect_class,resource_scope,constraints,not_before,expires_at,created_by) VALUES ($1,$2,$3,1,'inventory.read','list',1,'read',$4,'{}'::jsonb,$5,$6,'test-admin')")
             .bind(&tenant).bind(&agent).bind(&grant).bind(serde_json::json!({"ids":["app:crm"]}))
             .bind(Utc::now()-Duration::minutes(1)).bind(Utc::now()+Duration::hours(1))
@@ -2984,6 +2993,12 @@ mod tests {
             Err(CreateExecutionError::IdempotencyConflict)
         ));
 
+        let unauthorized_worker = VerifiedExecutionPrincipal::from_verified_context(
+            tenant.clone(), "service".into(), "service:unbound-worker".into(),
+        ).expect("unbound worker principal");
+        assert!(repo.claim_one(&unauthorized_worker, 30).await
+            .expect("unbound worker claim check").is_none(),
+            "a service without an active agent invocation binding cannot reserve the intent");
         let claim = repo.claim_one(&worker_principal, 30).await.expect("claim work")
             .expect("one pending intent");
         assert_eq!(claim.execution_id, first.execution_id);
@@ -3056,12 +3071,14 @@ mod tests {
             .bind(&tenant).bind(third_execution.execution_id)
             .execute(&mut *expire_tx).await.expect("expire lease");
         expire_tx.commit().await.expect("commit expiry");
-        assert_eq!(repo.recover_expired_dispatches(&tenant, 10).await.expect("recover expired dispatch"), 1);
+        assert!(repo.recover_expired_dispatches(&principal, 10).await.is_err(),
+            "a human principal cannot run tenant-wide dispatch recovery");
+        assert_eq!(repo.recover_expired_dispatches(&worker_principal, 10).await.expect("recover expired dispatch"), 1);
         let recovered_status: String = sqlx::query_scalar("SELECT status FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2")
             .bind(&tenant).bind(third_execution.execution_id)
             .fetch_one(&pool).await.expect("read recovered status");
         assert_eq!(recovered_status, "unknown");
-        assert_eq!(repo.recover_expired_dispatches(&tenant, 10).await.expect("recovery idempotence"), 0);
+        assert_eq!(repo.recover_expired_dispatches(&worker_principal, 10).await.expect("recovery idempotence"), 0);
     }
 
     #[tokio::test]
