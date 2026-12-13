@@ -1,22 +1,29 @@
 # aegis-control-plane
 
-Initial control-plane service boundary for AEGIS-PQ.
+Initial control-plane configuration and PostgreSQL runtime boundary for AEGIS-PQ.
 
 ## Current scope
 
-- Validates required PostgreSQL connection configuration.
+- Validates PostgreSQL URL, service name, bind address and bounded pool settings.
 - Defaults to loopback binding (127.0.0.1:8080); network exposure must be explicit.
 - Redacts the database URL from Debug output.
-- Defines a readiness predicate requiring valid configuration, database availability, and current migrations.
-
-## Explicit non-goals
-
-This crate does not start an HTTP server, open a database connection, run migrations, authenticate requests, verify OIDC tokens, resolve tenant membership, or authorize application operations. The readiness struct is a contract for a future runtime adapter, not a live health endpoint.
+- Opens a bounded SQLx PostgreSQL pool and performs a `SELECT 1` connectivity check.
+- Verifies presence of the eight relations introduced by control-plane migration 0011.
 
 ## Configuration
 
-- DATABASE_URL — required; must use postgres:// or postgresql://.
-- AEGIS_BIND_ADDR — optional socket address; defaults to 127.0.0.1:8080.
-- AEGIS_SERVICE_NAME — optional non-empty service identifier.
+- `DATABASE_URL` — required; must use `postgres://` or `postgresql://`.
+- `AEGIS_BIND_ADDR` — optional socket address; defaults to `127.0.0.1:8080`.
+- `AEGIS_SERVICE_NAME` — optional non-empty service identifier.
+- `AEGIS_DB_MAX_CONNECTIONS` — optional integer from 1 to 100; defaults to 10.
+- `AEGIS_DB_ACQUIRE_TIMEOUT_SECS` — optional integer from 1 to 120; defaults to 5.
 
 Supply secrets through the deployment secret manager. Never commit them or include them in logs.
+
+## Schema readiness semantics
+
+`verify_control_plane_schema` checks that the expected relations exist. It does not prove that their columns, constraints, indexes, row-level security policies, triggers, or migration contents match a particular version. It is not a migration-version ledger and does not apply migrations. Deployments must run the reviewed migration set separately and verify it with migration-specific contract tests.
+
+## Explicit non-goals
+
+This crate does not start an HTTP server, authenticate requests, verify OIDC tokens, resolve tenant membership, set tenant RLS context, evaluate application permissions, provision tenants, or authorize operations. It does not expose a live health endpoint. The caller must ensure runtime connections use a least-privilege non-owner role without `BYPASSRLS`; this crate does not enforce database role grants.
