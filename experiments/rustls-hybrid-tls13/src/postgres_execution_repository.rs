@@ -410,7 +410,7 @@ impl PostgresExecutionRepository {
         .bind(tenant_id).bind(&agent_id).bind(&grant_id)
         .bind(&operation_id).bind(grant_version).bind(&resource_id)
         .fetch_optional(&mut *tx).await?;
-        if agent_environment.is_none() || binding.is_none() || grant.is_none() {
+        if agent.is_none() || binding.is_none() || grant.is_none() {
             tx.rollback().await?;
             return Ok(false);
         }
@@ -581,7 +581,7 @@ impl PostgresExecutionRepository {
         .bind(&principal.tenant_id).bind(&agent_id).bind(&grant_id)
         .bind(&operation_id).bind(grant_version).bind(&resource_id)
         .fetch_optional(&mut *tx).await?;
-        if agent.is_none() || binding.is_none() || grant.is_none() {
+        if agent_environment.is_none() || binding.is_none() || grant.is_none() {
             tx.rollback().await?;
             return Ok(false);
         }
