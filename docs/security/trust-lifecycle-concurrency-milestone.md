@@ -43,6 +43,10 @@ Each operation uses a private-field, trusted server-constructed authorization co
 
 The initial API does not permit reactivation from disabled or revoked states. Certificate activation records the schema's `activated_at` timestamp. Issuer-specific schema fields are handled separately from workload/certificate fields.
 
+## Activation eligibility checks
+
+Issuer activation now requires the issuer validity window to contain the current database time. Certificate activation requires both the certificate and registration validity windows to contain the current database time, and requires its referenced issuer and workload to be active; the issuer validity window must also be current. PostgreSQL integration coverage rejects expired issuer activation, expired certificate activation, and certificate activation when either parent is disabled. These are activation-time checks; dispatch must continue to revalidate current trust state and certificate validity on every authorization.
+
 ## Audit atomicity
 
 PR #113 adds a PostgreSQL integration test that installs a test-only trigger to inject an audit insert failure during an authorized issuer activation. The lifecycle call fails and the issuer remains pending at its original row version, demonstrating that the entity update rolls back with the audit insert. The expected injected database error appears in the successful test log.
@@ -69,6 +73,9 @@ Denied dispatch should leave the intent `leased`, create no provider-attempt rec
 - [x] Cover action-specific denial, cross-tenant denial, row versions, one-way transitions, certificate activation timestamp, and successful-transition audit counts.
 - [x] Cover disable/revoke transitions for all entity types and a same-row concurrent-writer race with expected-row-version conflict.
 - [x] Add explicit audit rollback atomicity coverage.
+- [x] Require current issuer validity window for issuer activation.
+- [x] Require current certificate and registration validity windows plus active, currently valid issuer and active workload for certificate activation.
+- [x] Test expired issuer, expired certificate, disabled issuer parent, and disabled workload parent activation rejection.
 - [x] Correct certificate activation to set the schema's `activated_at` timestamp.
 - [ ] Complete a broader review of lifecycle state transitions and issuer/certificate schema-specific behavior.
 - [ ] Add verifier-profile dispatch-first serialization and broaden cross-entity lifecycle API / dispatch race coverage.
@@ -81,6 +88,6 @@ Denied dispatch should leave the intent `leased`, create no provider-attempt rec
 
 `PostgresWorkloadLifecycleRepository` exposes action-specific issuer, workload, and certificate lifecycle methods. It uses a private-field trusted context with per-action authorization, transaction-local tenant context, expected row-version checks, closed internal SQL identifiers/predicates, and an append-only audit event in the same transaction.
 
-The PostgreSQL-backed suite covers activation of all three entity types, action-specific denial, cross-tenant denial, one-way transitions, certificate activation timestamp, disable/revoke transitions for all entity types, same-row concurrent issuer-writer conflict, row-version progression, successful-transition audit counts, audit-failure rollback, and issuer dispatch-first serialization. All seven GitHub Actions workflows passed on exact head `0da6ab9dee521fefe3a4ec4802b0dca6427b7dfe`.
+The PostgreSQL-backed suite covers activation of all three entity types, action-specific denial, cross-tenant denial, one-way transitions, certificate activation timestamp, disable/revoke transitions for all entity types, same-row concurrent issuer-writer conflict, row-version progression, successful-transition audit counts, audit-failure rollback, issuer dispatch-first serialization, and rejection of expired issuer/certificate records or certificates with disabled parent issuers/workloads. All seven GitHub Actions workflows passed on exact head `0da6ab9dee521fefe3a4ec4802b0dca6427b7dfe`.
 
 Keep PR #113 draft and unmerged pending broader review. This work does not establish production PKI operations, production deployment readiness, or independent security assurance.
