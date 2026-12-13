@@ -24,7 +24,18 @@ The following seven GitHub Actions workflow runs were associated with the exact 
 
 The CI run passed formatting, lint, tests, PostgreSQL migration/tenant-isolation contracts, and Rust 1.87 MSRV tests. The Rustls/PostgreSQL integration, OpenSSL ML-KEM interoperability, feature isolation, bounded API fuzz smoke, Marketplace Action, and released-action install smoke workflows also completed successfully on this exact head.
 
-These are workflow-run results for PR #119's exact head, not evidence that a later PR #120 commit has passed CI. PR #120 must be validated independently on its own exact head SHA after this evidence refresh.
+These PR #119 workflow-run results are tied to its exact head. PR #120 was independently validated on exact head `8a860b315241fe2fd2517b835a4f4bb73b272824`; all six applicable workflows completed successfully:
+
+| Workflow | Run ID | Result |
+|---|---:|---|
+| Marketplace Action | 49107837579 | success |
+| Released Action install smoke test | 49107837583 | success |
+| Integrate feature isolation | 49107837669 | success |
+| OpenSSL ML-KEM interoperability | 49107837714 | success |
+| CI | 49107837641 | success |
+| Integrate API fuzz smoke | 49107837627 | success |
+
+The PR #120 CI workflow completed its formatting, lint, test, PostgreSQL migration/tenant-isolation, and Rust 1.87 MSRV jobs successfully. These results validate this documentation/evidence commit only; they do not establish independent security assurance or production readiness.
 
 ## Integrated work covered by PR #119
 
@@ -55,9 +66,9 @@ The following are explicit non-claims and remain release blockers for any produc
 
 ## Required checks for PR #120
 
-- [ ] Review this evidence record against the exact PR #119 head and linked workflow runs.
-- [ ] Confirm the lifecycle milestone document cites the same exact-head evidence and does not retain stale SHAs or check counts.
-- [ ] Re-run all applicable workflows on PR #120's exact head after synchronizing it with the latest PR #119 base.
+- [x] Review this evidence record against the exact PR #119 head and linked workflow runs.
+- [x] Confirm the lifecycle milestone document cites the same exact-head evidence and does not retain stale SHAs or check counts.
+- [x] Re-run all applicable workflows on PR #120's exact head after synchronizing it with the latest PR #119 base.
 - [ ] Review the complete cumulative diff from the intended integration base, not only the documentation delta.
 - [ ] Review migration ordering (0008 → 0009 → 0010), migration repeatability, and disposable-database behavior.
 - [ ] Reconcile outstanding lifecycle race and provider-boundary limitations without claiming unimplemented coverage.
