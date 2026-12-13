@@ -220,7 +220,9 @@ impl PostgresWorkloadLifecycleRepository {
 
         let (target, predicate, timestamp_column) = match (entity, action) {
             (EntityKind::Certificate, WorkloadLifecycleAction::Activate) =>
-                ("active", "status = 'pending'", Some("activated_at")),
+                ("active", "status = 'pending' AND certificate_not_before <= clock_timestamp() AND certificate_not_after > clock_timestamp() AND registration_not_before <= clock_timestamp() AND registration_not_after > clock_timestamp() AND EXISTS (SELECT 1 FROM aegis_authority.workload_trust_issuers i JOIN aegis_authority.workload_identities w ON w.tenant_id = i.tenant_id AND w.environment = i.environment WHERE i.tenant_id = workload_certificates.tenant_id AND i.issuer_id = workload_certificates.issuer_id AND i.environment = workload_certificates.environment AND i.status = 'active' AND i.not_before <= clock_timestamp() AND i.not_after > clock_timestamp() AND w.workload_id = workload_certificates.workload_id AND w.status = 'active')", Some("activated_at")),
+            (EntityKind::Issuer, WorkloadLifecycleAction::Activate) =>
+                ("active", "status = 'pending' AND not_before <= clock_timestamp() AND not_after > clock_timestamp()", None),
             (_, WorkloadLifecycleAction::Activate) => ("active", "status = 'pending'", None),
             (EntityKind::Issuer, WorkloadLifecycleAction::Disable) => ("disabled", "status = 'active'", None),
             (EntityKind::Issuer, WorkloadLifecycleAction::Revoke) => ("revoked", "status IN ('active', 'disabled')", None),
