@@ -1,6 +1,6 @@
 # PostgreSQL agent-authority migration (experimental)
 
-The PostgreSQL reference schema is an experimental DDL artifact, not yet connected to a production application service. The CI PostgreSQL contract workflow applies migrations `0001`–`0004` to a disposable PostgreSQL 16 service and exercises schema, tenant-isolation, durable-execution, and provider-ledger invariants; that CI coverage is not a production deployment.
+The PostgreSQL reference schema is an experimental DDL artifact, not yet connected to a production application service. The `postgresql-contract` job in `.github/workflows/ci.yml` applies migrations `0001`–`0010` in order across its disposable PostgreSQL 16 databases and exercises the base schema, tenant isolation, durable execution, provider ledger, verifier-profile allocation, model-policy registry, and certificate-identity immutability contracts. This CI coverage is not a production deployment.
 
 ## Baseline
 
@@ -25,7 +25,7 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 9. `0009_agent_model_policy_registry.sql` — tenant-scoped model-policy identities, immutable revisions, agent bindings, append-only audit, and row-level security. It does not enable runtime policy enforcement or backfill legacy policy IDs.
 10. `0010_workload_certificate_identity_immutable.sql` — database-enforced immutability of certificate identity, issuer/workload parent references, SAN, fingerprint, serial and certificate validity bounds. Operational registration windows remain lifecycle-mutable. Certificate rotation must create a new row.
 
-The executable smoke suite is `../tests/postgresql_migration_smoke.sh`; the CI workflow is `.github/workflows/postgresql-contract.yml`.
+The executable contract scripts are `../tests/postgresql_migration_smoke.sh`, `../tests/postgresql_verifier_profile_allocation.sh`, `../tests/postgresql_model_policy_smoke.sh`, and `../tests/postgresql_certificate_identity_contract.sh`. The CI workflow is `../../../../.github/workflows/ci.yml`.
 
 ## Tables
 
