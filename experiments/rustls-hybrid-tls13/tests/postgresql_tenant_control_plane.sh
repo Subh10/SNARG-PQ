@@ -162,7 +162,8 @@ $$;
 RESET ROLE;
 
 -- RLS must reject a write that names a different tenant than the session.
-DO $$
+SET ROLE aegis_control_plane_runtime;
+DO $
 BEGIN
     BEGIN
         INSERT INTO aegis_control_plane.security_events
@@ -175,10 +176,12 @@ BEGIN
         NULL;
     END;
 END;
-$$;
+$;
+RESET ROLE;
 
 -- The composite foreign key rejects evidence without an event in the same tenant.
-DO $$
+SET ROLE aegis_control_plane_runtime;
+DO $
 BEGIN
     BEGIN
         INSERT INTO aegis_control_plane.security_evidence
@@ -191,7 +194,8 @@ BEGIN
         NULL;
     END;
 END;
-$$;
+$;
+RESET ROLE;
 
 -- Ordinary UPDATE and DELETE are blocked by append-only triggers.
 DO $$
