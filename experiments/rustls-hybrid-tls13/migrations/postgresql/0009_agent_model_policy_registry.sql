@@ -113,7 +113,7 @@ BEGIN
         RAISE EXCEPTION 'model policy revision row_version must advance by one';
     END IF;
     IF NOT (
-        (OLD.status = 'draft' AND NEW.status IN ('draft', 'published', 'revoked'))
+        (OLD.status = 'draft' AND NEW.status IN ('draft', 'published'))
         OR (OLD.status = 'published' AND NEW.status IN ('published', 'revoked'))
         OR (OLD.status = 'revoked' AND NEW.status = 'revoked')
     ) THEN
