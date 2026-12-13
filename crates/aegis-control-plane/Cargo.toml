@@ -7,6 +7,9 @@ license.workspace = true
 description = "Initial service configuration and readiness contracts for AEGIS-PQ"
 
 [dependencies]
+jsonwebtoken = "9.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres"] }
 
 [lib]
