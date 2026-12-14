@@ -185,9 +185,18 @@ mod tests {
     fn rejects_non_sha256_hex_digests() {
         let workflow = workflow();
         let approval = approval(&workflow);
-        for digest in ["", "xyz", "ab".repeat(31).as_str(), "g".repeat(64).as_str()] {
+        let short_digest = "ab".repeat(31);
+        let non_hex_digest = "g".repeat(64);
+        for digest in ["", "xyz", short_digest.as_str(), non_hex_digest.as_str()] {
             assert_eq!(
-                prepare_connector_dispatch("tenant-a", "execution-1", "key", digest, &workflow, &approval),
+                prepare_connector_dispatch(
+                    "tenant-a",
+                    "execution-1",
+                    "key",
+                    digest,
+                    &workflow,
+                    &approval
+                ),
                 Err(ConnectorDispatchError::InvalidRequestDigest)
             );
         }
