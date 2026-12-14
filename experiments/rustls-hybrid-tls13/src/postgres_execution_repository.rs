@@ -3387,6 +3387,10 @@ mod tests {
         // claim and renewal; these tests concern durable DB state, not provider
         // cancellation.
 
+        let mut suspend_first_request = request.clone();
+        suspend_first_request.idempotency_key = format!("idem-agent-suspend-before-claim-{suffix}");
+        let suspend_first_execution = repo.create_intent(&principal, &suspend_first_request).await
+            .expect("create pending intent for suspension-before-claim test");
         // Suspension wins before claim obtains FOR SHARE: the waiting claim
         // must re-check the updated agent row and leave the intent pending.
         let mut suspended_claim_request = request.clone();
