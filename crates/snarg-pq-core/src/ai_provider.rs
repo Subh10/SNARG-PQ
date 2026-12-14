@@ -42,6 +42,15 @@ impl Default for AiProviderLimits {
     }
 }
 
+/// Application-owned execution policy. Provider IDs must be explicitly
+/// allowlisted; adapters must honor the timeout and must not retry implicitly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiProviderPolicy {
+    pub allowed_provider_ids: Vec<String>,
+    pub timeout_ms: u64,
+}
+
+
 /// Versioned, minimized request envelope. It contains only the review context
 /// already constructed from deterministic observations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,8 +60,9 @@ pub struct AiProviderRequest {
 }
 
 /// Provider transport adapters implement this contract outside the core crate.
-/// The adapter receives serialized request bytes and a strict response limit.
-/// It must not log credentials or request contents.
+/// The adapter receives serialized request bytes, a strict response limit, and
+/// an execution timeout. It must honor the timeout, avoid implicit retries, and
+/// never log credentials or request contents.
 pub trait AiReviewProvider {
     fn provider_id(&self) -> &'static str;
 
@@ -60,6 +70,7 @@ pub trait AiReviewProvider {
         &self,
         request_json: &[u8],
         max_response_bytes: usize,
+        timeout_ms: u64,
     ) -> Result<Vec<u8>, ProviderTransportError>;
 }
 
@@ -106,10 +117,17 @@ pub fn review_with_provider<P: AiReviewProvider>(
     observations: &[CorrelatedSecurityObservation],
     consent: AiProviderConsent,
     limits: AiProviderLimits,
+    policy: &AiProviderPolicy,
 ) -> Result<ValidatedAiReview, AiProviderError> {
+    if !policy.allowed_provider_ids.iter().any(|id| id == provider.provider_id()) {
+        return Err(AiProviderError { field: "provider_not_allowlisted" });
+    }
+    if policy.timeout_ms == 0 {
+        return Err(AiProviderError { field: "invalid_provider_timeout" });
+    }
     let request = prepare_request(context, consent, limits)?;
     let response = provider
-        .complete(&request, limits.max_response_bytes)
+        .complete(&request, limits.max_response_bytes, policy.timeout_ms)
         .map_err(|_| AiProviderError {
             field: "provider_transport",
         })?;
@@ -185,6 +203,7 @@ mod tests {
             &self,
             _request_json: &[u8],
             _max_response_bytes: usize,
+            _timeout_ms: u64,
         ) -> Result<Vec<u8>, ProviderTransportError> {
             Ok(self.response.clone())
         }
@@ -194,6 +213,13 @@ mod tests {
         AiProviderConsent {
             enabled: true,
             external_data_transfer_approved: true,
+        }
+    }
+
+    fn policy() -> AiProviderPolicy {
+        AiProviderPolicy {
+            allowed_provider_ids: vec!["test-provider".into()],
+            timeout_ms: 5_000,
         }
     }
 
@@ -261,6 +287,7 @@ mod tests {
             std::slice::from_ref(&observation),
             consent(),
             AiProviderLimits::default(),
+            &policy(),
         )
         .unwrap();
         assert!(accepted.advisory_only);
@@ -278,7 +305,7 @@ mod tests {
             max_response_bytes: 8,
         };
         assert_eq!(
-            review_with_provider(&provider, &context, &[observation], consent(), limits,)
+            review_with_provider(&provider, &context, &[observation], consent(), limits, &policy(),)
                 .unwrap_err()
                 .field,
             "response_too_large"
@@ -301,6 +328,7 @@ mod tests {
                 &[observation],
                 consent(),
                 AiProviderLimits::default(),
+                &policy(),
             )
             .unwrap_err()
             .field,
