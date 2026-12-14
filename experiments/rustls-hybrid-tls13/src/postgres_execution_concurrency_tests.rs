@@ -484,8 +484,14 @@ async fn competing_workers_cannot_claim_the_same_execution_twice() {
     });
     barrier.wait().await;
 
-    let first_result = first.await.expect("join first competing worker")?;
-    let second_result = second.await.expect("join second competing worker")?;
+    let first_result = first
+        .await
+        .expect("join first competing worker")
+        .expect("first claim query should complete");
+    let second_result = second
+        .await
+        .expect("join second competing worker")
+        .expect("second claim query should complete");
     assert_ne!(
         first_result.is_some(),
         second_result.is_some(),
