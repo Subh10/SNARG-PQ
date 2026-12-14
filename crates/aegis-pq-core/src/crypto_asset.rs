@@ -309,9 +309,7 @@ impl CryptoInventory {
                         .into(),
                 ],
             };
-            evidence
-                .entry(evidence_id.clone())
-                .or_insert(provenance);
+            evidence.entry(evidence_id.clone()).or_insert(provenance);
             let asset = assets.entry(id.clone()).or_insert(CryptoAsset {
                 asset_id: id,
                 kind: AssetKind::Package,
