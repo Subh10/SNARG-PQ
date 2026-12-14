@@ -178,7 +178,7 @@ mod tests {
             | OrchestrationAuditKind::ApprovalRejected => Some("step-1".into()),
             OrchestrationAuditKind::WorkflowPlanned | OrchestrationAuditKind::DryRunCompleted => {
                 None
-            },
+            }
         };
         OrchestrationAuditEvent {
             workflow_id: "workflow-audit-1".into(),
