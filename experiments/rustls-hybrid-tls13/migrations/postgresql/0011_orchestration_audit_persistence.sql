@@ -75,7 +75,6 @@ CREATE FUNCTION aegis_authority.append_orchestration_audit_event(
     p_tenant_id text,
     p_workflow_id text,
     p_workflow_version text,
-    p_recorded_at timestamptz,
     p_event_kind text,
     p_step_id text,
     p_actor_id text,
@@ -89,13 +88,14 @@ AS $audit$
 DECLARE
     v_sequence bigint;
     v_last_recorded_at timestamptz;
+    v_recorded_at timestamptz;
     v_current_tenant text;
 BEGIN
     v_current_tenant := nullif(current_setting('aegis.tenant_id', true), '');
     IF v_current_tenant IS NULL OR v_current_tenant <> p_tenant_id THEN
         RAISE EXCEPTION 'tenant context mismatch';
     END IF;
-    IF p_event_id IS NULL OR p_recorded_at IS NULL OR NOT isfinite(p_recorded_at)
+    IF p_event_id IS NULL
        OR p_workflow_id IS NULL OR length(p_workflow_id) NOT BETWEEN 1 AND 200
        OR p_workflow_version IS NULL OR length(p_workflow_version) NOT BETWEEN 1 AND 80
        OR p_actor_id IS NULL OR length(p_actor_id) NOT BETWEEN 1 AND 200
@@ -129,8 +129,9 @@ BEGIN
        AND workflow_version = p_workflow_version
      FOR UPDATE;
 
-    IF v_last_recorded_at IS NOT NULL AND p_recorded_at <= v_last_recorded_at THEN
-        RAISE EXCEPTION 'orchestration audit timestamp must increase';
+    v_recorded_at := clock_timestamp();
+    IF v_last_recorded_at IS NOT NULL AND v_recorded_at <= v_last_recorded_at THEN
+        v_recorded_at := v_last_recorded_at + interval '1 microsecond';
     END IF;
 
     v_sequence := v_sequence + 1;
@@ -139,12 +140,12 @@ BEGIN
         recorded_at, event_kind, step_id, actor_id, idempotency_key
     ) VALUES (
         p_event_id, p_tenant_id, p_workflow_id, p_workflow_version, v_sequence,
-        p_recorded_at, p_event_kind, p_step_id, p_actor_id, p_idempotency_key
+        v_recorded_at, p_event_kind, p_step_id, p_actor_id, p_idempotency_key
     );
 
     UPDATE aegis_authority.orchestration_audit_streams
        SET last_sequence = v_sequence,
-           last_recorded_at = p_recorded_at,
+           last_recorded_at = v_recorded_at,
            updated_at = clock_timestamp()
      WHERE tenant_id = p_tenant_id
        AND workflow_id = p_workflow_id
@@ -155,7 +156,7 @@ END;
 $audit$;
 
 REVOKE ALL ON FUNCTION aegis_authority.append_orchestration_audit_event(
-    uuid, text, text, text, timestamptz, text, text, text, text
+    uuid, text, text, text, text, text, text, text
 ) FROM PUBLIC;
 
 DO $rls$
