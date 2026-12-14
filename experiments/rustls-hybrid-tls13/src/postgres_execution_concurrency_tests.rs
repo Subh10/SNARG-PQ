@@ -22,16 +22,6 @@ async fn test_pool() -> Option<PgPool> {
     )
 }
 
-async fn set_tenant(pool: &PgPool, tenant: &str) {
-    let mut tx = pool.begin().await.expect("begin tenant context");
-    sqlx::query("SELECT set_config('aegis.tenant_id', $1, true)")
-        .bind(tenant)
-        .execute(&mut *tx)
-        .await
-        .expect("set tenant context");
-    tx.commit().await.expect("commit tenant context");
-}
-
 struct Fixture {
     tenant: String,
     agent: String,
