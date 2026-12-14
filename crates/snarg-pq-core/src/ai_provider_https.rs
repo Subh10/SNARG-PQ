@@ -18,22 +18,38 @@ pub struct HttpsProviderConfig {
 impl HttpsProviderConfig {
     pub fn validate(&self) -> Result<(), HttpsAdapterError> {
         if self.provider_id.is_empty()
-            || !self.provider_id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.'))
+            || !self.provider_id.bytes().all(|b| {
+                b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.')
+            })
             || !self.provider_id.as_bytes()[0].is_ascii_lowercase()
         {
             return Err(HttpsAdapterError::InvalidProviderId);
         }
         if self.allowed_host.is_empty()
-            || !self.allowed_host.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+            || !self
+                .allowed_host
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
         {
             return Err(HttpsAdapterError::InvalidAllowedHost);
         }
-        let rest = self.endpoint.strip_prefix("https://").ok_or(HttpsAdapterError::HttpsRequired)?;
+        let rest = self
+            .endpoint
+            .strip_prefix("https://")
+            .ok_or(HttpsAdapterError::HttpsRequired)?;
         let authority = rest.split('/').next().unwrap_or_default();
-        if authority.is_empty() || authority.contains('@') || authority.contains(':')
-            || authority.contains('?') || authority.contains('#') || authority != self.allowed_host
-            || rest.contains('#') || rest.contains('?')
-            || self.endpoint.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+        if authority.is_empty()
+            || authority.contains('@')
+            || authority.contains(':')
+            || authority.contains('?')
+            || authority.contains('#')
+            || authority != self.allowed_host
+            || rest.contains('#')
+            || rest.contains('?')
+            || self
+                .endpoint
+                .bytes()
+                .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
         {
             return Err(HttpsAdapterError::EndpointNotAllowlisted);
         }
@@ -45,8 +61,12 @@ impl HttpsProviderConfig {
 /// redirects, avoid retries, honor timeout, and never log the borrowed token.
 pub trait HttpsJsonTransport {
     fn post_bearer_json(
-        &self, endpoint: &str, bearer_token: &[u8], request_json: &[u8],
-        max_response_bytes: usize, timeout: Duration,
+        &self,
+        endpoint: &str,
+        bearer_token: &[u8],
+        request_json: &[u8],
+        max_response_bytes: usize,
+        timeout: Duration,
     ) -> Result<Vec<u8>, ProviderTransportError>;
 }
 
@@ -57,25 +77,43 @@ pub struct HttpsAiReviewProvider<'a, S, T> {
 }
 
 impl<'a, S, T> HttpsAiReviewProvider<'a, S, T> {
-    pub fn new(config: HttpsProviderConfig, secrets: &'a S, transport: &'a T) -> Result<Self, HttpsAdapterError> {
+    pub fn new(
+        config: HttpsProviderConfig,
+        secrets: &'a S,
+        transport: &'a T,
+    ) -> Result<Self, HttpsAdapterError> {
         config.validate()?;
-        Ok(Self { config, secrets, transport })
+        Ok(Self {
+            config,
+            secrets,
+            transport,
+        })
     }
 }
 
 impl<S: ProviderCredentialSource, T: HttpsJsonTransport> AiReviewProvider
     for HttpsAiReviewProvider<'_, S, T>
 {
-    fn provider_id(&self) -> &'static str { self.config.provider_id }
+    fn provider_id(&self) -> &'static str {
+        self.config.provider_id
+    }
 
-    fn complete(&self, request_json: &[u8], max_response_bytes: usize, timeout_ms: u64)
-        -> Result<Vec<u8>, ProviderTransportError>
-    {
-        let credential = self.secrets.load(self.config.provider_id)
+    fn complete(
+        &self,
+        request_json: &[u8],
+        max_response_bytes: usize,
+        timeout_ms: u64,
+    ) -> Result<Vec<u8>, ProviderTransportError> {
+        let credential = self
+            .secrets
+            .load(self.config.provider_id)
             .map_err(|_| ProviderTransportError)?;
         credential.with_secret(|token| {
             self.transport.post_bearer_json(
-                &self.config.endpoint, token, request_json, max_response_bytes,
+                &self.config.endpoint,
+                token,
+                request_json,
+                max_response_bytes,
                 Duration::from_millis(timeout_ms),
             )
         })
@@ -99,7 +137,9 @@ mod tests {
     impl ProviderCredentialSource for TestSecrets {
         fn load(&self, provider_id: &str) -> Result<ProviderCredential, CredentialError> {
             if provider_id != "test-provider" {
-                return Err(CredentialError { field: "provider_not_configured" });
+                return Err(CredentialError {
+                    field: "provider_not_configured",
+                });
             }
             ProviderCredential::new(b"test-token".to_vec())
         }
@@ -107,9 +147,14 @@ mod tests {
 
     struct TestTransport;
     impl HttpsJsonTransport for TestTransport {
-        fn post_bearer_json(&self, endpoint: &str, token: &[u8], body: &[u8], max: usize, timeout: Duration)
-            -> Result<Vec<u8>, ProviderTransportError>
-        {
+        fn post_bearer_json(
+            &self,
+            endpoint: &str,
+            token: &[u8],
+            body: &[u8],
+            max: usize,
+            timeout: Duration,
+        ) -> Result<Vec<u8>, ProviderTransportError> {
             assert_eq!(endpoint, "https://api.example.test/v1/review");
             assert_eq!(token, b"test-token");
             assert_eq!(body, b"{}");
@@ -120,19 +165,36 @@ mod tests {
     }
 
     fn config(endpoint: &str) -> HttpsProviderConfig {
-        HttpsProviderConfig { provider_id: "test-provider", endpoint: endpoint.into(), allowed_host: "api.example.test".into() }
+        HttpsProviderConfig {
+            provider_id: "test-provider",
+            endpoint: endpoint.into(),
+            allowed_host: "api.example.test".into(),
+        }
     }
 
     #[test]
     fn accepts_exact_allowlisted_https_endpoint() {
-        assert!(config("https://api.example.test/v1/review").validate().is_ok());
+        assert!(
+            config("https://api.example.test/v1/review")
+                .validate()
+                .is_ok()
+        );
     }
 
     #[test]
     fn rejects_http_and_untrusted_authorities() {
-        assert_eq!(config("http://api.example.test/v1").validate(), Err(HttpsAdapterError::HttpsRequired));
-        assert_eq!(config("https://evil.example/v1").validate(), Err(HttpsAdapterError::EndpointNotAllowlisted));
-        assert_eq!(config("https://api.example.test@evil.example/v1").validate(), Err(HttpsAdapterError::EndpointNotAllowlisted));
+        assert_eq!(
+            config("http://api.example.test/v1").validate(),
+            Err(HttpsAdapterError::HttpsRequired)
+        );
+        assert_eq!(
+            config("https://evil.example/v1").validate(),
+            Err(HttpsAdapterError::EndpointNotAllowlisted)
+        );
+        assert_eq!(
+            config("https://api.example.test@evil.example/v1").validate(),
+            Err(HttpsAdapterError::EndpointNotAllowlisted)
+        );
     }
 
     #[test]
@@ -151,7 +213,15 @@ mod tests {
     fn adapter_scopes_secret_and_passes_limits_and_timeout() {
         let secrets = TestSecrets;
         let transport = TestTransport;
-        let provider = HttpsAiReviewProvider::new(config("https://api.example.test/v1/review"), &secrets, &transport).unwrap();
-        assert_eq!(provider.complete(b"{}", 128, 5_000).unwrap(), br#"{"ok":true}"#);
+        let provider = HttpsAiReviewProvider::new(
+            config("https://api.example.test/v1/review"),
+            &secrets,
+            &transport,
+        )
+        .unwrap();
+        assert_eq!(
+            provider.complete(b"{}", 128, 5_000).unwrap(),
+            br#"{"ok":true}"#
+        );
     }
 }
