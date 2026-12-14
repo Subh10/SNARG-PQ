@@ -5,7 +5,7 @@
 //! perform I/O, or enable workflow execution. Capabilities are data-only
 //! authorization receipts and must be revalidated by any future executor.
 
-use crate::approval_lifecycle::{ApprovalLifecycleState, ApprovalDecisionRecord};
+use crate::approval_lifecycle::{ApprovalDecisionRecord, ApprovalLifecycleState};
 use crate::security_orchestration::{
     ApprovalDecision, ConnectorKind, OrchestrationError, SecurityWorkflow,
     validate_security_workflow,
@@ -51,8 +51,7 @@ pub fn authorize_approved_step(
     workflow: &SecurityWorkflow,
     approval: &ApprovalLifecycleState,
 ) -> Result<ConnectorAuthorization, ConnectorAuthorizationError> {
-    validate_security_workflow(workflow)
-        .map_err(ConnectorAuthorizationError::InvalidWorkflow)?;
+    validate_security_workflow(workflow).map_err(ConnectorAuthorizationError::InvalidWorkflow)?;
 
     if approval.request.workflow_id != workflow.id
         || approval.request.workflow_version != workflow.version
@@ -155,7 +154,7 @@ mod tests {
     use super::*;
     use crate::ai_playbook::PlaybookAction;
     use crate::approval_lifecycle::{
-        ApprovalDecisionRecord, ApprovalRequest, new_approval_state, apply_approval_decision,
+        ApprovalDecisionRecord, ApprovalRequest, apply_approval_decision, new_approval_state,
     };
     use crate::security_orchestration::{
         ConnectorPermission, OrchestrationStep, OrchestrationTrigger, RetryPolicy,
@@ -217,7 +216,10 @@ mod tests {
         let workflow = workflow();
         let capability = authorize_approved_step(&workflow, &approved_state(&workflow)).unwrap();
         assert_eq!(capability.workflow_id(), "workflow-auth-1");
-        assert_eq!(capability.workflow_version(), SECURITY_ORCHESTRATION_VERSION);
+        assert_eq!(
+            capability.workflow_version(),
+            SECURITY_ORCHESTRATION_VERSION
+        );
         assert_eq!(capability.step_id(), "step-read-evidence");
         assert_eq!(capability.connector(), ConnectorKind::LocalEvidenceReader);
         assert_eq!(capability.approved_by(), "reviewer-1");
@@ -292,9 +294,10 @@ mod tests {
     #[test]
     fn rejects_missing_or_disabled_execution_contract_changes() {
         let mut workflow = workflow();
+        let approval = approved_state(&workflow);
         workflow.execution_enabled = true;
         assert!(matches!(
-            authorize_approved_step(&workflow, &approved_state(&workflow)),
+            authorize_approved_step(&workflow, &approval),
             Err(ConnectorAuthorizationError::InvalidWorkflow(_))
         ));
     }
