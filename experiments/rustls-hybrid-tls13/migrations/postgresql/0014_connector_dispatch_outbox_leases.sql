@@ -54,6 +54,7 @@ SET search_path = pg_catalog, aegis_authority
 AS $enqueue$
 DECLARE v_result text;
 DECLARE v_existing aegis_authority.connector_dispatch_outbox%ROWTYPE;
+DECLARE v_existing_execution_id text;
 BEGIN
     IF nullif(current_setting('aegis.tenant_id', true), '') IS DISTINCT FROM p_tenant_id THEN
         RAISE EXCEPTION 'tenant context mismatch';
@@ -62,6 +63,12 @@ BEGIN
       p_tenant_id, p_execution_id, p_workflow_id, p_workflow_version, p_step_id,
       p_connector_kind, p_approved_by, p_approval_idempotency_key, p_idempotency_key, p_request_digest
     );
+    SELECT execution_id INTO v_existing_execution_id
+      FROM aegis_authority.connector_dispatch_intents
+     WHERE tenant_id=p_tenant_id AND idempotency_key=p_idempotency_key;
+    IF v_existing_execution_id IS DISTINCT FROM p_execution_id THEN
+      RAISE EXCEPTION 'dispatch idempotency key is bound to a different execution';
+    END IF;
     INSERT INTO aegis_authority.connector_dispatch_outbox(tenant_id, execution_id)
       VALUES (p_tenant_id, p_execution_id)
       ON CONFLICT (tenant_id, execution_id) DO NOTHING;
