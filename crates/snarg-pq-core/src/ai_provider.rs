@@ -76,7 +76,9 @@ impl AiProviderPolicy {
             }
         }
         if self.timeout_ms == 0 || self.timeout_ms > MAX_PROVIDER_TIMEOUT_MS {
-            return Err(AiProviderError { field: "invalid_provider_timeout" });
+            return Err(AiProviderError {
+                field: "invalid_provider_timeout",
+            });
         }
         Ok(())
     }
@@ -124,7 +126,9 @@ pub fn prepare_request(
         || limits.max_request_bytes > HARD_MAX_REQUEST_BYTES
         || limits.max_response_bytes > HARD_MAX_RESPONSE_BYTES
     {
-        return Err(AiProviderError { field: "invalid_limits" });
+        return Err(AiProviderError {
+            field: "invalid_limits",
+        });
     }
 
     let request = AiProviderRequest {
@@ -153,8 +157,14 @@ pub fn review_with_provider<P: AiReviewProvider>(
     policy: &AiProviderPolicy,
 ) -> Result<ValidatedAiReview, AiProviderError> {
     policy.validate()?;
-    if !policy.allowed_provider_ids.iter().any(|id| id == provider.provider_id()) {
-        return Err(AiProviderError { field: "provider_not_allowlisted" });
+    if !policy
+        .allowed_provider_ids
+        .iter()
+        .any(|id| id == provider.provider_id())
+    {
+        return Err(AiProviderError {
+            field: "provider_not_allowlisted",
+        });
     }
     let request = prepare_request(context, consent, limits)?;
     let response = provider
@@ -409,7 +419,10 @@ mod tests {
             max_request_bytes: HARD_MAX_REQUEST_BYTES + 1,
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
         };
-        assert_eq!(prepare_request(&context, consent(), limits).unwrap_err().field, "invalid_limits");
+        assert_eq!(
+            prepare_request(&context, consent(), limits).unwrap_err().field,
+            "invalid_limits"
+        );
         let limits = AiProviderLimits {
             max_request_bytes: DEFAULT_MAX_REQUEST_BYTES,
             max_response_bytes: HARD_MAX_RESPONSE_BYTES + 1,
@@ -423,17 +436,26 @@ mod tests {
             allowed_provider_ids: vec!["Test Provider".into()],
             timeout_ms: 5_000,
         };
-        assert_eq!(invalid_id.validate().unwrap_err().field, "invalid_provider_allowlist");
+        assert_eq!(
+            invalid_id.validate().unwrap_err().field,
+            "invalid_provider_allowlist"
+        );
         let duplicate = AiProviderPolicy {
             allowed_provider_ids: vec!["provider-a".into(), "provider-a".into()],
             timeout_ms: 5_000,
         };
-        assert_eq!(duplicate.validate().unwrap_err().field, "duplicate_provider_allowlist_entry");
+        assert_eq!(
+            duplicate.validate().unwrap_err().field,
+            "duplicate_provider_allowlist_entry"
+        );
         let excessive = AiProviderPolicy {
             allowed_provider_ids: vec!["provider-a".into()],
             timeout_ms: MAX_PROVIDER_TIMEOUT_MS + 1,
         };
-        assert_eq!(excessive.validate().unwrap_err().field, "invalid_provider_timeout");
+        assert_eq!(
+            excessive.validate().unwrap_err().field,
+            "invalid_provider_timeout"
+        );
     }
 
     #[test]
