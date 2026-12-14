@@ -15,6 +15,9 @@ pub mod crypto_registry;
 /// Evidence-gated linkage from explicit algorithm identifiers to standards metadata.
 pub mod crypto_evidence;
 
+/// Deterministic, evidence-backed application-security observations.
+pub mod appsec;
+
 /// Read-only Cargo manifest and lockfile parsing.
 pub mod cargo;
 
