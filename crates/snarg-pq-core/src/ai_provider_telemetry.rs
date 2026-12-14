@@ -42,8 +42,12 @@ impl AiProviderUsageRecord {
         if self.duration_ms > MAX_DURATION_MS {
             return Err(TelemetryError::InvalidDuration);
         }
-        if self.prompt_tokens.is_some_and(|value| value > MAX_TOKEN_COUNT)
-            || self.completion_tokens.is_some_and(|value| value > MAX_TOKEN_COUNT)
+        if self
+            .prompt_tokens
+            .is_some_and(|value| value > MAX_TOKEN_COUNT)
+            || self
+                .completion_tokens
+                .is_some_and(|value| value > MAX_TOKEN_COUNT)
         {
             return Err(TelemetryError::InvalidTokenCount);
         }
@@ -61,8 +65,7 @@ fn valid_identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= MAX_IDENTIFIER_BYTES
         && value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric()
-                || matches!(byte, b'/' | b'.' | b'_' | b'-' | b':')
+            byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-' | b':')
         })
 }
 
@@ -111,18 +114,15 @@ impl AiProviderUsageSummary {
         }
         if let Some(value) = record.prompt_tokens {
             self.prompt_tokens = self.prompt_tokens.saturating_add(value);
-            self.records_with_prompt_tokens =
-                self.records_with_prompt_tokens.saturating_add(1);
+            self.records_with_prompt_tokens = self.records_with_prompt_tokens.saturating_add(1);
         }
         if let Some(value) = record.completion_tokens {
             self.completion_tokens = self.completion_tokens.saturating_add(value);
-            self.records_with_completion_tokens =
-                self.records_with_completion_tokens.saturating_add(1);
+            self.records_with_completion_tokens = self.records_with_completion_tokens.saturating_add(1);
         }
         if let Some(value) = record.estimated_cost_micros {
             self.estimated_cost_micros = self.estimated_cost_micros.saturating_add(value);
-            self.records_with_cost_estimate =
-                self.records_with_cost_estimate.saturating_add(1);
+            self.records_with_cost_estimate = self.records_with_cost_estimate.saturating_add(1);
         }
         Ok(())
     }
@@ -161,19 +161,13 @@ mod tests {
     fn rejects_unbounded_or_malformed_identifiers_and_metrics() {
         let mut invalid = record();
         invalid.provider_id = "Open Router".into();
-        assert_eq!(
-            invalid.validate(),
-            Err(TelemetryError::InvalidProviderId)
-        );
+        assert_eq!(invalid.validate(), Err(TelemetryError::InvalidProviderId));
         let mut invalid = record();
         invalid.duration_ms = MAX_DURATION_MS + 1;
         assert_eq!(invalid.validate(), Err(TelemetryError::InvalidDuration));
         let mut invalid = record();
         invalid.prompt_tokens = Some(MAX_TOKEN_COUNT + 1);
-        assert_eq!(
-            invalid.validate(),
-            Err(TelemetryError::InvalidTokenCount)
-        );
+        assert_eq!(invalid.validate(), Err(TelemetryError::InvalidTokenCount));
         let mut invalid = record();
         invalid.estimated_cost_micros = Some(MAX_COST_MICROS + 1);
         assert_eq!(invalid.validate(), Err(TelemetryError::InvalidCost));
