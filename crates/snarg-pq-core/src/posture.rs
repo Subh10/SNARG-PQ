@@ -291,7 +291,7 @@ mod tests {
         let report = PostureReport::new("2026.12.0", vec![a, b]).unwrap();
         assert_eq!(report.schema_version, 1);
         assert!(report.assets[0].asset_id < report.assets[1].asset_id);
-        assert!(report.to_json().unwrap().contains("\\\"schema_version\\\": 1"));
+        assert!(report.to_json().unwrap().contains("\"schema_version\": 1"));
     }
 
     #[test]
