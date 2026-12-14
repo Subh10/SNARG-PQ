@@ -4,7 +4,7 @@
 //! not persist events, grant connector permissions, or enable workflow execution.
 
 use crate::security_orchestration::{
-    validate_security_workflow, ApprovalDecision, OrchestrationError, SecurityWorkflow,
+    ApprovalDecision, OrchestrationError, SecurityWorkflow, validate_security_workflow,
 };
 
 /// A pending approval is bound to one immutable workflow version and step.
@@ -59,8 +59,7 @@ pub fn new_approval_state(
     workflow: &SecurityWorkflow,
     request: ApprovalRequest,
 ) -> Result<ApprovalLifecycleState, ApprovalLifecycleError> {
-    validate_security_workflow(workflow)
-        .map_err(ApprovalLifecycleError::InvalidWorkflow)?;
+    validate_security_workflow(workflow).map_err(ApprovalLifecycleError::InvalidWorkflow)?;
     if request.workflow_id.trim().is_empty()
         || request.workflow_version.trim().is_empty()
         || request.step_id.trim().is_empty()
@@ -184,13 +183,13 @@ mod tests {
 
     #[test]
     fn accepts_approved_and_rejected_terminal_decisions() {
-        let approved = apply_approval_decision(&pending(), record(ApprovalDecision::Approved))
-            .unwrap();
+        let approved =
+            apply_approval_decision(&pending(), record(ApprovalDecision::Approved)).unwrap();
         assert_eq!(approved.decision, ApprovalDecision::Approved);
         assert!(approved.record.is_some());
 
-        let rejected = apply_approval_decision(&pending(), record(ApprovalDecision::Rejected))
-            .unwrap();
+        let rejected =
+            apply_approval_decision(&pending(), record(ApprovalDecision::Rejected)).unwrap();
         assert_eq!(rejected.decision, ApprovalDecision::Rejected);
     }
 
@@ -242,8 +241,8 @@ mod tests {
             Err(ApprovalLifecycleError::RequesterCannotApproveOwnRequest)
         );
 
-        let first = apply_approval_decision(&pending(), record(ApprovalDecision::Approved))
-            .unwrap();
+        let first =
+            apply_approval_decision(&pending(), record(ApprovalDecision::Approved)).unwrap();
         assert_eq!(
             apply_approval_decision(&first, record(ApprovalDecision::Rejected)),
             Err(ApprovalLifecycleError::AlreadyDecided)
