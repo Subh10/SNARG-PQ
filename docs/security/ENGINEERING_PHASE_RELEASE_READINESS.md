@@ -1,7 +1,7 @@
-# AEGIS-PQ engineering phase release-readiness record
+# SNARG-PQ engineering phase release-readiness record
 
 **Status:** engineering evidence snapshot; not a production release approval.
-**Evidence baseline:** PR #119 exact head `7fb576c55556e21d9ff3209f971d2b7a82dccfcc`.
+**Evidence baseline:** PR #119 current head `d60d4bf2411c2f18e092a07d1d627eba6fba16ce`; PR #120 current head `0d0df42fb28333aea157bc09638e586ddd06f92e`.
 **Snapshot date:** 2026-12-14.
 
 ## Purpose
@@ -10,32 +10,44 @@ This record consolidates the evidence and limitations at the end of the current 
 
 ## Exact-head automation evidence
 
-The following seven GitHub Actions workflow runs were associated with the exact PR #119 head SHA above. All completed with conclusion `success`:
+PR #119 current head `d60d4bf2411c2f18e092a07d1d627eba6fba16ce` has seven applicable GitHub Actions runs, all completed with conclusion `success`:
 
 | Workflow | Run ID | Result |
 |---|---:|---|
-| Marketplace Action | 49176480924 | success |
-| Released Action install smoke test | 49176480988 | success |
-| Integrate feature isolation | 49176480922 | success |
-| Rustls hybrid TLS 1.3 experiment | 49176480915 | success |
-| OpenSSL ML-KEM interoperability | 49176481084 | success |
-| CI | 49176480937 | success |
-| Integrate API fuzz smoke | 49176480911 | success |
+| Marketplace Action | 49180105794 | success |
+| Released Action install smoke test | 49180105910 | success |
+| Integrate feature isolation | 49180105884 | success |
+| CI | 49180105909 | success |
+| OpenSSL ML-KEM interoperability | 49180105906 | success |
+| Rustls hybrid TLS 1.3 experiment | 49180105813 | success |
+| Integrate API fuzz smoke | 49180105800 | success |
 
-The CI run passed formatting, lint, tests, PostgreSQL migration/tenant-isolation contracts, and Rust 1.87 MSRV tests. The Rustls/PostgreSQL integration, OpenSSL ML-KEM interoperability, feature isolation, bounded API fuzz smoke, Marketplace Action, and released-action install smoke workflows also completed successfully on this exact head.
-
-These PR #119 workflow-run results are tied to its exact head. Historical PR #120 documentation-head validation on `8a860b315241fe2fd2517b835a4f4bb73b272824` also passed six applicable workflows before the subsequent base synchronization; those historical runs are not evidence for the rebased PR #120 head:
+PR #120 current head `0d0df42fb28333aea157bc09638e586ddd06f92e` has six applicable GitHub Actions runs, all completed with conclusion `success`:
 
 | Workflow | Run ID | Result |
 |---|---:|---|
-| Marketplace Action | 49107837579 | success |
-| Released Action install smoke test | 49107837583 | success |
-| Integrate feature isolation | 49107837669 | success |
-| OpenSSL ML-KEM interoperability | 49107837714 | success |
-| CI | 49107837641 | success |
-| Integrate API fuzz smoke | 49107837627 | success |
+| CI | 49180654354 | success |
+| Integrate API fuzz smoke | 49180654329 | success |
+| OpenSSL ML-KEM interoperability | 49180654321 | success |
+| Released Action install smoke test | 49180654412 | success |
+| Marketplace Action | 49180654460 | success |
+| Integrate feature isolation | 49180654368 | success |
 
-The PR #120 CI workflow completed its formatting, lint, test, PostgreSQL migration/tenant-isolation, and Rust 1.87 MSRV jobs successfully. These results validate this documentation/evidence commit only; they do not establish independent security assurance or production readiness.
+These are exact-head workflow results. PR #120 does not have a Rustls experiment workflow run associated with its current head; the Rustls workflow did pass on PR #119's current head. The six PR #120 workflows do not constitute independent security assurance or production readiness.
+
+## PR #120 cumulative diff scope
+
+The cumulative PR #120 diff against its current base `7fb576c55556e21d9ff3209f971d2b7a82dccfcc` contains seven changed files, including both documentation and substantive code/configuration changes:
+
+- `.github/workflows/rustls-hybrid-tls13-experiment.yml`: replaces package installation with runner prerequisite checks.
+- `docs/security/ENGINEERING_PHASE_RELEASE_READINESS.md`: this evidence record.
+- `docs/security/trust-lifecycle-concurrency-milestone.md`: lifecycle evidence updates.
+- `experiments/rustls-hybrid-tls13/migrations/postgresql/0009_agent_model_policy_registry.sql`: adds a database-side SHA-256 digest check and creates the `pgcrypto` extension if absent.
+- `experiments/rustls-hybrid-tls13/migrations/postgresql/README.md`: documents the extension privilege requirement.
+- `experiments/rustls-hybrid-tls13/src/postgres_execution_repository.rs`: binds invocation checks to agent environment and revalidates active agent/service binding before lease renewal.
+- `experiments/rustls-hybrid-tls13/tests/postgresql_model_policy_smoke.sh`: computes canonical JSONB digests and verifies that mismatched digests are rejected.
+
+Therefore PR #120 is not documentation-only. The PR's six exact-head workflows passed, but the cumulative diff still requires review of migration privilege/deployment assumptions, digest canonicalization, lease-renewal lock ordering and race behavior, and workflow runner prerequisites.
 
 ## Integrated work covered by PR #119
 
@@ -68,14 +80,16 @@ The following are explicit non-claims and remain release blockers for any produc
 
 The final cumulative review found that worker claim eligibility did not bind the service invocation binding's environment to the agent's environment. PR #119 fixes this by joining the active agent and binding on tenant, agent, and environment. A PostgreSQL regression fixture creates a valid service binding in `production` for an agent in `test` and asserts that the mismatched worker cannot claim the intent. This closes the identified cross-environment claim gap at the claim boundary; it does not imply provider dispatch or production ingress exists.
 
-All seven PR #119 workflows passed on exact head `7fb576c55556e21d9ff3209f971d2b7a82dccfcc` (run IDs listed above).
+All seven PR #119 workflows passed on exact current head `d60d4bf2411c2f18e092a07d1d627eba6fba16ce` (run IDs listed above).
 
 ## Required checks for PR #120
 
-- [x] Review this evidence record against the exact PR #119 head and linked workflow runs.
-- [x] Confirm the lifecycle milestone document cites the same exact-head evidence and does not retain stale SHAs or check counts.
-- [ ] Re-run all applicable workflows on PR #120's new exact head after synchronizing it with the latest PR #119 base.
-- [ ] Review the complete cumulative diff from the intended integration base, not only the documentation delta.
+- [x] Reconcile PR #119 evidence to its current exact head and seven successful workflow runs.
+- [x] Reconcile PR #120 evidence to its current exact head and six successful workflow runs.
+- [x] Identify the full seven-file cumulative PR #120 diff; it includes substantive SQL, Rust, shell-test, and workflow changes.
+- [ ] Review migration privilege/deployment assumptions and digest canonicalization.
+- [ ] Review lease-renewal lock ordering and race behavior.
+- [ ] Confirm runner prerequisite assumptions across supported GitHub-hosted runners.
 - [ ] Review migration ordering (0008 → 0009 → 0010), migration repeatability, and disposable-database behavior.
 - [ ] Reconcile outstanding lifecycle race and provider-boundary limitations without claiming unimplemented coverage.
 - [ ] Obtain an independent security review before any merge or production security claim.
