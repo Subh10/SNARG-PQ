@@ -59,9 +59,7 @@ pub struct ValidatedAiReview {
 }
 
 /// Build a minimal, bounded context from an existing deterministic observation.
-pub fn build_review_context(
-    observation: &CorrelatedSecurityObservation,
-) -> AiReviewContext {
+pub fn build_review_context(observation: &CorrelatedSecurityObservation) -> AiReviewContext {
     AiReviewContext {
         finding_id: observation.finding_id.clone(),
         package: observation.package.clone(),
@@ -84,11 +82,13 @@ pub fn validate_draft(
     let mut matches = observations
         .iter()
         .filter(|observation| observation.finding_id == draft.finding_id);
-    let observation = matches
-        .next()
-        .ok_or(AiReviewValidationError { field: "finding_id" })?;
+    let observation = matches.next().ok_or(AiReviewValidationError {
+        field: "finding_id",
+    })?;
     if matches.next().is_some() {
-        return Err(AiReviewValidationError { field: "ambiguous_finding_id" });
+        return Err(AiReviewValidationError {
+            field: "ambiguous_finding_id",
+        });
     }
     if draft.summary.trim().is_empty() || draft.summary.chars().count() > MAX_SUMMARY_CHARS {
         return Err(AiReviewValidationError { field: "summary" });
@@ -96,20 +96,28 @@ pub fn validate_draft(
     if draft.explanation.trim().is_empty()
         || draft.explanation.chars().count() > MAX_EXPLANATION_CHARS
     {
-        return Err(AiReviewValidationError { field: "explanation" });
+        return Err(AiReviewValidationError {
+            field: "explanation",
+        });
     }
     if draft.cited_evidence_paths.is_empty() {
-        return Err(AiReviewValidationError { field: "cited_evidence_paths" });
+        return Err(AiReviewValidationError {
+            field: "cited_evidence_paths",
+        });
     }
 
     let allowed: BTreeSet<&str> = [observation.evidence_path.as_str()].into_iter().collect();
     let mut seen = BTreeSet::new();
     for path in &draft.cited_evidence_paths {
         if !allowed.contains(path.as_str()) {
-            return Err(AiReviewValidationError { field: "unsupported_evidence_path" });
+            return Err(AiReviewValidationError {
+                field: "unsupported_evidence_path",
+            });
         }
         if !seen.insert(path.as_str()) {
-            return Err(AiReviewValidationError { field: "duplicate_evidence_path" });
+            return Err(AiReviewValidationError {
+                field: "duplicate_evidence_path",
+            });
         }
     }
 
@@ -187,7 +195,9 @@ mod tests {
         let mut candidate = draft();
         candidate.finding_id = "invented".into();
         assert_eq!(
-            validate_draft(&candidate, &[observation()]).unwrap_err().field,
+            validate_draft(&candidate, &[observation()])
+                .unwrap_err()
+                .field,
             "finding_id"
         );
     }
@@ -197,7 +207,9 @@ mod tests {
         let mut candidate = draft();
         candidate.cited_evidence_paths = vec!["src/crypto.rs".into()];
         assert_eq!(
-            validate_draft(&candidate, &[observation()]).unwrap_err().field,
+            validate_draft(&candidate, &[observation()])
+                .unwrap_err()
+                .field,
             "unsupported_evidence_path"
         );
     }
@@ -207,7 +219,9 @@ mod tests {
         let mut candidate = draft();
         candidate.cited_evidence_paths = vec!["Cargo.lock".into(), "Cargo.lock".into()];
         assert_eq!(
-            validate_draft(&candidate, &[observation()]).unwrap_err().field,
+            validate_draft(&candidate, &[observation()])
+                .unwrap_err()
+                .field,
             "duplicate_evidence_path"
         );
     }
@@ -217,7 +231,9 @@ mod tests {
         let mut candidate = draft();
         candidate.summary = "x".repeat(MAX_SUMMARY_CHARS + 1);
         assert_eq!(
-            validate_draft(&candidate, &[observation()]).unwrap_err().field,
+            validate_draft(&candidate, &[observation()])
+                .unwrap_err()
+                .field,
             "summary"
         );
     }
