@@ -1457,7 +1457,7 @@ mod tests {
             "dispatch must reach the intent transition while retaining the active-agent share lock");
 
         let mut revoke = pool.begin().await.expect("begin grant revocation after dispatch lock");
-        set_tenant(&mut suspend, &tenant_id).await.expect("set grant revocation tenant");
+        set_tenant(&mut revoke, &tenant_id).await.expect("set grant revocation tenant");
         let revoke_pool = pool.clone();
         let revoke_tenant = tenant_id.clone();
         let revoke_agent = agent_id.clone();
