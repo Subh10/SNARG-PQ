@@ -3382,6 +3382,192 @@ mod tests {
         assert_eq!(restored_race_claim.execution_id, race_execution.execution_id,
             "revocation-denied intent remains claimable after a fresh binding is granted");
 
+        // Agent suspension and lease operations share the agent-row lock as
+        // their database linearization point. Cover both winner orderings for
+        // claim and renewal; these tests concern durable DB state, not provider
+        // cancellation.
+
+        // Suspension wins before claim obtains FOR SHARE: the waiting claim
+        // must re-check the updated agent row and leave the intent pending.
+        let mut suspend_before_claim = pool.begin().await.expect("begin suspension-before-claim");
+        set_tenant(&mut suspend_before_claim, &tenant).await.expect("set suspension-before-claim tenant");
+        sqlx::query("UPDATE aegis_authority.agents SET status='suspended' WHERE tenant_id=$1 AND agent_id=$2")
+            .bind(&tenant).bind(&agent).execute(&mut *suspend_before_claim).await
+            .expect("hold agent suspension row lock");
+        let claim_after_suspension_pool = pool.clone();
+        let claim_after_suspension_worker = worker_principal.clone();
+        let claim_after_suspension = tokio::spawn(async move {
+            PostgresExecutionRepository::new(claim_after_suspension_pool)
+                .claim_one(&claim_after_suspension_worker, 30).await
+        });
+        let claim_waits_for_agent = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%aegis_authority.agents%' AND query LIKE '%FOR SHARE%')"
+                ).fetch_one(&pool).await.expect("inspect claim wait on agent suspension");
+                if waiting { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await;
+        assert!(claim_waits_for_agent.is_ok(), "claim must wait for the in-flight agent suspension");
+        suspend_before_claim.commit().await.expect("commit agent suspension before claim");
+        assert!(claim_after_suspension.await.expect("join claim after suspension")
+            .expect("claim after suspension").is_none(),
+            "claim must reject an agent after suspension commits");
+        let mut reactivate_after_claim = pool.begin().await.expect("begin agent reactivation after claim");
+        set_tenant(&mut reactivate_after_claim, &tenant).await.expect("set agent reactivation tenant");
+        sqlx::query("UPDATE aegis_authority.agents SET status='active' WHERE tenant_id=$1 AND agent_id=$2")
+            .bind(&tenant).bind(&agent).execute(&mut *reactivate_after_claim).await
+            .expect("reactivate agent after claim suspension test");
+        reactivate_after_claim.commit().await.expect("commit agent reactivation after claim");
+
+        // Claim gets the agent shared lock first, then waits on the intent row.
+        // Suspension must wait until the claim commits its lease.
+        let mut claim_wins_request = request.clone();
+        claim_wins_request.idempotency_key = format!("idem-agent-suspend-claim-wins-{suffix}");
+        let claim_wins_execution = repo.create_intent(&principal, &claim_wins_request).await
+            .expect("create agent-suspension claim-wins intent");
+        let mut claim_intent_blocker = pool.begin().await.expect("begin claim intent blocker");
+        set_tenant(&mut claim_intent_blocker, &tenant).await.expect("set claim intent blocker tenant");
+        sqlx::query("UPDATE aegis_authority.tool_execution_intents SET updated_at=updated_at WHERE tenant_id=$1 AND execution_id=$2")
+            .bind(&tenant).bind(claim_wins_execution.execution_id).execute(&mut *claim_intent_blocker).await
+            .expect("hold claim-wins intent row lock");
+        let claim_wins_pool = pool.clone();
+        let claim_wins_worker = worker_principal.clone();
+        let claim_wins_task = tokio::spawn(async move {
+            PostgresExecutionRepository::new(claim_wins_pool).claim_one(&claim_wins_worker, 30).await
+        });
+        let claim_at_intent = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%aegis_authority.tool_execution_intents%' AND query LIKE '%FOR UPDATE%')"
+                ).fetch_one(&pool).await.expect("inspect claim intent-row wait");
+                if waiting { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await;
+        assert!(claim_at_intent.is_ok(), "claim must reach the intent lock while holding the agent lock");
+        let mut suspend_after_claim = pool.begin().await.expect("begin suspension after claim lock");
+        set_tenant(&mut suspend_after_claim, &tenant).await.expect("set suspension-after-claim tenant");
+        let suspend_tenant = tenant.clone();
+        let suspend_agent = agent.clone();
+        let suspension_task = tokio::spawn(async move {
+            sqlx::query("UPDATE aegis_authority.agents SET status='suspended' WHERE tenant_id=$1 AND agent_id=$2")
+                .bind(&suspend_tenant).bind(&suspend_agent).execute(&mut *suspend_after_claim).await?;
+            suspend_after_claim.commit().await
+        });
+        let suspension_waits_for_claim = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%UPDATE aegis_authority.agents%')"
+                ).fetch_one(&pool).await.expect("inspect suspension wait behind claim");
+                if waiting { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await;
+        assert!(suspension_waits_for_claim.is_ok(), "suspension must wait while claim holds the agent shared lock");
+        claim_intent_blocker.commit().await.expect("release claim intent blocker");
+        let claim_wins_result = claim_wins_task.await.expect("join claim-wins task")
+            .expect("claim-wins transaction").expect("claim must win before suspension");
+        assert_eq!(claim_wins_result.execution_id, claim_wins_execution.execution_id);
+        suspension_task.await.expect("join suspension-after-claim").expect("suspension commits after claim");
+        let mut reactivate_after_claim_wins = pool.begin().await.expect("begin reactivation after claim-wins test");
+        set_tenant(&mut reactivate_after_claim_wins, &tenant).await.expect("set claim-wins reactivation tenant");
+        sqlx::query("UPDATE aegis_authority.agents SET status='active' WHERE tenant_id=$1 AND agent_id=$2")
+            .bind(&tenant).bind(&agent).execute(&mut *reactivate_after_claim_wins).await
+            .expect("reactivate agent after claim-wins test");
+        reactivate_after_claim_wins.commit().await.expect("commit reactivation after claim-wins test");
+
+        // Suspension wins before renewal obtains the agent FOR SHARE lock.
+        let mut suspend_before_renewal = pool.begin().await.expect("begin suspension-before-renewal");
+        set_tenant(&mut suspend_before_renewal, &tenant).await.expect("set suspension-before-renewal tenant");
+        sqlx::query("UPDATE aegis_authority.agents SET status='suspended' WHERE tenant_id=$1 AND agent_id=$2")
+            .bind(&tenant).bind(&agent).execute(&mut *suspend_before_renewal).await
+            .expect("hold agent suspension before renewal");
+        let renewal_after_suspension_pool = pool.clone();
+        let renewal_after_suspension_worker = worker_principal.clone();
+        let renewal_after_suspension_claim = restored_race_claim.clone();
+        let renewal_after_suspension = tokio::spawn(async move {
+            PostgresExecutionRepository::new(renewal_after_suspension_pool)
+                .renew_lease(&renewal_after_suspension_worker, &renewal_after_suspension_claim, 45).await
+        });
+        let renewal_waits_for_agent = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%aegis_authority.agents%' AND query LIKE '%FOR SHARE%')"
+                ).fetch_one(&pool).await.expect("inspect renewal wait on agent suspension");
+                if waiting { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await;
+        assert!(renewal_waits_for_agent.is_ok(), "renewal must wait for the in-flight agent suspension");
+        suspend_before_renewal.commit().await.expect("commit agent suspension before renewal");
+        assert!(!renewal_after_suspension.await.expect("join renewal after suspension")
+            .expect("renewal after agent suspension"),
+            "renewal must reject an agent after suspension commits");
+        let mut reactivate_after_renewal = pool.begin().await.expect("begin reactivation after renewal suspension test");
+        set_tenant(&mut reactivate_after_renewal, &tenant).await.expect("set renewal reactivation tenant");
+        sqlx::query("UPDATE aegis_authority.agents SET status='active' WHERE tenant_id=$1 AND agent_id=$2")
+            .bind(&tenant).bind(&agent).execute(&mut *reactivate_after_renewal).await
+            .expect("reactivate agent after renewal suspension test");
+        reactivate_after_renewal.commit().await.expect("commit reactivation after renewal suspension test");
+
+        // Renewal obtains the agent and binding shared locks before waiting
+        // on the intent update. Suspension must serialize after that renewal.
+        let mut renewal_intent_blocker = pool.begin().await.expect("begin renewal intent blocker");
+        set_tenant(&mut renewal_intent_blocker, &tenant).await.expect("set renewal intent blocker tenant");
+        sqlx::query("UPDATE aegis_authority.tool_execution_intents SET updated_at=updated_at WHERE tenant_id=$1 AND execution_id=$2")
+            .bind(&tenant).bind(restored_race_claim.execution_id).execute(&mut *renewal_intent_blocker).await
+            .expect("hold renewal-wins intent row lock");
+        let renewal_wins_pool = pool.clone();
+        let renewal_wins_worker = worker_principal.clone();
+        let renewal_wins_claim = restored_race_claim.clone();
+        let renewal_wins_task = tokio::spawn(async move {
+            PostgresExecutionRepository::new(renewal_wins_pool)
+                .renew_lease(&renewal_wins_worker, &renewal_wins_claim, 90).await
+        });
+        let renewal_at_intent = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%UPDATE aegis_authority.tool_execution_intents%')"
+                ).fetch_one(&pool).await.expect("inspect renewal intent-row wait for suspension test");
+                if waiting { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await;
+        assert!(renewal_at_intent.is_ok(), "renewal must reach the intent update while retaining authority locks");
+        let mut suspend_after_renewal = pool.begin().await.expect("begin suspension after renewal lock");
+        set_tenant(&mut suspend_after_renewal, &tenant).await.expect("set suspension-after-renewal tenant");
+        let suspend_renewal_tenant = tenant.clone();
+        let suspend_renewal_agent = agent.clone();
+        let suspension_after_renewal = tokio::spawn(async move {
+            sqlx::query("UPDATE aegis_authority.agents SET status='suspended' WHERE tenant_id=$1 AND agent_id=$2")
+                .bind(&suspend_renewal_tenant).bind(&suspend_renewal_agent)
+                .execute(&mut *suspend_after_renewal).await?;
+            suspend_after_renewal.commit().await
+        });
+        let suspension_waits_for_renewal = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%UPDATE aegis_authority.agents%')"
+                ).fetch_one(&pool).await.expect("inspect suspension wait behind renewal");
+                if waiting { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await;
+        assert!(suspension_waits_for_renewal.is_ok(), "suspension must wait while renewal holds the agent shared lock");
+        renewal_intent_blocker.commit().await.expect("release renewal intent blocker");
+        assert!(renewal_wins_task.await.expect("join renewal-wins suspension task")
+            .expect("renewal-wins transaction"),
+            "renewal that acquired the agent lock first must complete");
+        suspension_after_renewal.await.expect("join suspension after renewal").expect("suspension commits after renewal");
+        let mut restore_agent_after_races = pool.begin().await.expect("begin final agent restoration");
+        set_tenant(&mut restore_agent_after_races, &tenant).await.expect("set final agent restoration tenant");
+        sqlx::query("UPDATE aegis_authority.agents SET status='active' WHERE tenant_id=$1 AND agent_id=$2")
+            .bind(&tenant).bind(&agent).execute(&mut *restore_agent_after_races).await
+            .expect("restore active agent after suspension race coverage");
+        restore_agent_after_races.commit().await.expect("commit final agent restoration");
+
         // Race a stale dispatch transition against a concurrent lease reclaim.
         // The reclaimer holds the intent row lock while publishing a newer
         // owner/token. The dispatch UPDATE must wait, then re-evaluate its
