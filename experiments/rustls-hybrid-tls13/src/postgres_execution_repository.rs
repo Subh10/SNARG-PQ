@@ -3191,6 +3191,97 @@ mod tests {
             .execute(&mut *restore_worker_tx).await.expect("restore worker invocation binding");
         restore_worker_tx.commit().await.expect("commit restored worker binding");
 
+        // Complement the revocation-wins-first case above: renewal acquires
+        // the binding's FOR SHARE lock first. Hold the intent row so renewal
+        // remains in-flight while revocation attempts to acquire its row lock.
+        let mut lease_before_wins_tx = pool.begin().await.expect("read lease before renewal-wins race");
+        set_tenant(&mut lease_before_wins_tx, &tenant).await.expect("set pre-renewal-wins tenant");
+        let lease_expiry_before_wins: f64 = sqlx::query_scalar(
+            "SELECT extract(epoch FROM lease_expires_at)::float8 FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2"
+        ).bind(&tenant).bind(claim.execution_id)
+         .fetch_one(&mut *lease_before_wins_tx).await.expect("read lease expiry before renewal-wins race");
+        lease_before_wins_tx.commit().await.expect("commit pre-renewal-wins lease read");
+
+        let mut intent_blocker = pool.begin().await.expect("begin intent-row blocker");
+        set_tenant(&mut intent_blocker, &tenant).await.expect("set intent-blocker tenant");
+        sqlx::query(
+            "UPDATE aegis_authority.tool_execution_intents
+             SET updated_at=updated_at
+             WHERE tenant_id=$1 AND execution_id=$2"
+        ).bind(&tenant).bind(claim.execution_id)
+         .execute(&mut *intent_blocker).await.expect("hold execution-intent row lock");
+
+        let renewal_wins_pool = pool.clone();
+        let renewal_wins_principal = worker_principal.clone();
+        let renewal_wins_claim = claim.clone();
+        let renewal_wins_task = tokio::spawn(async move {
+            PostgresExecutionRepository::new(renewal_wins_pool)
+                .renew_lease(&renewal_wins_principal, &renewal_wins_claim, 90).await
+        });
+        let renewal_at_intent = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (
+                        SELECT 1 FROM pg_stat_activity
+                        WHERE wait_event_type='Lock'
+                          AND query LIKE '%UPDATE aegis_authority.tool_execution_intents%'
+                    )"
+                ).fetch_one(&pool).await.expect("inspect renewal intent-row wait");
+                if waiting { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await;
+        assert!(renewal_at_intent.is_ok(),
+            "renewal must reach the intent update while retaining its authority locks");
+
+        let mut revoke_after_renewal = pool.begin().await.expect("begin revocation after renewal lock");
+        set_tenant(&mut revoke_after_renewal, &tenant).await.expect("set revocation-after-renewal tenant");
+        let revoke_tenant = tenant.clone();
+        let revoke_agent = agent.clone();
+        let revoke_subject = worker_principal.subject_id.clone();
+        let revoke_task = tokio::spawn(async move {
+            sqlx::query(
+                "UPDATE aegis_authority.agent_invocation_bindings
+                 SET revoked_at=clock_timestamp()
+                 WHERE tenant_id=$1 AND agent_id=$2 AND principal_type='service'
+                   AND subject_id=$3 AND environment='test' AND revoked_at IS NULL"
+            ).bind(&revoke_tenant).bind(&revoke_agent).bind(&revoke_subject)
+             .execute(&mut *revoke_after_renewal).await?;
+            revoke_after_renewal.commit().await
+        });
+        let revocation_waiting = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (
+                        SELECT 1 FROM pg_stat_activity
+                        WHERE wait_event_type='Lock'
+                          AND query LIKE '%UPDATE aegis_authority.agent_invocation_bindings%'
+                    )"
+                ).fetch_one(&pool).await.expect("inspect revocation wait on renewal binding lock");
+                if waiting { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await;
+        assert!(revocation_waiting.is_ok(),
+            "binding revocation must wait while renewal holds the binding share lock");
+
+        intent_blocker.commit().await.expect("release intent row after lock ordering established");
+        assert!(renewal_wins_task.await.expect("join renewal-wins task")
+            .expect("renewal transaction"),
+            "renewal that acquired the binding lock first must complete");
+        revoke_task.await.expect("join delayed binding revocation")
+            .expect("revocation commits after renewal releases binding lock");
+
+        let mut lease_after_wins_tx = pool.begin().await.expect("read lease after renewal-wins race");
+        set_tenant(&mut lease_after_wins_tx, &tenant).await.expect("set post-renewal-wins tenant");
+        let lease_expiry_after_wins: f64 = sqlx::query_scalar(
+            "SELECT extract(epoch FROM lease_expires_at)::float8 FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2"
+        ).bind(&tenant).bind(claim.execution_id)
+         .fetch_one(&mut *lease_after_wins_tx).await.expect("read lease expiry after renewal-wins race");
+        lease_after_wins_tx.commit().await.expect("commit post-renewal-wins lease read");
+        assert!(lease_expiry_after_wins > lease_expiry_before_wins,
+            "successful renewal must extend the lease before revocation obtains its lock");
+
         // Claim must lock the active worker binding before locking/updating the
         // intent. Hold a concurrent revocation open and prove the claim waits,
         // then re-evaluates the binding after the revocation commits.
