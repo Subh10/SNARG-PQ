@@ -417,6 +417,45 @@ mod tests {
     }
 
     #[test]
+    fn model_must_be_exactly_allowlisted_before_transport() {
+        let observation = observation();
+        let context = build_review_context(&observation);
+        let provider = FakeProvider { response: draft_bytes() };
+        let denied = AiProviderPolicy {
+            allowed_provider_ids: vec!["test-provider".into()],
+            allowed_model_ids: vec!["another/model".into()],
+            timeout_ms: 5_000,
+        };
+        assert_eq!(
+            review_with_provider(
+                &provider,
+                &context,
+                &[observation],
+                consent(),
+                AiProviderLimits::default(),
+                &denied,
+            ).unwrap_err().field,
+            "model_not_allowlisted"
+        );
+    }
+
+    #[test]
+    fn model_allowlist_rejects_wildcards_and_duplicates() {
+        let wildcard = AiProviderPolicy {
+            allowed_provider_ids: vec!["provider-a".into()],
+            allowed_model_ids: vec!["provider/*".into()],
+            timeout_ms: 5_000,
+        };
+        assert_eq!(wildcard.validate().unwrap_err().field, "invalid_model_allowlist");
+        let duplicate = AiProviderPolicy {
+            allowed_provider_ids: vec!["provider-a".into()],
+            allowed_model_ids: vec!["provider/model".into(), "provider/model".into()],
+            timeout_ms: 5_000,
+        };
+        assert_eq!(duplicate.validate().unwrap_err().field, "duplicate_model_allowlist_entry");
+    }
+
+    #[test]
     fn zero_timeout_is_rejected_before_transport() {
         let observation = observation();
         let context = build_review_context(&observation);
