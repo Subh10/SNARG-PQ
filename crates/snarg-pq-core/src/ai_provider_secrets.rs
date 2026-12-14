@@ -62,10 +62,7 @@ impl fmt::Debug for ProviderCredential {
 /// and never log secret values. The core crate provides no default backend.
 pub trait ProviderCredentialSource {
     /// Resolve a credential for an explicitly configured provider identifier.
-    fn load(
-        &self,
-        provider_id: &str,
-    ) -> Result<ProviderCredential, CredentialError>;
+    fn load(&self, provider_id: &str) -> Result<ProviderCredential, CredentialError>;
 }
 
 /// Opaque, field-only credential errors suitable for safe diagnostics.
@@ -89,10 +86,7 @@ mod tests {
     struct TestSecretSource;
 
     impl ProviderCredentialSource for TestSecretSource {
-        fn load(
-            &self,
-            provider_id: &str,
-        ) -> Result<ProviderCredential, CredentialError> {
+        fn load(&self, provider_id: &str) -> Result<ProviderCredential, CredentialError> {
             if provider_id != "test-provider" {
                 return Err(CredentialError {
                     field: "provider_not_configured",
@@ -109,10 +103,7 @@ mod tests {
             credential.with_secret(|secret| secret == b"top-secret"),
             true
         );
-        assert_eq!(
-            format!("{credential:?}"),
-            "ProviderCredential([REDACTED])"
-        );
+        assert_eq!(format!("{credential:?}"), "ProviderCredential([REDACTED])");
         assert!(!format!("{credential:?}").contains("top-secret"));
     }
 
