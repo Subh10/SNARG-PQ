@@ -1,0 +1,312 @@
+//! Opt-in boundary for external AI review providers.
+//!
+//! This module defines a bounded transport contract only. It ships no network
+//! client, provider SDK, credential loader, or default provider. Applications
+//! must explicitly enable review and approve external data transfer. Provider
+//! adapters must enforce their own TLS, timeout, retry, and secret-handling
+//! policies. Returned drafts remain untrusted and pass the existing local
+//! evidence validator before being returned.
+
+use crate::ai_review::{
+    AiReviewContext, AiReviewDraft, AiReviewValidationError, ValidatedAiReview, validate_draft,
+};
+use crate::security_intelligence::CorrelatedSecurityObservation;
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+const DEFAULT_MAX_REQUEST_BYTES: usize = 16 * 1024;
+const DEFAULT_MAX_RESPONSE_BYTES: usize = 8 * 1024;
+
+/// Explicit gates required before any provider adapter is invoked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AiProviderConsent {
+    /// AI review must be enabled by the application or operator.
+    pub enabled: bool,
+    /// The operator has approved sending the bounded review context externally.
+    pub external_data_transfer_approved: bool,
+}
+
+/// Hard byte limits applied before and after provider transport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AiProviderLimits {
+    pub max_request_bytes: usize,
+    pub max_response_bytes: usize,
+}
+
+impl Default for AiProviderLimits {
+    fn default() -> Self {
+        Self {
+            max_request_bytes: DEFAULT_MAX_REQUEST_BYTES,
+            max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
+        }
+    }
+}
+
+/// Versioned, minimized request envelope. It contains only the review context
+/// already constructed from deterministic observations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiProviderRequest {
+    pub schema_version: u8,
+    pub context: AiReviewContext,
+}
+
+/// Provider transport adapters implement this contract outside the core crate.
+/// The adapter receives serialized request bytes and a strict response limit.
+/// It must not log credentials or request contents.
+pub trait AiReviewProvider {
+    fn provider_id(&self) -> &'static str;
+
+    fn complete(
+        &self,
+        request_json: &[u8],
+        max_response_bytes: usize,
+    ) -> Result<Vec<u8>, ProviderTransportError>;
+}
+
+/// Prepare a bounded request only after both explicit opt-in gates pass.
+pub fn prepare_request(
+    context: &AiReviewContext,
+    consent: AiProviderConsent,
+    limits: AiProviderLimits,
+) -> Result<Vec<u8>, AiProviderError> {
+    if !consent.enabled {
+        return Err(AiProviderError { field: "disabled" });
+    }
+    if !consent.external_data_transfer_approved {
+        return Err(AiProviderError {
+            field: "external_transfer_consent_required",
+        });
+    }
+    if limits.max_request_bytes == 0 || limits.max_response_bytes == 0 {
+        return Err(AiProviderError { field: "invalid_limits" });
+    }
+
+    let request = AiProviderRequest {
+        schema_version: 1,
+        context: context.clone(),
+    };
+    let bytes = serde_json::to_vec(&request)
+        .map_err(|_| AiProviderError { field: "serialize_request" })?;
+    if bytes.len() > limits.max_request_bytes {
+        return Err(AiProviderError {
+            field: "request_too_large",
+        });
+    }
+    Ok(bytes)
+}
+
+/// Invoke an explicitly opted-in provider, bound its response, and validate
+/// the untrusted draft against the original deterministic observations.
+pub fn review_with_provider<P: AiReviewProvider>(
+    provider: &P,
+    context: &AiReviewContext,
+    observations: &[CorrelatedSecurityObservation],
+    consent: AiProviderConsent,
+    limits: AiProviderLimits,
+) -> Result<ValidatedAiReview, AiProviderError> {
+    let request = prepare_request(context, consent, limits)?;
+    let response = provider
+        .complete(&request, limits.max_response_bytes)
+        .map_err(|_| AiProviderError {
+            field: "provider_transport",
+        })?;
+    if response.len() > limits.max_response_bytes {
+        return Err(AiProviderError {
+            field: "response_too_large",
+        });
+    }
+    let draft: AiReviewDraft = serde_json::from_slice(&response)
+        .map_err(|_| AiProviderError {
+            field: "invalid_provider_response",
+        })?;
+    validate_draft(&draft, observations).map_err(AiProviderError::from)
+}
+
+/// Transport failures are intentionally opaque at this boundary so adapters
+/// cannot accidentally surface credentials or raw provider response bodies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProviderTransportError;
+
+/// Safe, field-only error suitable for logs and user-facing diagnostics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AiProviderError {
+    pub field: &'static str,
+}
+
+impl From<AiReviewValidationError> for AiProviderError {
+    fn from(error: AiReviewValidationError) -> Self {
+        Self { field: error.field }
+    }
+}
+
+impl fmt::Display for AiProviderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "AI provider review rejected: {}", self.field)
+    }
+}
+
+impl std::error::Error for AiProviderError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai_review::{SuggestedReviewStep, build_review_context};
+    use crate::security_intelligence::{PriorityFactor, ReviewPriority};
+
+    fn observation() -> CorrelatedSecurityObservation {
+        CorrelatedSecurityObservation {
+            finding_id: "snarg:appsec:v1:test".into(),
+            asset_id: "snarg:asset:v1:test".into(),
+            package: "rsa".into(),
+            evidence_path: "Cargo.lock".into(),
+            review_priority: ReviewPriority::Elevated,
+            review_priority_score: 60,
+            factors: vec![PriorityFactor {
+                name: "inventory-category".into(),
+                points: 40,
+                rationale: "Classical public-key dependency observed".into(),
+            }],
+            limitations: vec!["Does not establish runtime use.".into()],
+        }
+    }
+
+    struct FakeProvider {
+        response: Vec<u8>,
+    }
+
+    impl AiReviewProvider for FakeProvider {
+        fn provider_id(&self) -> &'static str {
+            "test-provider"
+        }
+
+        fn complete(
+            &self,
+            _request_json: &[u8],
+            _max_response_bytes: usize,
+        ) -> Result<Vec<u8>, ProviderTransportError> {
+            Ok(self.response.clone())
+        }
+    }
+
+    fn consent() -> AiProviderConsent {
+        AiProviderConsent {
+            enabled: true,
+            external_data_transfer_approved: true,
+        }
+    }
+
+    fn draft_bytes() -> Vec<u8> {
+        serde_json::to_vec(&AiReviewDraft {
+            finding_id: "snarg:appsec:v1:test".into(),
+            summary: "Verify runtime use.".into(),
+            explanation: "The lockfile is inventory evidence only.".into(),
+            cited_evidence_paths: vec!["Cargo.lock".into()],
+            suggested_step: SuggestedReviewStep::VerifyRuntimeUse,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn provider_is_not_called_without_both_opt_in_gates() {
+        let context = build_review_context(&observation());
+        let mut disabled = consent();
+        disabled.enabled = false;
+        assert_eq!(
+            prepare_request(&context, disabled, AiProviderLimits::default())
+                .unwrap_err()
+                .field,
+            "disabled"
+        );
+        let mut unapproved = consent();
+        unapproved.external_data_transfer_approved = false;
+        assert_eq!(
+            prepare_request(&context, unapproved, AiProviderLimits::default())
+                .unwrap_err()
+                .field,
+            "external_transfer_consent_required"
+        );
+    }
+
+    #[test]
+    fn request_is_bounded_and_versioned() {
+        let context = build_review_context(&observation());
+        let bytes = prepare_request(&context, consent(), AiProviderLimits::default()).unwrap();
+        let request: AiProviderRequest = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(request.schema_version, 1);
+        assert_eq!(request.context.finding_id, "snarg:appsec:v1:test");
+        let limits = AiProviderLimits {
+            max_request_bytes: 1,
+            max_response_bytes: 8,
+        };
+        assert_eq!(
+            prepare_request(&context, consent(), limits).unwrap_err().field,
+            "request_too_large"
+        );
+    }
+
+    #[test]
+    fn provider_output_is_validated_before_acceptance() {
+        let observation = observation();
+        let context = build_review_context(&observation);
+        let provider = FakeProvider {
+            response: draft_bytes(),
+        };
+        let accepted = review_with_provider(
+            &provider,
+            &context,
+            std::slice::from_ref(&observation),
+            consent(),
+            AiProviderLimits::default(),
+        )
+        .unwrap();
+        assert!(accepted.advisory_only);
+    }
+
+    #[test]
+    fn oversized_provider_response_is_rejected() {
+        let observation = observation();
+        let context = build_review_context(&observation);
+        let provider = FakeProvider {
+            response: vec![b'x'; 9],
+        };
+        let limits = AiProviderLimits {
+            max_request_bytes: DEFAULT_MAX_REQUEST_BYTES,
+            max_response_bytes: 8,
+        };
+        assert_eq!(
+            review_with_provider(
+                &provider,
+                &context,
+                &[observation],
+                consent(),
+                limits,
+            )
+            .unwrap_err()
+            .field,
+            "response_too_large"
+        );
+    }
+
+    #[test]
+    fn invented_evidence_is_rejected_after_provider_response() {
+        let observation = observation();
+        let context = build_review_context(&observation);
+        let mut draft: AiReviewDraft = serde_json::from_slice(&draft_bytes()).unwrap();
+        draft.cited_evidence_paths = vec!["src/secret.rs".into()];
+        let provider = FakeProvider {
+            response: serde_json::to_vec(&draft).unwrap(),
+        };
+        assert_eq!(
+            review_with_provider(
+                &provider,
+                &context,
+                &[observation],
+                consent(),
+                AiProviderLimits::default(),
+            )
+            .unwrap_err()
+            .field,
+            "unsupported_evidence_path"
+        );
+    }
+}
