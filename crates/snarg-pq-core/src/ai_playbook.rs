@@ -126,7 +126,9 @@ pub fn validate_dry_run_playbook(
 
     for (index, step) in playbook.steps.iter().enumerate() {
         if step.id.trim().is_empty()
-            || playbook.steps[..index].iter().any(|prior| prior.id == step.id)
+            || playbook.steps[..index]
+                .iter()
+                .any(|prior| prior.id == step.id)
         {
             return Err(PlaybookError::DuplicateStepId);
         }
@@ -157,16 +159,17 @@ mod tests {
 
     #[test]
     fn builds_versioned_human_approved_dry_run_plan() {
-        let plan = build_dry_run_playbook(&validated_review(
-            SuggestedReviewStep::VerifyRuntimeUse,
-        ))
-        .unwrap();
+        let plan = build_dry_run_playbook(&validated_review(SuggestedReviewStep::VerifyRuntimeUse))
+            .unwrap();
 
         assert_eq!(plan.version, AI_SECURITY_PLAYBOOK_VERSION);
         assert_eq!(plan.source_finding_id, "snarg:appsec:v1:fixture");
         assert_eq!(plan.source_evidence_paths, vec!["Cargo.lock"]);
         assert_eq!(plan.steps.len(), 1);
-        assert_eq!(plan.steps[0].action, PlaybookAction::InspectRuntimeDependencyUse);
+        assert_eq!(
+            plan.steps[0].action,
+            PlaybookAction::InspectRuntimeDependencyUse
+        );
         assert!(plan.steps[0].requires_human_approval);
         assert!(plan.dry_run);
         assert!(!plan.execution_permitted);
@@ -207,10 +210,9 @@ mod tests {
 
     #[test]
     fn rejects_any_attempt_to_enable_execution() {
-        let mut plan = build_dry_run_playbook(&validated_review(
-            SuggestedReviewStep::ManualSecurityReview,
-        ))
-        .unwrap();
+        let mut plan =
+            build_dry_run_playbook(&validated_review(SuggestedReviewStep::ManualSecurityReview))
+                .unwrap();
         plan.execution_permitted = true;
         assert_eq!(
             validate_dry_run_playbook(&plan),
@@ -220,10 +222,9 @@ mod tests {
 
     #[test]
     fn rejects_steps_without_human_approval() {
-        let mut plan = build_dry_run_playbook(&validated_review(
-            SuggestedReviewStep::ManualSecurityReview,
-        ))
-        .unwrap();
+        let mut plan =
+            build_dry_run_playbook(&validated_review(SuggestedReviewStep::ManualSecurityReview))
+                .unwrap();
         plan.steps[0].requires_human_approval = false;
         assert_eq!(
             validate_dry_run_playbook(&plan),
@@ -233,10 +234,9 @@ mod tests {
 
     #[test]
     fn rejects_duplicate_step_ids_and_excessive_steps() {
-        let mut plan = build_dry_run_playbook(&validated_review(
-            SuggestedReviewStep::ManualSecurityReview,
-        ))
-        .unwrap();
+        let mut plan =
+            build_dry_run_playbook(&validated_review(SuggestedReviewStep::ManualSecurityReview))
+                .unwrap();
         let mut duplicate = plan.steps[0].clone();
         duplicate.id = plan.steps[0].id.clone();
         plan.steps.push(duplicate);
@@ -261,10 +261,9 @@ mod tests {
 
     #[test]
     fn rejects_empty_step_rationale() {
-        let mut plan = build_dry_run_playbook(&validated_review(
-            SuggestedReviewStep::ManualSecurityReview,
-        ))
-        .unwrap();
+        let mut plan =
+            build_dry_run_playbook(&validated_review(SuggestedReviewStep::ManualSecurityReview))
+                .unwrap();
         plan.steps[0].rationale.clear();
         assert_eq!(
             validate_dry_run_playbook(&plan),
