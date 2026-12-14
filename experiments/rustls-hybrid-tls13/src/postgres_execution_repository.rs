@@ -3257,6 +3257,62 @@ mod tests {
         assert_eq!(restored_race_claim.execution_id, race_execution.execution_id,
             "revocation-denied intent remains claimable after a fresh binding is granted");
 
+        // Race a stale dispatch transition against a concurrent lease reclaim.
+        // The reclaimer holds the intent row lock while publishing a newer
+        // owner/token. The dispatch UPDATE must wait, then re-evaluate its
+        // owner/token predicate against the committed row and fail closed.
+        let mut reclaim_race = pool.begin().await.expect("begin dispatch/reclaim race");
+        set_tenant(&mut reclaim_race, &tenant).await.expect("set dispatch/reclaim race tenant");
+        let reclaimed_token: i64 = sqlx::query_scalar(
+            "UPDATE aegis_authority.tool_execution_intents
+             SET lease_owner='service:worker-race-new',
+                 lease_expires_at=clock_timestamp()+interval '60 seconds',
+                 fencing_token=fencing_token+1,updated_at=clock_timestamp()
+             WHERE tenant_id=$1 AND execution_id=$2 AND status='leased'
+               AND lease_owner=$3 AND fencing_token=$4
+             RETURNING fencing_token"
+        ).bind(&tenant).bind(restored_race_claim.execution_id)
+         .bind(&restored_race_claim.lease_owner).bind(restored_race_claim.fencing_token)
+         .fetch_one(&mut *reclaim_race).await.expect("stage newer lease owner and fencing token");
+
+        let dispatch_pool = pool.clone();
+        let dispatch_principal = principal.clone();
+        let stale_dispatch_claim = restored_race_claim.clone();
+        let dispatch_task = tokio::spawn(async move {
+            PostgresExecutionRepository::new(dispatch_pool)
+                .begin_dispatch(&dispatch_principal, &stale_dispatch_claim).await
+        });
+        let dispatch_waiting = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (
+                        SELECT 1 FROM pg_stat_activity
+                        WHERE wait_event_type='Lock'
+                          AND query LIKE '%tool_execution_intents%'
+                    )"
+                ).fetch_one(&pool).await.expect("inspect stale-dispatch lock wait");
+                if waiting { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await;
+        assert!(dispatch_waiting.is_ok(),
+            "stale dispatch must wait while the newer lease owner/token is being committed");
+        reclaim_race.commit().await.expect("commit newer lease owner and fencing token");
+        assert!(!dispatch_task.await.expect("join stale-dispatch task")
+            .expect("stale dispatch after reclaim must resolve"),
+            "stale dispatch must be rejected after the newer fencing token commits");
+        let mut reclaimed_state_tx = pool.begin().await.expect("begin reclaimed-state verification");
+        set_tenant(&mut reclaimed_state_tx, &tenant).await.expect("set reclaimed-state tenant");
+        let reclaimed_state: (String, String, i64) = sqlx::query_as(
+            "SELECT status,lease_owner,fencing_token FROM aegis_authority.tool_execution_intents
+             WHERE tenant_id=$1 AND execution_id=$2"
+        ).bind(&tenant).bind(restored_race_claim.execution_id)
+         .fetch_one(&mut *reclaimed_state_tx).await.expect("read state after stale dispatch denial");
+        reclaimed_state_tx.commit().await.expect("commit reclaimed-state verification");
+        assert_eq!(reclaimed_state,
+            ("leased".into(), "service:worker-race-new".into(), reclaimed_token),
+            "stale dispatch must preserve the newer worker's live lease and fencing token");
+
         let other_worker = VerifiedExecutionPrincipal::from_verified_context(
             tenant.clone(), "service".into(), "service:other-worker".into(),
         ).expect("other worker principal");
