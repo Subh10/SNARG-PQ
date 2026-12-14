@@ -5,10 +5,8 @@
 //! validate TLS certificates and hostnames, reject redirects, avoid retries,
 //! enforce the supplied timeout/response limit, and redact secrets and bodies.
 use crate::ai_provider_secrets::{CredentialError, ProviderCredential, ProviderCredentialSource};
-use crate::ticket_draft_adapter::{
-    TicketDraftTransport, TicketDraftTransportReceipt,
-};
 use crate::connector_adapter::ConnectorExecutionOutcome;
+use crate::ticket_draft_adapter::{TicketDraftTransport, TicketDraftTransportReceipt};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -36,13 +34,16 @@ impl TicketDraftHttpsConfig {
             return Err(TicketDraftHttpsConfigError::InvalidCredentialId);
         }
         if self.allowed_host.is_empty()
-            || !self.allowed_host.bytes().all(|b| {
-                b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-')
-            })
+            || !self
+                .allowed_host
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-'))
         {
             return Err(TicketDraftHttpsConfigError::InvalidAllowedHost);
         }
-        let rest = self.endpoint.strip_prefix("https://")
+        let rest = self
+            .endpoint
+            .strip_prefix("https://")
             .ok_or(TicketDraftHttpsConfigError::HttpsRequired)?;
         let authority = rest.split('/').next().unwrap_or_default();
         if authority != self.allowed_host
@@ -51,14 +52,18 @@ impl TicketDraftHttpsConfig {
             || authority.contains(':')
             || rest.contains('?')
             || rest.contains('#')
-            || self.endpoint.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+            || self
+                .endpoint
+                .bytes()
+                .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
         {
             return Err(TicketDraftHttpsConfigError::EndpointNotAllowlisted);
         }
         if !(MIN_TICKET_DRAFT_TIMEOUT_MS..=MAX_TICKET_DRAFT_TIMEOUT_MS).contains(&self.timeout_ms) {
             return Err(TicketDraftHttpsConfigError::InvalidTimeout);
         }
-        if self.max_response_bytes == 0 || self.max_response_bytes > MAX_TICKET_DRAFT_RESPONSE_BYTES {
+        if self.max_response_bytes == 0 || self.max_response_bytes > MAX_TICKET_DRAFT_RESPONSE_BYTES
+        {
             return Err(TicketDraftHttpsConfigError::InvalidResponseLimit);
         }
         Ok(())
@@ -134,7 +139,11 @@ impl<'a, S, H> HttpsTicketDraftTransport<'a, S, H> {
         http: &'a H,
     ) -> Result<Self, TicketDraftHttpsConfigError> {
         config.validate()?;
-        Ok(Self { config, credentials, http })
+        Ok(Self {
+            config,
+            credentials,
+            http,
+        })
     }
 }
 
@@ -160,7 +169,8 @@ impl<S: ProviderCredentialSource, H: TicketDraftHttpTransport> TicketDraftTransp
         body: &str,
         idempotency_key: &str,
     ) -> Result<TicketDraftTransportReceipt, Self::Error> {
-        let credential: ProviderCredential = self.credentials
+        let credential: ProviderCredential = self
+            .credentials
             .load(self.config.credential_id)
             .map_err(|_: CredentialError| TicketDraftHttpsError::Credential)?;
         let request = serde_json::to_vec(&serde_json::json!({
@@ -168,16 +178,19 @@ impl<S: ProviderCredentialSource, H: TicketDraftHttpTransport> TicketDraftTransp
             "title": title,
             "body": body,
             "idempotency_key": idempotency_key,
-        })).map_err(|_| TicketDraftHttpsError::InvalidResponse)?;
-        let response = credential.with_secret(|token| {
-            self.http.post_bearer_json(
-                &self.config.endpoint,
-                token,
-                &request,
-                Duration::from_millis(self.config.timeout_ms),
-                self.config.max_response_bytes,
-            )
-        }).map_err(TicketDraftHttpsError::Transport)?;
+        }))
+        .map_err(|_| TicketDraftHttpsError::InvalidResponse)?;
+        let response = credential
+            .with_secret(|token| {
+                self.http.post_bearer_json(
+                    &self.config.endpoint,
+                    token,
+                    &request,
+                    Duration::from_millis(self.config.timeout_ms),
+                    self.config.max_response_bytes,
+                )
+            })
+            .map_err(TicketDraftHttpsError::Transport)?;
         if response.body.len() > self.config.max_response_bytes {
             return Err(TicketDraftHttpsError::ResponseTooLarge);
         }
@@ -207,19 +220,27 @@ mod tests {
     impl ProviderCredentialSource for Secrets {
         fn load(&self, id: &str) -> Result<ProviderCredential, CredentialError> {
             if id != "ticket-service" {
-                return Err(CredentialError { field: "credential_not_configured" });
+                return Err(CredentialError {
+                    field: "credential_not_configured",
+                });
             }
             ProviderCredential::new(b"secret-token".to_vec())
         }
     }
 
     #[derive(Default)]
-    struct FakeHttp { calls: RefCell<usize> }
+    struct FakeHttp {
+        calls: RefCell<usize>,
+    }
     impl TicketDraftHttpTransport for FakeHttp {
         type Error = &'static str;
         fn post_bearer_json(
-            &self, endpoint: &str, token: &[u8], body: &[u8],
-            timeout: Duration, max: usize,
+            &self,
+            endpoint: &str,
+            token: &[u8],
+            body: &[u8],
+            timeout: Duration,
+            max: usize,
         ) -> Result<TicketDraftHttpResponse, Self::Error> {
             assert_eq!(endpoint, "https://tickets.example.test/api/drafts");
             assert_eq!(token, b"secret-token");
@@ -249,13 +270,22 @@ mod tests {
         assert!(config().validate().is_ok());
         let mut invalid = config();
         invalid.endpoint = "http://tickets.example.test/api/drafts".into();
-        assert_eq!(invalid.validate(), Err(TicketDraftHttpsConfigError::HttpsRequired));
+        assert_eq!(
+            invalid.validate(),
+            Err(TicketDraftHttpsConfigError::HttpsRequired)
+        );
         let mut invalid = config();
         invalid.endpoint = "https://evil.example/api/drafts".into();
-        assert_eq!(invalid.validate(), Err(TicketDraftHttpsConfigError::EndpointNotAllowlisted));
+        assert_eq!(
+            invalid.validate(),
+            Err(TicketDraftHttpsConfigError::EndpointNotAllowlisted)
+        );
         let mut invalid = config();
         invalid.timeout_ms = MAX_TICKET_DRAFT_TIMEOUT_MS + 1;
-        assert_eq!(invalid.validate(), Err(TicketDraftHttpsConfigError::InvalidTimeout));
+        assert_eq!(
+            invalid.validate(),
+            Err(TicketDraftHttpsConfigError::InvalidTimeout)
+        );
     }
 
     #[test]
@@ -263,9 +293,14 @@ mod tests {
         let secrets = Secrets;
         let http = FakeHttp::default();
         let transport = HttpsTicketDraftTransport::new(config(), &secrets, &http).unwrap();
-        let receipt = transport.create_draft(
-            "tenant-a", "Review dependency", "Please review.", "dispatch-key-12345",
-        ).unwrap();
+        let receipt = transport
+            .create_draft(
+                "tenant-a",
+                "Review dependency",
+                "Please review.",
+                "dispatch-key-12345",
+            )
+            .unwrap();
         assert_eq!(receipt.external_reference, "draft-123");
         assert_eq!(receipt.outcome, ConnectorExecutionOutcome::Accepted);
         assert_eq!(*http.calls.borrow(), 1);
@@ -277,9 +312,17 @@ mod tests {
         impl TicketDraftHttpTransport for ErrorHttp {
             type Error = &'static str;
             fn post_bearer_json(
-                &self, _: &str, _: &[u8], _: &[u8], _: Duration, _: usize,
+                &self,
+                _: &str,
+                _: &[u8],
+                _: &[u8],
+                _: Duration,
+                _: usize,
             ) -> Result<TicketDraftHttpResponse, Self::Error> {
-                Ok(TicketDraftHttpResponse { status_code: 503, body: vec![] })
+                Ok(TicketDraftHttpResponse {
+                    status_code: 503,
+                    body: vec![],
+                })
             }
         }
         let secrets = Secrets;
