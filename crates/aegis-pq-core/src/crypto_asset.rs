@@ -70,6 +70,9 @@ pub struct EvidenceProvenance {
     pub collector_version: String,
     #[serde(default)]
     pub limitations: Vec<String>,
+    /// Source-specific structured metadata retained without interpreting it as posture.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub attributes: BTreeMap<String, String>,
 }
 impl EvidenceProvenance {
     pub fn stable_id(
@@ -300,10 +303,12 @@ impl CryptoInventory {
             );
             let source_kind = f.evidence_type.as_str().to_owned();
             let collector = "aegis-pq-discover";
+            let finding_id = f.finding_id();
+            let locator = Some(finding_id.as_str());
             let evidence_id = EvidenceProvenance::stable_id(
                 &source_kind,
                 &f.evidence_path,
-                None,
+                locator,
                 collector,
                 collector_version,
             );
@@ -311,7 +316,7 @@ impl CryptoInventory {
                 evidence_id: evidence_id.clone(),
                 source_kind,
                 source_uri: f.evidence_path,
-                locator: None,
+                locator: locator.map(str::to_owned),
                 observed_at: None,
                 collector: collector.into(),
                 collector_version: collector_version.into(),
@@ -320,6 +325,14 @@ impl CryptoInventory {
                     "Classification is not an algorithm configuration or quantum-safety verdict."
                         .into(),
                 ],
+                attributes: BTreeMap::from([
+                    ("discover.finding_id".into(), finding_id),
+                    ("discover.rule_id".into(), f.rule.rule_id.clone()),
+                    ("discover.registry_version".into(), f.rule.registry_version.clone()),
+                    ("discover.source_reference".into(), f.rule.source_reference.clone()),
+                    ("discover.dependency_scope".into(), f.dependency_scope.as_str().into()),
+                    ("discover.reported_package".into(), f.package.clone()),
+                ]),
             };
             evidence.entry(evidence_id.clone()).or_insert(provenance);
             let asset = assets.entry(id.clone()).or_insert(CryptoAsset {
@@ -488,6 +501,7 @@ mod tests {
                 collector: "test".into(),
                 collector_version: "1".into(),
                 limitations: vec!["Presence is not runtime use.".into()],
+                attributes: BTreeMap::new(),
             }],
             relationships: vec![],
         }
@@ -557,6 +571,18 @@ mod tests {
         assert_eq!(v.assets.len(), 1);
         assert_eq!(v.evidence.len(), 1);
         assert_eq!(v.assets[0].name, "ml-kem");
+        assert_eq!(
+            v.evidence[0].attributes.get("discover.rule_id").map(String::as_str),
+            Some("RUST-PQC-ML-KEM")
+        );
+        assert_eq!(
+            v.evidence[0].attributes.get("discover.registry_version").map(String::as_str),
+            Some("2026.12.0")
+        );
+        assert_eq!(
+            v.evidence[0].attributes.get("discover.dependency_scope").map(String::as_str),
+            Some("unknown")
+        );
     }
     #[test]
     fn cbom_projection_preserves_asset_and_dependency_edges() {
@@ -577,6 +603,7 @@ mod tests {
             collector: "test".into(),
             collector_version: "1".into(),
             limitations: vec![],
+            attributes: BTreeMap::new(),
         });
         let target = CryptoAsset {
             asset_id: CryptoAsset::stable_id(AssetKind::Package, "dep", Some("1.0"), None, None),
