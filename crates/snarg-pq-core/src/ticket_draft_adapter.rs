@@ -103,13 +103,14 @@ impl<T: TicketDraftTransport> crate::connector_adapter::ConnectorAdapter
             ));
         }
 
-        let payload: TicketDraftPayload =
-            serde_json::from_slice(request.payload().body()).map_err(|_| {
+        let payload: TicketDraftPayload = serde_json::from_slice(request.payload().body())
+            .map_err(|_| {
                 TicketDraftExecutionError::Validation(TicketDraftAdapterError::InvalidJson)
             })?;
         if payload.title.trim().is_empty()
             || payload.title.len() > MAX_TICKET_TITLE_BYTES
-            || payload.title.contains('\n') || payload.title.contains('\r')
+            || payload.title.contains('\n')
+            || payload.title.contains('\r')
         {
             return Err(TicketDraftExecutionError::Validation(
                 TicketDraftAdapterError::InvalidTitle,
@@ -147,9 +148,8 @@ pub enum TicketDraftExecutionError<E> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connector_adapter::{
-        ConnectorAdapter, ConnectorDispatchIntent, ResolvedConnectorPayload,
-    };
+    use crate::connector_adapter::{ConnectorAdapter, ResolvedConnectorPayload};
+    use crate::connector_dispatch::ConnectorDispatchIntent;
     use crate::security_orchestration::ConnectorKind;
     use std::cell::RefCell;
 
@@ -184,7 +184,11 @@ mod tests {
     // The production intent constructor is approval-bound. This unit test
     // creates a request through a tiny test-only fixture in the parent module
     // so adapter behavior can be tested without a database or live connector.
-    fn request(connector: ConnectorKind, content_type: &str, body: Vec<u8>) -> ConnectorExecutionRequest {
+    fn request(
+        connector: ConnectorKind,
+        content_type: &str,
+        body: Vec<u8>,
+    ) -> ConnectorExecutionRequest {
         let intent = ConnectorDispatchIntent::test_fixture(
             "tenant-test",
             "execution-test",
@@ -192,12 +196,7 @@ mod tests {
             "dispatch-key-test",
             &"ab".repeat(32),
         );
-        let payload = ResolvedConnectorPayload::new(
-            &"ab".repeat(32),
-            content_type,
-            body,
-        )
-        .unwrap();
+        let payload = ResolvedConnectorPayload::new(&"ab".repeat(32), content_type, body).unwrap();
         ConnectorExecutionRequest::bind(&intent, payload).unwrap()
     }
 
@@ -208,7 +207,8 @@ mod tests {
         let request = request(
             ConnectorKind::TicketDraft,
             "application/json",
-            br#"{"title":"Review PQC dependency","body":"Please verify the observed dependency."}"#.to_vec(),
+            br#"{"title":"Review PQC dependency","body":"Please verify the observed dependency."}"#
+                .to_vec(),
         );
 
         let receipt = adapter.execute(&request).unwrap();
@@ -277,11 +277,17 @@ mod tests {
         let adapter = TicketDraftConnectorAdapter::new(FakeTicketTransport::default());
         let cases = [
             (
-                format!(r#"{{"title":"{}","body":"Body"}}"#, "x".repeat(MAX_TICKET_TITLE_BYTES + 1)),
+                format!(
+                    r#"{{"title":"{}","body":"Body"}}"#,
+                    "x".repeat(MAX_TICKET_TITLE_BYTES + 1)
+                ),
                 TicketDraftAdapterError::InvalidTitle,
             ),
             (
-                format!(r#"{{"title":"Title","body":"{}"}}"#, "x".repeat(MAX_TICKET_BODY_BYTES + 1)),
+                format!(
+                    r#"{{"title":"Title","body":"{}"}}"#,
+                    "x".repeat(MAX_TICKET_BODY_BYTES + 1)
+                ),
                 TicketDraftAdapterError::InvalidBody,
             ),
             (
