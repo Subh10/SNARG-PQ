@@ -36,6 +36,9 @@ pub mod ai_playbook;
 /// Approval-gated, dry-run security orchestration workflow contracts.
 pub mod security_orchestration;
 
+/// Human decision lifecycle for approval-gated orchestration plans.
+pub mod approval_lifecycle;
+
 /// Explicitly opted-in, bounded provider transport boundary for AI review.
 pub mod ai_provider;
 
