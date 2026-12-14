@@ -93,7 +93,7 @@ BEGIN
     IF v_current_tenant IS NULL OR v_current_tenant <> p_tenant_id THEN
         RAISE EXCEPTION 'tenant context mismatch';
     END IF;
-    IF p_event_id IS NULL OR p_recorded_at IS NULL OR p_recorded_at <= '-infinity'::timestamptz
+    IF p_event_id IS NULL OR p_recorded_at IS NULL OR NOT isfinite(p_recorded_at)
        OR p_workflow_id IS NULL OR length(p_workflow_id) NOT BETWEEN 1 AND 200
        OR p_workflow_version IS NULL OR length(p_workflow_version) NOT BETWEEN 1 AND 80
        OR p_actor_id IS NULL OR length(p_actor_id) NOT BETWEEN 1 AND 200
