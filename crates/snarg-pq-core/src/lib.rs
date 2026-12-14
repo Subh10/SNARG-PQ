@@ -21,7 +21,7 @@ pub mod appsec;
 /// Explainable correlation and review prioritization for security observations.
 pub mod security_intelligence;
 
-/// Read-only Cargo manifest and lockfile parsing.
+/// Guardrails for optional AI-assisted security review drafts.\npub mod ai_review;\n\n/// Read-only Cargo manifest and lockfile parsing.
 pub mod cargo;
 
 /// Explicit, provenance-backed Cargo package classification rules.
