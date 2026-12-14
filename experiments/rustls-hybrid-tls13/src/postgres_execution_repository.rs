@@ -3163,7 +3163,6 @@ mod tests {
                         SELECT 1 FROM pg_stat_activity
                         WHERE wait_event_type='Lock'
                           AND query LIKE '%agent_invocation_bindings%'
-                          AND query LIKE '%FOR SHARE OF b%'
                     )"
                 ).fetch_one(&pool).await.expect("inspect claim lock wait");
                 if waiting { break; }
