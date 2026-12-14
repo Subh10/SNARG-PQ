@@ -27,6 +27,9 @@ pub mod ai_review;
 /// Explicitly opted-in, bounded provider transport boundary for AI review.
 pub mod ai_provider;
 
+/// Privacy-minimized usage, latency, token, and estimated-cost telemetry for AI providers.
+pub mod ai_provider_telemetry;
+
 /// Zeroizing credential container and application-owned secret-source contract.
 /// Enable with the ai-provider-secrets feature.
 #[cfg(feature = "ai-provider-secrets")]
