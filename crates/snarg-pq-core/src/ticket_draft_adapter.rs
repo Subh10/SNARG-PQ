@@ -196,7 +196,7 @@ mod tests {
             "dispatch-key-test",
             &"ab".repeat(32),
         );
-        let payload = ResolvedConnectorPayload::new(&"ab".repeat(32), content_type, body).unwrap();
+        let payload = ResolvedConnectorPayload::new("ab".repeat(32), content_type, body).unwrap();
         ConnectorExecutionRequest::bind(&intent, payload).unwrap()
     }
 
