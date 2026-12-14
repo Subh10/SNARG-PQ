@@ -448,3 +448,7 @@ mod agent_registry;
 // Real-handshake acceptance tests for the experimental mandatory-mTLS boundary.
 #[cfg(test)]
 mod real_mtls_acceptance_tests;
+
+// Deterministic PostgreSQL lease/revocation concurrency tests.
+#[cfg(test)]
+mod postgres_execution_concurrency_tests;

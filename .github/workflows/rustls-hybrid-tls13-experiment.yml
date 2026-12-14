@@ -190,3 +190,6 @@ jobs:
       - name: Run PostgreSQL durable execution repository integration tests
         run: |
           cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml --lib postgres_execution_repository::tests -- --nocapture
+      - name: Run PostgreSQL lease/revocation concurrency tests
+        run: |
+          cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml --lib postgres_execution_concurrency_tests -- --nocapture
