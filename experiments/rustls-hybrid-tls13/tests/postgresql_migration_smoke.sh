@@ -12,6 +12,8 @@ TENANT_RLS_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/pos
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$TENANT_RLS_MIGRATION"
 PROVIDER_LEDGER_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0004_provider_attempt_ledger.sql"
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$PROVIDER_LEDGER_MIGRATION"
+ORCHESTRATION_AUDIT_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0011_orchestration_audit_persistence.sql"
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$ORCHESTRATION_AUDIT_MIGRATION"
 WORKLOAD_IDENTITY_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0005_workload_identity_registry.sql"
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$WORKLOAD_IDENTITY_MIGRATION"
 VERIFIER_PROFILE_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0006_workload_verifier_profiles.sql"
@@ -563,3 +565,112 @@ if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
 fi
 
 echo "PostgreSQL migrations 0001-0007, immutable verifier profile lifecycle and registry, workload identity lifecycle, durable execution, tenant isolation, provider idempotency, and append-only evidence smoke checks passed."
+
+# Durable orchestration audit: database-assigned ordering, tenant isolation,
+# per-stream idempotency, monotonic timestamps, and immutable event rows.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+GRANT SELECT, INSERT, UPDATE ON aegis_authority.orchestration_audit_streams TO aegis_tenant_test;
+GRANT SELECT, INSERT ON aegis_authority.orchestration_audit_events TO aegis_tenant_test;
+SQL
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx $'1\n2'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.append_orchestration_audit_event(
+ '10000000-0000-4000-8000-000000000001', 'tenant-a', 'workflow-a', '1.0.0',
+ clock_timestamp(), 'workflow_planned', NULL, 'human:operator-a', 'audit-key-001'
+);
+SELECT aegis_authority.append_orchestration_audit_event(
+ '10000000-0000-4000-8000-000000000002', 'tenant-a', 'workflow-a', '1.0.0',
+ clock_timestamp() + interval '1 second', 'approval_requested', 'step-1',
+ 'human:operator-a', 'audit-key-002'
+);
+COMMIT;
+SQL
+
+# Another tenant cannot see the stream or append to tenant A's workflow.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-b';
+SELECT count(*) FROM aegis_authority.orchestration_audit_events
+ WHERE workflow_id = 'workflow-a';
+ROLLBACK;
+SQL
+
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-b';
+SELECT aegis_authority.append_orchestration_audit_event(
+ '10000000-0000-4000-8000-000000000003', 'tenant-a', 'workflow-a', '1.0.0',
+ clock_timestamp() + interval '2 seconds', 'dry_run_completed', NULL,
+ 'human:operator-b', 'audit-key-003'
+);
+COMMIT;
+SQL
+then
+  echo "ERROR: orchestration audit append crossed tenant boundary" >&2
+  exit 1
+fi
+
+# Duplicate idempotency keys and non-increasing timestamps must fail.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.append_orchestration_audit_event(
+ '10000000-0000-4000-8000-000000000004', 'tenant-a', 'workflow-a', '1.0.0',
+ clock_timestamp() + interval '2 seconds', 'dry_run_completed', NULL,
+ 'human:operator-a', 'audit-key-001'
+);
+COMMIT;
+SQL
+then
+  echo "ERROR: duplicate orchestration audit idempotency key unexpectedly succeeded" >&2
+  exit 1
+fi
+
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.append_orchestration_audit_event(
+ '10000000-0000-4000-8000-000000000005', 'tenant-a', 'workflow-a', '1.0.0',
+ clock_timestamp(), 'dry_run_completed', NULL,
+ 'human:operator-a', 'audit-key-005'
+);
+COMMIT;
+SQL
+then
+  echo "ERROR: non-increasing orchestration audit timestamp unexpectedly succeeded" >&2
+  exit 1
+fi
+
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ UPDATE aegis_authority.orchestration_audit_events
+ SET actor_id = 'tampered'
+ WHERE event_id = '10000000-0000-4000-8000-000000000001';
+"; then
+  echo "ERROR: orchestration audit UPDATE unexpectedly succeeded" >&2
+  exit 1
+fi
+
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ DELETE FROM aegis_authority.orchestration_audit_events
+ WHERE event_id = '10000000-0000-4000-8000-000000000001';
+"; then
+  echo "ERROR: orchestration audit DELETE unexpectedly succeeded" >&2
+  exit 1
+fi
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align --command="
+ SELECT
+   (SELECT last_sequence FROM aegis_authority.orchestration_audit_streams
+     WHERE tenant_id='tenant-a' AND workflow_id='workflow-a' AND workflow_version='1.0.0') = 2
+   AND (SELECT count(*) FROM aegis_authority.orchestration_audit_events
+     WHERE tenant_id='tenant-a' AND workflow_id='workflow-a' AND workflow_version='1.0.0') = 2;
+" | grep -qx t
+
+echo "Durable tenant-scoped orchestration audit persistence checks passed."
