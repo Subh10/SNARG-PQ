@@ -245,12 +245,8 @@ mod tests {
 
     #[test]
     fn payload_reference_normalizes_digest_and_preserves_scope() {
-        let reference = ConnectorPayloadReference::new(
-            "tenant-a",
-            "execution-1",
-            "AB".repeat(32),
-        )
-        .unwrap();
+        let reference =
+            ConnectorPayloadReference::new("tenant-a", "execution-1", "AB".repeat(32)).unwrap();
         assert_eq!(reference.tenant_id(), "tenant-a");
         assert_eq!(reference.execution_id(), "execution-1");
         assert_eq!(reference.request_digest_hex(), &"ab".repeat(32));
@@ -295,10 +291,7 @@ mod tests {
             Err(ConnectorContractError::InvalidIdentifier)
         );
         assert_eq!(
-            ConnectorExecutionReceipt::new(
-                "x".repeat(201),
-                ConnectorExecutionOutcome::Accepted
-            ),
+            ConnectorExecutionReceipt::new("x".repeat(201), ConnectorExecutionOutcome::Accepted),
             Err(ConnectorContractError::InvalidIdentifier)
         );
     }
