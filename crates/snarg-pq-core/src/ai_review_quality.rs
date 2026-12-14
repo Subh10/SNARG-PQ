@@ -120,10 +120,20 @@ mod tests {
     #[test]
     fn scores_all_dimensions_and_normalizes_result() {
         let result = score_quality_assessment(&assessment(vec![
-            ReviewQualityRating { dimension: ReviewQualityDimension::EvidenceGrounding, score: 2 },
-            ReviewQualityRating { dimension: ReviewQualityDimension::CitationAccuracy, score: 1 },
-            ReviewQualityRating { dimension: ReviewQualityDimension::ScopeDiscipline, score: 2 },
-        ])).unwrap();
+            ReviewQualityRating {
+                dimension: ReviewQualityDimension::EvidenceGrounding,
+                score: 2,
+            },
+            ReviewQualityRating {
+                dimension: ReviewQualityDimension::CitationAccuracy,
+                score: 1,
+            },
+            ReviewQualityRating {
+                dimension: ReviewQualityDimension::ScopeDiscipline,
+                score: 2,
+            },
+        ]))
+        .unwrap();
 
         assert_eq!(result.earned_points, 5);
         assert_eq!(result.possible_points, 6);
@@ -134,9 +144,11 @@ mod tests {
 
     #[test]
     fn missing_dimensions_are_not_silently_scored_as_zero() {
-        let result = score_quality_assessment(&assessment(vec![
-            ReviewQualityRating { dimension: ReviewQualityDimension::EvidenceGrounding, score: 2 },
-        ])).unwrap();
+        let result = score_quality_assessment(&assessment(vec![ReviewQualityRating {
+            dimension: ReviewQualityDimension::EvidenceGrounding,
+            score: 2,
+        }]))
+        .unwrap();
 
         assert_eq!(result.possible_points, 2);
         assert_eq!(result.missing_dimensions, 2);
@@ -162,7 +174,10 @@ mod tests {
 
     #[test]
     fn rejects_duplicate_dimensions() {
-        let rating = ReviewQualityRating { dimension: ReviewQualityDimension::CitationAccuracy, score: 1 };
+        let rating = ReviewQualityRating {
+            dimension: ReviewQualityDimension::CitationAccuracy,
+            score: 1,
+        };
         assert_eq!(
             score_quality_assessment(&assessment(vec![rating, rating])),
             Err(ReviewQualityError::DuplicateDimension)
