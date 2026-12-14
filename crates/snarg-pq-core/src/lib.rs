@@ -24,6 +24,9 @@ pub mod security_intelligence;
 /// Guardrails for optional AI-assisted security review drafts.
 pub mod ai_review;
 
+/// Offline benchmark for deterministic validation of AI security-review drafts.
+pub mod ai_review_benchmark;
+
 /// Explicitly opted-in, bounded provider transport boundary for AI review.
 pub mod ai_provider;
 
