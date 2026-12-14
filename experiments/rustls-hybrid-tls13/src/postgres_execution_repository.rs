@@ -3263,17 +3263,26 @@ mod tests {
         // owner/token predicate against the committed row and fail closed.
         let mut reclaim_race = pool.begin().await.expect("begin dispatch/reclaim race");
         set_tenant(&mut reclaim_race, &tenant).await.expect("set dispatch/reclaim race tenant");
+        let expired_rows = sqlx::query(
+            "UPDATE aegis_authority.tool_execution_intents
+             SET lease_expires_at=clock_timestamp()-interval '1 second',updated_at=clock_timestamp()
+             WHERE tenant_id=$1 AND execution_id=$2 AND status='leased'
+               AND lease_owner=$3 AND fencing_token=$4"
+        ).bind(&tenant).bind(restored_race_claim.execution_id)
+         .bind(&restored_race_claim.lease_owner).bind(restored_race_claim.fencing_token)
+         .execute(&mut *reclaim_race).await.expect("expire exact old lease in reclaim transaction").rows_affected();
+        assert_eq!(expired_rows, 1, "the stale worker's exact lease must be expired before reclaim");
+
         let reclaimed_token: i64 = sqlx::query_scalar(
             "UPDATE aegis_authority.tool_execution_intents
              SET lease_owner='service:worker-race-new',
                  lease_expires_at=clock_timestamp()+interval '60 seconds',
                  fencing_token=fencing_token+1,updated_at=clock_timestamp()
              WHERE tenant_id=$1 AND execution_id=$2 AND status='leased'
-               AND lease_owner=$3 AND fencing_token=$4
+               AND lease_expires_at <= clock_timestamp()
              RETURNING fencing_token"
         ).bind(&tenant).bind(restored_race_claim.execution_id)
-         .bind(&restored_race_claim.lease_owner).bind(restored_race_claim.fencing_token)
-         .fetch_one(&mut *reclaim_race).await.expect("stage newer lease owner and fencing token");
+         .fetch_one(&mut *reclaim_race).await.expect("reclaim expired lease with newer owner and fencing token");
 
         let dispatch_pool = pool.clone();
         let dispatch_principal = principal.clone();
