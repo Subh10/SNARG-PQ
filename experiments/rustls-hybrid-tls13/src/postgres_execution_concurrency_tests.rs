@@ -125,31 +125,6 @@ async fn fixture(pool: &PgPool) -> Fixture {
     Fixture { tenant, agent, binding, grant, execution, principal, claim }
 }
 
-async fn cleanup(pool: &PgPool, fixture: &Fixture) {
-    let mut tx = pool.begin().await.expect("begin fixture cleanup");
-    sqlx::query("SELECT set_config('aegis.tenant_id', $1, true)")
-        .bind(&fixture.tenant)
-        .execute(&mut *tx)
-        .await
-        .expect("set cleanup tenant");
-    sqlx::query("DELETE FROM aegis_authority.tool_execution_lease_events WHERE tenant_id=$1 AND execution_id=$2")
-        .bind(&fixture.tenant).bind(fixture.execution)
-        .execute(&mut *tx).await.expect("delete lease events");
-    sqlx::query("DELETE FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2")
-        .bind(&fixture.tenant).bind(fixture.execution)
-        .execute(&mut *tx).await.expect("delete execution intent");
-    sqlx::query("DELETE FROM aegis_authority.tool_grants WHERE tenant_id=$1 AND agent_id=$2 AND grant_id=$3")
-        .bind(&fixture.tenant).bind(&fixture.agent).bind(&fixture.grant)
-        .execute(&mut *tx).await.expect("delete grant");
-    sqlx::query("DELETE FROM aegis_authority.agent_invocation_bindings WHERE tenant_id=$1 AND agent_id=$2 AND binding_id=$3")
-        .bind(&fixture.tenant).bind(&fixture.agent).bind(&fixture.binding)
-        .execute(&mut *tx).await.expect("delete invocation binding");
-    sqlx::query("DELETE FROM aegis_authority.agents WHERE tenant_id=$1 AND agent_id=$2")
-        .bind(&fixture.tenant).bind(&fixture.agent)
-        .execute(&mut *tx).await.expect("delete agent");
-    tx.commit().await.expect("commit fixture cleanup");
-}
-
 #[tokio::test]
 async fn lease_renewal_is_denied_when_binding_revocation_commits_first() {
     let Some(pool) = test_pool().await else { return };
@@ -241,6 +216,7 @@ async fn lease_renewal_is_denied_when_binding_revocation_commits_first() {
     assert_eq!(token, fixture.claim.fencing_token);
     assert_eq!(renewed_events, 0, "denied renewal must not append a renewed event");
 
-    cleanup(&pool, &fixture).await;
+    // The test database is disposable; retain append-only lease events and
+    // the associated fixture rows rather than violating the audit contract.
     pool.close().await;
 }
