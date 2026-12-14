@@ -135,6 +135,10 @@ where
         OPENROUTER_PROVIDER_ID
     }
 
+    fn model_id(&self) -> Option<&str> {
+        Some(&self.config.model)
+    }
+
     fn complete(
         &self,
         request_json: &[u8],

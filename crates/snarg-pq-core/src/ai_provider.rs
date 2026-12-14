@@ -51,6 +51,8 @@ impl Default for AiProviderLimits {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiProviderPolicy {
     pub allowed_provider_ids: Vec<String>,
+    /// Exact model identifiers approved for external review; no wildcards.
+    pub allowed_model_ids: Vec<String>,
     pub timeout_ms: u64,
 }
 
@@ -79,6 +81,31 @@ impl AiProviderPolicy {
                 });
             }
         }
+        if self.allowed_model_ids.is_empty()
+            || self.allowed_model_ids.iter().any(|model| {
+                model.is_empty()
+                    || model.len() > 160
+                    || !model.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric()
+                            || matches!(byte, b'/' | b'.' | b'_' | b'-' | b':')
+                    })
+                    || !model.contains('/')
+                    || model.starts_with('/')
+                    || model.ends_with('/')
+                    || model.contains("//")
+            })
+        {
+            return Err(AiProviderError {
+                field: "invalid_model_allowlist",
+            });
+        }
+        for (index, model) in self.allowed_model_ids.iter().enumerate() {
+            if self.allowed_model_ids[index + 1..].contains(model) {
+                return Err(AiProviderError {
+                    field: "duplicate_model_allowlist_entry",
+                });
+            }
+        }
         if self.timeout_ms == 0 || self.timeout_ms > MAX_PROVIDER_TIMEOUT_MS {
             return Err(AiProviderError {
                 field: "invalid_provider_timeout",
@@ -102,6 +129,11 @@ pub struct AiProviderRequest {
 /// never log credentials or request contents.
 pub trait AiReviewProvider {
     fn provider_id(&self) -> &'static str;
+
+    /// Exact model identifier selected by the adapter. Unknown identity is denied.
+    fn model_id(&self) -> Option<&str> {
+        None
+    }
 
     fn complete(
         &self,
@@ -168,6 +200,18 @@ pub fn review_with_provider<P: AiReviewProvider>(
     {
         return Err(AiProviderError {
             field: "provider_not_allowlisted",
+        });
+    }
+    let model_id = provider.model_id().ok_or(AiProviderError {
+        field: "model_identity_required",
+    })?;
+    if !policy
+        .allowed_model_ids
+        .iter()
+        .any(|allowed| allowed == model_id)
+    {
+        return Err(AiProviderError {
+            field: "model_not_allowlisted",
         });
     }
     let request = prepare_request(context, consent, limits)?;
@@ -243,6 +287,9 @@ mod tests {
         fn provider_id(&self) -> &'static str {
             "test-provider"
         }
+        fn model_id(&self) -> Option<&str> {
+            Some("test/model-v1")
+        }
 
         fn complete(
             &self,
@@ -264,6 +311,7 @@ mod tests {
     fn policy() -> AiProviderPolicy {
         AiProviderPolicy {
             allowed_provider_ids: vec!["test-provider".into()],
+            allowed_model_ids: vec!["test/model-v1".into()],
             timeout_ms: 5_000,
         }
     }
@@ -373,6 +421,7 @@ mod tests {
         };
         let denied = AiProviderPolicy {
             allowed_provider_ids: vec!["another-provider".into()],
+            allowed_model_ids: vec!["test/model-v1".into()],
             timeout_ms: 5_000,
         };
         assert_eq!(
@@ -391,6 +440,55 @@ mod tests {
     }
 
     #[test]
+    fn model_must_be_exactly_allowlisted_before_transport() {
+        let observation = observation();
+        let context = build_review_context(&observation);
+        let provider = FakeProvider {
+            response: draft_bytes(),
+        };
+        let denied = AiProviderPolicy {
+            allowed_provider_ids: vec!["test-provider".into()],
+            allowed_model_ids: vec!["another/model".into()],
+            timeout_ms: 5_000,
+        };
+        assert_eq!(
+            review_with_provider(
+                &provider,
+                &context,
+                &[observation],
+                consent(),
+                AiProviderLimits::default(),
+                &denied,
+            )
+            .unwrap_err()
+            .field,
+            "model_not_allowlisted"
+        );
+    }
+
+    #[test]
+    fn model_allowlist_rejects_wildcards_and_duplicates() {
+        let wildcard = AiProviderPolicy {
+            allowed_provider_ids: vec!["provider-a".into()],
+            allowed_model_ids: vec!["provider/*".into()],
+            timeout_ms: 5_000,
+        };
+        assert_eq!(
+            wildcard.validate().unwrap_err().field,
+            "invalid_model_allowlist"
+        );
+        let duplicate = AiProviderPolicy {
+            allowed_provider_ids: vec!["provider-a".into()],
+            allowed_model_ids: vec!["provider/model".into(), "provider/model".into()],
+            timeout_ms: 5_000,
+        };
+        assert_eq!(
+            duplicate.validate().unwrap_err().field,
+            "duplicate_model_allowlist_entry"
+        );
+    }
+
+    #[test]
     fn zero_timeout_is_rejected_before_transport() {
         let observation = observation();
         let context = build_review_context(&observation);
@@ -399,6 +497,7 @@ mod tests {
         };
         let invalid = AiProviderPolicy {
             allowed_provider_ids: vec!["test-provider".into()],
+            allowed_model_ids: vec!["test/model-v1".into()],
             timeout_ms: 0,
         };
         assert_eq!(
@@ -445,6 +544,7 @@ mod tests {
     fn provider_policy_rejects_ambiguous_allowlists_and_excessive_timeouts() {
         let invalid_id = AiProviderPolicy {
             allowed_provider_ids: vec!["Test Provider".into()],
+            allowed_model_ids: vec!["test/model-v1".into()],
             timeout_ms: 5_000,
         };
         assert_eq!(
@@ -453,6 +553,7 @@ mod tests {
         );
         let duplicate = AiProviderPolicy {
             allowed_provider_ids: vec!["provider-a".into(), "provider-a".into()],
+            allowed_model_ids: vec!["test/model-v1".into()],
             timeout_ms: 5_000,
         };
         assert_eq!(
@@ -461,6 +562,7 @@ mod tests {
         );
         let excessive = AiProviderPolicy {
             allowed_provider_ids: vec!["provider-a".into()],
+            allowed_model_ids: vec!["test/model-v1".into()],
             timeout_ms: MAX_PROVIDER_TIMEOUT_MS + 1,
         };
         assert_eq!(
