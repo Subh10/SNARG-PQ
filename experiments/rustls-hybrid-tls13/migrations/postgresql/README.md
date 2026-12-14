@@ -27,6 +27,7 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 11. `0011_orchestration_audit_persistence.sql` — tenant-scoped workflow-version audit streams, database-assigned per-stream sequence numbers, serialized append transactions, idempotency keys, monotonic timestamps, RLS and immutable event rows.
 12. `0012_connector_dispatch_idempotency_revocation.sql` — tenant-scoped dispatch-intent persistence, digest-bound idempotent replay, step-scoped revocation fences, and serialized dispatch/revocation transactions.
 13. `0013_durable_connector_approvals.sql` — durable tenant-scoped approval requests and terminal decisions, self-approval prevention, and an approval-verifying dispatch-intent entry point.
+14. `0014_connector_dispatch_outbox_leases.sql` — approval-gated dispatch enqueue, durable outbox rows, bounded worker leases, fencing generations, retry and completion contracts.
 
 The executable contract scripts are `../tests/postgresql_migration_smoke.sh`, `../tests/postgresql_verifier_profile_allocation.sh`, `../tests/postgresql_model_policy_smoke.sh`, and `../tests/postgresql_certificate_identity_contract.sh`. The CI workflow is `../../../../.github/workflows/ci.yml`.
 
