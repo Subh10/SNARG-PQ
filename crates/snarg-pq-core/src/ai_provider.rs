@@ -68,11 +68,15 @@ impl AiProviderPolicy {
                     || !id.as_bytes()[0].is_ascii_lowercase()
             })
         {
-            return Err(AiProviderError { field: "invalid_provider_allowlist" });
+            return Err(AiProviderError {
+                field: "invalid_provider_allowlist",
+            });
         }
         for (index, id) in self.allowed_provider_ids.iter().enumerate() {
             if self.allowed_provider_ids[index + 1..].contains(id) {
-                return Err(AiProviderError { field: "duplicate_provider_allowlist_entry" });
+                return Err(AiProviderError {
+                    field: "duplicate_provider_allowlist_entry",
+                });
             }
         }
         if self.timeout_ms == 0 || self.timeout_ms > MAX_PROVIDER_TIMEOUT_MS {
@@ -420,14 +424,21 @@ mod tests {
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
         };
         assert_eq!(
-            prepare_request(&context, consent(), limits).unwrap_err().field,
+            prepare_request(&context, consent(), limits)
+                .unwrap_err()
+                .field,
             "invalid_limits"
         );
         let limits = AiProviderLimits {
             max_request_bytes: DEFAULT_MAX_REQUEST_BYTES,
             max_response_bytes: HARD_MAX_RESPONSE_BYTES + 1,
         };
-        assert_eq!(prepare_request(&context, consent(), limits).unwrap_err().field, "invalid_limits");
+        assert_eq!(
+            prepare_request(&context, consent(), limits)
+                .unwrap_err()
+                .field,
+            "invalid_limits"
+        );
     }
 
     #[test]
