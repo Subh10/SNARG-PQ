@@ -208,7 +208,7 @@ mod tests {
     fn exact_package_and_evidence_path_are_required_for_correlation() {
         let (finding, asset) = inputs(DependencyScope::Direct, EvidenceType::ManifestDeclaration);
         assert_eq!(
-            correlate(&[finding.clone()], &[asset.clone()])
+            correlate(std::slice::from_ref(&finding), std::slice::from_ref(&asset))
                 .unwrap()
                 .len(),
             1
