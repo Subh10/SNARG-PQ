@@ -24,6 +24,7 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 8. `0008_verifier_profile_version_reservations.sql` — durable profile-version reservations.
 9. `0009_agent_model_policy_registry.sql` — tenant-scoped model-policy identities, immutable revisions, agent bindings, append-only audit, and row-level security. It does not enable runtime policy enforcement or backfill legacy policy IDs.
 10. `0010_workload_certificate_identity_immutable.sql` — database-enforced immutability of certificate identity, issuer/workload parent references, SAN, fingerprint, serial and certificate validity bounds. Operational registration windows remain lifecycle-mutable. Certificate rotation must create a new row.
+11. `0011_orchestration_audit_persistence.sql` — tenant-scoped workflow-version audit streams, database-assigned per-stream sequence numbers, serialized append transactions, idempotency keys, monotonic timestamps, RLS and immutable event rows.
 
 The executable contract scripts are `../tests/postgresql_migration_smoke.sh`, `../tests/postgresql_verifier_profile_allocation.sh`, `../tests/postgresql_model_policy_smoke.sh`, and `../tests/postgresql_certificate_identity_contract.sh`. The CI workflow is `../../../../.github/workflows/ci.yml`.
 
@@ -35,9 +36,17 @@ The executable contract scripts are `../tests/postgresql_migration_smoke.sh`, `.
 - `agent_audit_events`: correlated allow/deny and administrative audit events.
 - `tool_execution_intents` and `tool_execution_lease_events`: durable intent, idempotency and fenced worker-lease state.
 - `tool_provider_attempts`: tenant-scoped provider key, request digest, account scope, API version, retry deadline and provider reference. The first adapter is restricted to Stripe test mode and PaymentIntents.
-- `tool_provider_observations`: append-only response/webhook/reconciliation evidence with tenant-scoped webhook event deduplication.
+- `tool_provider_observations`: append-only response/webhook/reconciliation evidence with tenant-scoped webhook event deduplication.\n- `orchestration_audit_streams` and `orchestration_audit_events`: tenant- and workflow-version-scoped audit history with database-assigned sequence numbers, row-locked append ordering, per-stream idempotency, monotonic timestamps, RLS and update/delete rejection.
 
 Composite tenant-aware foreign keys are used for every agent-owned record. The schema deliberately does not accept tenant or actor identity from model output.
+
+## Orchestration audit append contract
+
+Migration 0011 exposes `aegis_authority.append_orchestration_audit_event(...)`. The caller must set `aegis.tenant_id` transaction-locally from verified authentication context and pass the same tenant ID. The function locks the stream row, assigns the next sequence and database timestamp, guarantees strictly increasing timestamps (advancing by one microsecond if the database clock has not advanced), inserts the event, and advances the stream cursor in the same transaction. A unique idempotency key is scoped to tenant, workflow ID and workflow version. Approval events require a step ID; workflow-planned and dry-run-completed events forbid one.
+
+Grant the runtime role schema usage, SELECT on the stream/event tables as needed for reads, and EXECUTE on the append function. The function is SECURITY DEFINER with a fixed search path, checks the transaction-local tenant context, and is the only intended write path. Do not grant runtime INSERT/UPDATE on either table, DELETE, TRUNCATE, or ownership. The migration revokes function execution from PUBLIC; explicitly grant EXECUTE to the deployment's runtime role. The migration does not create application roles because deployment role names are installation-specific.
+
+This is durable PostgreSQL persistence, not tamper-proof or externally anchored storage. A database owner or superuser can alter triggers, functions, policies, and data. The function persists only normalized audit metadata; it does not validate the application workflow definition or approval state, authenticate actors, or execute workflows. The caller remains responsible for trusted actor identity, workflow validation, and atomic coupling with the application action being audited.
 
 ## Deployment requirements before use
 
