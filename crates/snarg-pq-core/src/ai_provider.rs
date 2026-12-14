@@ -87,8 +87,9 @@ pub fn prepare_request(
         schema_version: 1,
         context: context.clone(),
     };
-    let bytes = serde_json::to_vec(&request)
-        .map_err(|_| AiProviderError { field: "serialize_request" })?;
+    let bytes = serde_json::to_vec(&request).map_err(|_| AiProviderError {
+        field: "serialize_request",
+    })?;
     if bytes.len() > limits.max_request_bytes {
         return Err(AiProviderError {
             field: "request_too_large",
@@ -117,10 +118,9 @@ pub fn review_with_provider<P: AiReviewProvider>(
             field: "response_too_large",
         });
     }
-    let draft: AiReviewDraft = serde_json::from_slice(&response)
-        .map_err(|_| AiProviderError {
-            field: "invalid_provider_response",
-        })?;
+    let draft: AiReviewDraft = serde_json::from_slice(&response).map_err(|_| AiProviderError {
+        field: "invalid_provider_response",
+    })?;
     validate_draft(&draft, observations).map_err(AiProviderError::from)
 }
 
@@ -278,15 +278,9 @@ mod tests {
             max_response_bytes: 8,
         };
         assert_eq!(
-            review_with_provider(
-                &provider,
-                &context,
-                &[observation],
-                consent(),
-                limits,
-            )
-            .unwrap_err()
-            .field,
+            review_with_provider(&provider, &context, &[observation], consent(), limits,)
+                .unwrap_err()
+                .field,
             "response_too_large"
         );
     }
