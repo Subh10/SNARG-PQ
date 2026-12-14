@@ -1431,6 +1431,7 @@ mod tests {
 
         // Hold the intent row so dispatch pauses after acquiring the exact grant's
         // FOR SHARE lock. Grant revocation must wait until dispatch commits.
+        // This is the dispatch-first counterpart to the revocation-wins-first test.
         let mut intent_blocker = pool.begin().await.expect("begin dispatch intent blocker");
         set_tenant(&mut intent_blocker, &tenant_id).await.expect("set dispatch blocker tenant");
         sqlx::query(
