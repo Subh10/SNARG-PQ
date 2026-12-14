@@ -109,7 +109,7 @@ impl<T: TicketDraftTransport> crate::connector_adapter::ConnectorAdapter
             })?;
         if payload.title.trim().is_empty()
             || payload.title.len() > MAX_TICKET_TITLE_BYTES
-            || payload.title.contains(['\\n', '\\r'])
+            || payload.title.contains('\n') || payload.title.contains('\r')
         {
             return Err(TicketDraftExecutionError::Validation(
                 TicketDraftAdapterError::InvalidTitle,
