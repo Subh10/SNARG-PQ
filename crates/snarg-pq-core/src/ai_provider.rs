@@ -78,7 +78,9 @@ pub fn prepare_request(
         });
     }
     if limits.max_request_bytes == 0 || limits.max_response_bytes == 0 {
-        return Err(AiProviderError {\n            field: "invalid_limits",\n        });
+        return Err(AiProviderError {
+            field: "invalid_limits",
+        });
     }
 
     let request = AiProviderRequest {
@@ -239,7 +241,9 @@ mod tests {
             max_response_bytes: 8,
         };
         assert_eq!(
-            prepare_request(&context, consent(), limits)\n                .unwrap_err()\n                .field,
+            prepare_request(&context, consent(), limits)
+                .unwrap_err()
+                .field,
             "request_too_large"
         );
     }
