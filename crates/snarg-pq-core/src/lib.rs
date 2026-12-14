@@ -33,6 +33,9 @@ pub mod ai_review_quality;
 /// Versioned, dry-run-only AI security playbook planning.
 pub mod ai_playbook;
 
+/// Approval-gated, dry-run security orchestration workflow contracts.
+pub mod security_orchestration;
+
 /// Explicitly opted-in, bounded provider transport boundary for AI review.
 pub mod ai_provider;
 
