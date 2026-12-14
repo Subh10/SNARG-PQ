@@ -12,6 +12,9 @@ pub mod posture;
 /// Versioned, provenance-backed post-quantum algorithm standards registry.
 pub mod crypto_registry;
 
+/// Evidence-gated linkage from explicit algorithm identifiers to standards metadata.
+pub mod crypto_evidence;
+
 /// Read-only Cargo manifest and lockfile parsing.
 pub mod cargo;
 
