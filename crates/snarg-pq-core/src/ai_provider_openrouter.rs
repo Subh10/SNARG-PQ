@@ -5,9 +5,7 @@
 //! Model selection is explicit and validated; no automatic model fallback,
 //! streaming, tools, or provider-side execution is enabled here.
 use crate::ai_provider::{AiProviderRequest, AiReviewProvider, ProviderTransportError};
-use crate::ai_provider_https::{
-    HttpsAiReviewProvider, HttpsAdapterError, HttpsJsonTransport,
-};
+use crate::ai_provider_https::{HttpsAdapterError, HttpsAiReviewProvider, HttpsJsonTransport};
 use crate::ai_provider_secrets::ProviderCredentialSource;
 use serde_json::{Value, json};
 
@@ -40,8 +38,7 @@ impl OpenRouterConfig {
         if model.is_empty()
             || model.len() > 160
             || !model.iter().all(|byte| {
-                byte.is_ascii_alphanumeric()
-                    || matches!(*byte, b'/' | b'.' | b'_' | b'-' | b':')
+                byte.is_ascii_alphanumeric() || matches!(*byte, b'/' | b'.' | b'_' | b'-' | b':')
             })
             || !self.model.contains('/')
             || self.model.starts_with('/')
@@ -50,9 +47,7 @@ impl OpenRouterConfig {
         {
             return Err(OpenRouterError::InvalidModel);
         }
-        if self.max_completion_tokens == 0
-            || self.max_completion_tokens > MAX_COMPLETION_TOKENS
-        {
+        if self.max_completion_tokens == 0 || self.max_completion_tokens > MAX_COMPLETION_TOKENS {
             return Err(OpenRouterError::InvalidTokenLimit);
         }
         Ok(())
@@ -95,8 +90,8 @@ where
         if request.schema_version != 1 {
             return Err(ProviderTransportError);
         }
-        let context = serde_json::to_string(&request.context)
-            .map_err(|_| ProviderTransportError)?;
+        let context =
+            serde_json::to_string(&request.context).map_err(|_| ProviderTransportError)?;
         let payload = json!({
             "model": self.config.model,
             "messages": [
@@ -117,8 +112,7 @@ where
     }
 
     fn extract_draft(response: &[u8]) -> Result<Vec<u8>, ProviderTransportError> {
-        let value: Value =
-            serde_json::from_slice(response).map_err(|_| ProviderTransportError)?;
+        let value: Value = serde_json::from_slice(response).map_err(|_| ProviderTransportError)?;
         let content = value
             .get("choices")
             .and_then(Value::as_array)
@@ -229,8 +223,19 @@ mod tests {
 
     #[test]
     fn validates_explicit_model_slug_and_token_budget() {
-        assert!(OpenRouterConfig::new("openai/gpt-4o-mini").validate().is_ok());
-        for model in ["", "/model", "author/", "author//model", "https://evil.test/model", "author/model?x=1"] {
+        assert!(
+            OpenRouterConfig::new("openai/gpt-4o-mini")
+                .validate()
+                .is_ok()
+        );
+        for model in [
+            "",
+            "/model",
+            "author/",
+            "author//model",
+            "https://evil.test/model",
+            "author/model?x=1",
+        ] {
             assert_eq!(
                 OpenRouterConfig::new(model).validate(),
                 Err(OpenRouterError::InvalidModel)
@@ -244,9 +249,7 @@ mod tests {
     #[test]
     fn builds_non_streaming_openrouter_chat_request_with_explicit_model() {
         let secrets = TestSecrets;
-        let transport = transport(
-            r#"{"choices":[{"message":{"content":"{}"}}]}"#,
-        );
+        let transport = transport(r#"{"choices":[{"message":{"content":"{}"}}]}"#);
         let provider = OpenRouterAiReviewProvider::new(
             OpenRouterConfig::new("openai/gpt-4o-mini"),
             &secrets,
@@ -254,13 +257,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(provider.provider_id(), OPENROUTER_PROVIDER_ID);
-        assert_eq!(provider.complete(&request_bytes(), 4096, 5000).unwrap(), b"{}");
+        assert_eq!(
+            provider.complete(&request_bytes(), 4096, 5000).unwrap(),
+            b"{}"
+        );
         let sent: Value = serde_json::from_slice(&transport.request.borrow()).unwrap();
         assert_eq!(sent["model"], "openai/gpt-4o-mini");
         assert_eq!(sent["stream"], false);
         assert_eq!(sent["messages"][0]["role"], "system");
         assert_eq!(sent["response_format"]["type"], "json_object");
-        assert!(sent["messages"][1]["content"].as_str().unwrap().contains("Cargo.lock"));
+        assert!(
+            sent["messages"][1]["content"]
+                .as_str()
+                .unwrap()
+                .contains("Cargo.lock")
+        );
     }
 
     #[test]
@@ -275,20 +286,31 @@ mod tests {
         .unwrap();
         let mut request: Value = serde_json::from_slice(&request_bytes()).unwrap();
         request["schema_version"] = json!(2);
-        assert!(provider.complete(&serde_json::to_vec(&request).unwrap(), 4096, 5000).is_err());
+        assert!(
+            provider
+                .complete(&serde_json::to_vec(&request).unwrap(), 4096, 5000)
+                .is_err()
+        );
         assert!(transport.request.borrow().is_empty());
     }
 
     #[test]
     fn rejects_malformed_or_missing_chat_content() {
-        assert!(OpenRouterAiReviewProvider::<TestSecrets, TestTransport>::extract_draft(b"not-json").is_err());
-        assert!(OpenRouterAiReviewProvider::<TestSecrets, TestTransport>::extract_draft(
-            br#"{"choices":[]}"#
-        )
-        .is_err());
-        assert!(OpenRouterAiReviewProvider::<TestSecrets, TestTransport>::extract_draft(
-            br#"{"choices":[{"message":{"content":null}}]}"#
-        )
-        .is_err());
+        assert!(
+            OpenRouterAiReviewProvider::<TestSecrets, TestTransport>::extract_draft(b"not-json")
+                .is_err()
+        );
+        assert!(
+            OpenRouterAiReviewProvider::<TestSecrets, TestTransport>::extract_draft(
+                br#"{"choices":[]}"#
+            )
+            .is_err()
+        );
+        assert!(
+            OpenRouterAiReviewProvider::<TestSecrets, TestTransport>::extract_draft(
+                br#"{"choices":[{"message":{"content":null}}]}"#
+            )
+            .is_err()
+        );
     }
 }
