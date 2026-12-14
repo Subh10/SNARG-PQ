@@ -1,7 +1,7 @@
 #![no_main]
 
-use aegis_pq_core::ml_kem::{decapsulate, generate_keypair, MlKem768Ciphertext};
-use aegis_pq_core_fuzz::normalize_ml_kem_ciphertext;
+use snarg_pq_core::ml_kem::{decapsulate, generate_keypair, MlKem768Ciphertext};
+use snarg_pq_core_fuzz::normalize_ml_kem_ciphertext;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

@@ -1,6 +1,6 @@
 #![no_main]
 
-use aegis_pq_core::{
+use snarg_pq_core::{
     ml_kem::{encapsulate, generate_keypair},
     ml_kem_kdf::{MAX_CONTEXT_LENGTH, MAX_SALT_LENGTH, derive_key},
 };
