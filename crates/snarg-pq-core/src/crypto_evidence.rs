@@ -42,8 +42,11 @@ pub fn resolve_explicit_identifier(
     observation: &AlgorithmEvidenceObservation,
 ) -> Result<ResolvedAlgorithmEvidence, AlgorithmEvidenceError> {
     validate_observation(observation)?;
-    let entry = crypto_registry::get(&observation.canonical_algorithm_id)
-        .ok_or(AlgorithmEvidenceError { field: "unknown_canonical_algorithm_id" })?;
+    let entry = crypto_registry::get(&observation.canonical_algorithm_id).ok_or(
+        AlgorithmEvidenceError {
+            field: "unknown_canonical_algorithm_id",
+        },
+    )?;
     Ok(ResolvedAlgorithmEvidence {
         canonical_algorithm_id: entry.canonical_id.to_owned(),
         family: entry.family,
@@ -51,7 +54,8 @@ pub fn resolve_explicit_identifier(
         standard_title: entry.standard_title.to_owned(),
         standard_lifecycle: match entry.lifecycle {
             crypto_registry::StandardLifecycle::Final => "final",
-        }.to_owned(),
+        }
+        .to_owned(),
         publication_date: entry.publication_date.to_owned(),
         standard_source_url: entry.source_url.to_owned(),
         evidence_path: observation.evidence_path.clone(),
@@ -63,19 +67,30 @@ pub fn resolve_explicit_identifier(
 
 fn validate_observation(o: &AlgorithmEvidenceObservation) -> Result<(), AlgorithmEvidenceError> {
     if o.canonical_algorithm_id.trim().is_empty() {
-        return Err(AlgorithmEvidenceError { field: "canonical_algorithm_id" });
+        return Err(AlgorithmEvidenceError {
+            field: "canonical_algorithm_id",
+        });
     }
     let p = o.evidence_path.as_str();
-    if p.trim().is_empty() || p.starts_with('/') || p.contains('\\')
-        || p.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+    if p.trim().is_empty()
+        || p.starts_with('/')
+        || p.contains('\\')
+        || p.split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
         || p.as_bytes().get(1) == Some(&b':')
     {
-        return Err(AlgorithmEvidenceError { field: "evidence_path" });
+        return Err(AlgorithmEvidenceError {
+            field: "evidence_path",
+        });
     }
     match (o.line_start, o.line_end) {
         (Some(start), Some(end)) if start > 0 && end >= start => {}
         (None, None) => {}
-        _ => return Err(AlgorithmEvidenceError { field: "evidence_line_range" }),
+        _ => {
+            return Err(AlgorithmEvidenceError {
+                field: "evidence_line_range",
+            });
+        }
     }
     Ok(())
 }
@@ -94,10 +109,13 @@ impl std::error::Error for AlgorithmEvidenceError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
     fn observation(id: &str) -> AlgorithmEvidenceObservation {
         AlgorithmEvidenceObservation {
-            canonical_algorithm_id: id.into(), evidence_path: "src/crypto.rs".into(),
-            line_start: Some(12), line_end: Some(12),
+            canonical_algorithm_id: id.into(),
+            evidence_path: "src/crypto.rs".into(),
+            line_start: Some(12),
+            line_end: Some(12),
         }
     }
 
@@ -110,7 +128,10 @@ mod tests {
         assert_eq!(r.standard_lifecycle, "final");
         assert_eq!(r.evidence_path, "src/crypto.rs");
         assert_eq!(r.line_start, Some(12));
-        assert_eq!(r.confidence, EvidenceConfidence::ExplicitCanonicalIdentifier);
+        assert_eq!(
+            r.confidence,
+            EvidenceConfidence::ExplicitCanonicalIdentifier
+        );
         assert!(r.standard_source_url.starts_with("https://csrc.nist.gov/"));
     }
 
@@ -125,9 +146,19 @@ mod tests {
 
     #[test]
     fn package_names_families_and_unknown_ids_are_not_inferred() {
-        for id in ["ml-kem", "ml-kem-768", "ML-KEM", "pqcrypto-mlkem", "UNKNOWN"] {
-            assert_eq!(resolve_explicit_identifier(&observation(id)).unwrap_err().field,
-                "unknown_canonical_algorithm_id");
+        for id in [
+            "ml-kem",
+            "ml-kem-768",
+            "ML-KEM",
+            "pqcrypto-mlkem",
+            "UNKNOWN",
+        ] {
+            assert_eq!(
+                resolve_explicit_identifier(&observation(id))
+                    .unwrap_err()
+                    .field,
+                "unknown_canonical_algorithm_id"
+            );
         }
     }
 
@@ -135,10 +166,16 @@ mod tests {
     fn rejects_unsafe_paths_and_invalid_line_ranges() {
         let mut o = observation("ML-KEM-768");
         o.evidence_path = "../outside.rs".into();
-        assert_eq!(resolve_explicit_identifier(&o).unwrap_err().field, "evidence_path");
+        assert_eq!(
+            resolve_explicit_identifier(&o).unwrap_err().field,
+            "evidence_path"
+        );
         let mut o = observation("ML-KEM-768");
         o.line_end = None;
-        assert_eq!(resolve_explicit_identifier(&o).unwrap_err().field, "evidence_line_range");
+        assert_eq!(
+            resolve_explicit_identifier(&o).unwrap_err().field,
+            "evidence_line_range"
+        );
     }
 
     #[test]
