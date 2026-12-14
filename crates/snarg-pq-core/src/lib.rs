@@ -39,6 +39,9 @@ pub mod security_orchestration;
 /// Human decision lifecycle for approval-gated orchestration plans.
 pub mod approval_lifecycle;
 
+/// Bounded, ordered in-memory audit history for orchestration events.
+pub mod orchestration_audit_log;
+
 /// Explicitly opted-in, bounded provider transport boundary for AI review.
 pub mod ai_provider;
 
