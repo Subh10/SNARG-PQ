@@ -36,6 +36,10 @@ pub mod ai_provider_secrets;
 #[cfg(feature = "ai-provider-secrets")]
 pub mod ai_provider_https;
 
+/// Opt-in OpenRouter Chat Completions adapter; uses application-owned HTTPS transport.
+#[cfg(feature = "ai-provider-secrets")]
+pub mod ai_provider_openrouter;
+
 /// Read-only Cargo manifest and lockfile parsing.
 pub mod cargo;
 
