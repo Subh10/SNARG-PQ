@@ -21,7 +21,9 @@ impl AppSecObservationKind {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::PostQuantumDependencyObserved => "post-quantum-dependency-observed",
-            Self::ClassicalPublicKeyDependencyObserved => "classical-public-key-dependency-observed",
+            Self::ClassicalPublicKeyDependencyObserved => {
+                "classical-public-key-dependency-observed"
+            }
             Self::UnclassifiedDependencyObserved => "unclassified-dependency-observed",
             Self::OtherClassifiedDependencyObserved => "other-classified-dependency-observed",
         }
@@ -77,14 +79,18 @@ impl AppSecFinding {
         };
 
         let rationale = match observation_kind {
-            AppSecObservationKind::PostQuantumDependencyObserved =>
-                "The inventory rule classified this package as post-quantum related; this does not identify a concrete algorithm or prove runtime use.",
-            AppSecObservationKind::ClassicalPublicKeyDependencyObserved =>
-                "The inventory rule classified this package as a classical public-key dependency; actual use and exposure have not been established.",
-            AppSecObservationKind::UnclassifiedDependencyObserved =>
-                "No inventory classification rule matched this package; manual review may improve inventory coverage.",
-            AppSecObservationKind::OtherClassifiedDependencyObserved =>
-                "The inventory contains a package classification; this observation does not assert a security defect.",
+            AppSecObservationKind::PostQuantumDependencyObserved => {
+                "The inventory rule classified this package as post-quantum related; this does not identify a concrete algorithm or prove runtime use."
+            }
+            AppSecObservationKind::ClassicalPublicKeyDependencyObserved => {
+                "The inventory rule classified this package as a classical public-key dependency; actual use and exposure have not been established."
+            }
+            AppSecObservationKind::UnclassifiedDependencyObserved => {
+                "No inventory classification rule matched this package; manual review may improve inventory coverage."
+            }
+            AppSecObservationKind::OtherClassifiedDependencyObserved => {
+                "The inventory contains a package classification; this observation does not assert a security defect."
+            }
         };
 
         let source_finding_id = finding.finding_id();
@@ -120,10 +126,11 @@ impl AppSecFinding {
                 return Err(AppSecValidationError { field });
             }
         }
-        if self.finding_id
-            != format!("snarg:appsec:v1:{}", hex(self.source_finding_id.as_bytes()))
+        if self.finding_id != format!("snarg:appsec:v1:{}", hex(self.source_finding_id.as_bytes()))
         {
-            return Err(AppSecValidationError { field: "finding_id" });
+            return Err(AppSecValidationError {
+                field: "finding_id",
+            });
         }
         validate_repository_path(&self.evidence_path)?;
         Ok(())
@@ -139,7 +146,10 @@ pub fn analyze_inventory(
         .map(AppSecFinding::from_inventory)
         .collect::<Result<Vec<_>, _>>()?;
     output.sort_by(|a, b| a.finding_id.cmp(&b.finding_id));
-    if output.windows(2).any(|pair| pair[0].finding_id == pair[1].finding_id) {
+    if output
+        .windows(2)
+        .any(|pair| pair[0].finding_id == pair[1].finding_id)
+    {
         return Err(AppSecValidationError {
             field: "duplicate_finding_id",
         });
@@ -210,25 +220,22 @@ mod tests {
 
     #[test]
     fn classifies_inventory_observations_without_claiming_vulnerabilities() {
-        let pq = AppSecFinding::from_inventory(&inventory(
-            "ml-kem",
-            "post-quantum-kem",
-            "Cargo.lock",
-        ))
-        .unwrap();
+        let pq =
+            AppSecFinding::from_inventory(&inventory("ml-kem", "post-quantum-kem", "Cargo.lock"))
+                .unwrap();
         assert_eq!(
             pq.observation_kind,
             AppSecObservationKind::PostQuantumDependencyObserved
         );
         assert_eq!(pq.severity, AppSecSeverity::Informational);
-        assert!(pq.rationale.contains("does not identify a concrete algorithm"));
+        assert!(
+            pq.rationale
+                .contains("does not identify a concrete algorithm")
+        );
 
-        let classical = AppSecFinding::from_inventory(&inventory(
-            "rsa",
-            "classical-public-key",
-            "Cargo.lock",
-        ))
-        .unwrap();
+        let classical =
+            AppSecFinding::from_inventory(&inventory("rsa", "classical-public-key", "Cargo.lock"))
+                .unwrap();
         assert_eq!(
             classical.observation_kind,
             AppSecObservationKind::ClassicalPublicKeyDependencyObserved
