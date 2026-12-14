@@ -3451,12 +3451,12 @@ mod tests {
             loop {
                 let waiting: bool = sqlx::query_scalar(
                     "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%aegis_authority.agent_invocation_bindings%' AND query LIKE '%FOR SHARE%')"
-                ).fetch_one(&pool).await.expect("inspect claim intent-row wait");
+                ).fetch_one(&pool).await.expect("inspect claim invocation-binding row wait");
                 if waiting { break; }
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         }).await;
-        assert!(claim_at_intent.is_ok(), "claim must reach the binding lock while holding the agent lock");
+        assert!(claim_at_binding.is_ok(), "claim must reach the binding lock while holding the agent lock");
         let mut suspend_after_claim = pool.begin().await.expect("begin suspension after claim lock");
         set_tenant(&mut suspend_after_claim, &tenant).await.expect("set suspension-after-claim tenant");
         let suspend_tenant = tenant.clone();
