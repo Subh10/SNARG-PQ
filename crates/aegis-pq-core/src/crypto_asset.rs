@@ -295,9 +295,7 @@ impl CryptoInventory {
                 collector,
                 collector_version,
             );
-            evidence
-                .entry(evidence_id.clone())
-                .or_insert(EvidenceProvenance {
+            let provenance = EvidenceProvenance {
                 evidence_id: evidence_id.clone(),
                 source_kind,
                 source_uri: f.evidence_path,
@@ -310,7 +308,10 @@ impl CryptoInventory {
                     "Classification is not an algorithm configuration or quantum-safety verdict."
                         .into(),
                 ],
-            });
+            };
+            evidence
+                .entry(evidence_id.clone())
+                .or_insert(provenance);
             let asset = assets.entry(id.clone()).or_insert(CryptoAsset {
                 asset_id: id,
                 kind: AssetKind::Package,
