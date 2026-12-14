@@ -781,8 +781,49 @@ async fn revoked_grant_blocks_lease_renewal_and_expired_reclaim() {
     .bind(&fixture.grant)
     .execute(&mut *revoke)
     .await
-    .expect("revoke fixture grant");
+    .expect("stage fixture grant revocation");
+
+    let repository_for_renewal = PostgresExecutionRepository::new(pool.clone());
+    let principal = fixture.principal.clone();
+    let claim = fixture.claim.clone();
+    let renew = tokio::spawn(async move {
+        repository_for_renewal.renew_lease(&principal, &claim, 60).await
+    });
+    let observed_wait = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (
+                       SELECT 1 FROM pg_stat_activity
+                       WHERE wait_event_type='Lock'
+                         AND query LIKE '%tool_grants%'
+                         AND query LIKE '%FOR SHARE%'
+                     )",
+                )
+                .fetch_one(&pool)
+                .await
+                .expect("inspect grant-revocation lock wait");
+                if waiting {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        },
+    )
+    .await;
+    assert!(observed_wait.is_ok(), "renewal did not wait on the exact grant row");
+
     revoke.commit().await.expect("commit grant revocation");
+    let renewed = tokio::time::timeout(std::time::Duration::from_secs(5), renew)
+        .await
+        .expect("renewal must finish after grant revocation commits")
+        .expect("join renewal task")
+        .expect("renewal SQL after grant revocation");
+    assert!(
+        !renewed,
+        "a revoked or version-mismatched grant must not keep a lease alive"
+    );
 
     let repository = PostgresExecutionRepository::new(pool.clone());
     assert!(
