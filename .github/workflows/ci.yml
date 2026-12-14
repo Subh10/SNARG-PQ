@@ -216,6 +216,14 @@ jobs:
         env:
           DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_allocator_test
         run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml postgres_verifier_profile_lifecycle::tests::postgres_lifecycle_transitions_are_tenant_scoped_versioned_and_audited -- --exact --nocapture
+      - name: Apply model-policy registry migration to allocator test database
+        env:
+          DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_allocator_test
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0009_agent_model_policy_registry.sql
+      - name: Apply workload certificate identity immutability migration to allocator test database
+        env:
+          DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_allocator_test
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0010_workload_certificate_identity_immutable.sql
       - name: Test end-to-end authenticated workload dispatch acceptance
         env:
           DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_allocator_test
