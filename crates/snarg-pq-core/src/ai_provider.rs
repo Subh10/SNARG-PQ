@@ -250,7 +250,7 @@ mod tests {
         assert_eq!(
             prepare_request(&context, disabled, AiProviderLimits::default())
                 .unwrap_err()
-                .field,
+            .field,
             "disabled"
         );
         let mut unapproved = consent();
@@ -357,7 +357,9 @@ mod tests {
     fn zero_timeout_is_rejected_before_transport() {
         let observation = observation();
         let context = build_review_context(&observation);
-        let provider = FakeProvider { response: draft_bytes() };
+        let provider = FakeProvider {
+            response: draft_bytes(),
+        };
         let invalid = AiProviderPolicy {
             allowed_provider_ids: vec!["test-provider".into()],
             timeout_ms: 0,
