@@ -64,7 +64,9 @@ impl PostureAssessment {
     /// Assess only explicit package classifications present in the inventory.
     /// Unknown classifications are surfaced as needing context, never guessed.
     pub fn assess(inventory: &CryptoInventory) -> Result<Self, PostureError> {
-        inventory.validate().map_err(PostureError::InvalidInventory)?;
+        inventory
+            .validate()
+            .map_err(PostureError::InvalidInventory)?;
         let evidence_by_id = inventory
             .evidence
             .iter()
@@ -72,9 +74,15 @@ impl PostureAssessment {
             .collect::<std::collections::BTreeMap<_, _>>();
         let mut findings = Vec::new();
 
-        for asset in inventory.assets.iter().filter(|a| a.kind == AssetKind::Package) {
-            let (signal, priority, title, rationale, action) =
-                match asset.algorithm_class.as_deref() {
+        for asset in inventory
+            .assets
+            .iter()
+            .filter(|a| a.kind == AssetKind::Package)
+        {
+            let (signal, priority, title, rationale, action) = match asset
+                .algorithm_class
+                .as_deref()
+            {
                     Some("classical-public-key") => (
                         PostureSignal::ClassicalPublicKeyPackageObserved,
                         ReviewPriority::Review,
@@ -140,7 +148,9 @@ impl PostureAssessment {
 
     pub fn validate(&self) -> Result<(), PostureError> {
         if self.schema_version != POSTURE_SCHEMA_VERSION {
-            return Err(PostureError::InvalidAssessment("unsupported posture schema"));
+            return Err(PostureError::InvalidAssessment(
+                "unsupported posture schema",
+            ));
         }
         if self.rule_set_version.trim().is_empty() {
             return Err(PostureError::InvalidAssessment("empty rule-set version"));
@@ -153,17 +163,27 @@ impl PostureAssessment {
                 || finding.rationale.trim().is_empty()
                 || finding.recommended_action.trim().is_empty()
             {
-                return Err(PostureError::InvalidAssessment("empty required finding field"));
+                return Err(PostureError::InvalidAssessment(
+                    "empty required finding field",
+                ));
             }
             if finding.finding_id != finding_id(&finding.asset_id, finding.signal) {
                 return Err(PostureError::InvalidAssessment("finding identity mismatch"));
             }
             if !ids.insert(finding.finding_id.as_str()) {
-                return Err(PostureError::InvalidAssessment("duplicate finding identity"));
+                return Err(PostureError::InvalidAssessment(
+                    "duplicate finding identity",
+                ));
             }
             let mut evidence = BTreeSet::new();
-            if finding.evidence_ids.iter().any(|id| id.trim().is_empty() || !evidence.insert(id.as_str())) {
-                return Err(PostureError::InvalidAssessment("invalid evidence references"));
+            if finding
+                .evidence_ids
+                .iter()
+                .any(|id| id.trim().is_empty() || !evidence.insert(id.as_str()))
+            {
+                return Err(PostureError::InvalidAssessment(
+                    "invalid evidence references",
+                ));
             }
         }
         Ok(())
@@ -173,7 +193,9 @@ impl PostureAssessment {
     pub fn to_json(&self) -> Result<String, PostureError> {
         self.validate()?;
         let mut canonical = self.clone();
-        canonical.findings.sort_by(|a, b| a.finding_id.cmp(&b.finding_id));
+        canonical
+            .findings
+            .sort_by(|a, b| a.finding_id.cmp(&b.finding_id));
         for finding in &mut canonical.findings {
             finding.evidence_ids.sort();
             finding.limitations.sort();
@@ -185,7 +207,11 @@ impl PostureAssessment {
 }
 
 fn finding_id(asset_id: &str, signal: PostureSignal) -> String {
-    format!("snarg:posture:v1:{}:{}", hex(asset_id.as_bytes()), signal.as_str())
+    format!(
+        "snarg:posture:v1:{}:{}",
+        hex(asset_id.as_bytes()),
+        signal.as_str()
+    )
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -246,7 +272,10 @@ mod tests {
     fn classical_package_is_flagged_for_contextual_review_not_declared_vulnerable() {
         let result = PostureAssessment::assess(&inventory(Some("classical-public-key"))).unwrap();
         assert_eq!(result.findings.len(), 1);
-        assert_eq!(result.findings[0].signal, PostureSignal::ClassicalPublicKeyPackageObserved);
+        assert_eq!(
+            result.findings[0].signal,
+            PostureSignal::ClassicalPublicKeyPackageObserved
+        );
         assert_eq!(result.findings[0].review_priority, ReviewPriority::Review);
         assert!(result.findings[0].rationale.contains("does not prove"));
     }
@@ -254,30 +283,53 @@ mod tests {
     #[test]
     fn pqc_package_is_informational_not_a_safety_certification() {
         let result = PostureAssessment::assess(&inventory(Some("post-quantum-kem"))).unwrap();
-        assert_eq!(result.findings[0].signal, PostureSignal::PostQuantumPackageObserved);
-        assert_eq!(result.findings[0].review_priority, ReviewPriority::Informational);
+        assert_eq!(
+            result.findings[0].signal,
+            PostureSignal::PostQuantumPackageObserved
+        );
+        assert_eq!(
+            result.findings[0].review_priority,
+            ReviewPriority::Informational
+        );
         assert!(result.findings[0].rationale.contains("does not establish"));
     }
 
     #[test]
     fn unknown_classification_requires_context_and_is_not_guessed() {
         let result = PostureAssessment::assess(&inventory(Some("unclassified"))).unwrap();
-        assert_eq!(result.findings[0].review_priority, ReviewPriority::NeedsContext);
-        assert_eq!(result.findings[0].signal, PostureSignal::UnclassifiedPackageObserved);
+        assert_eq!(
+            result.findings[0].review_priority,
+            ReviewPriority::NeedsContext
+        );
+        assert_eq!(
+            result.findings[0].signal,
+            PostureSignal::UnclassifiedPackageObserved
+        );
     }
 
     #[test]
     fn missing_evidence_is_explicit() {
         let result = PostureAssessment::assess(&inventory(Some("classical-public-key"))).unwrap();
-        assert!(result.findings[0].limitations.iter().any(|v| v.contains("No provenance evidence")));
+        assert!(
+            result.findings[0]
+                .limitations
+                .iter()
+                .any(|v| v.contains("No provenance evidence"))
+        );
         assert!(result.findings[0].evidence_ids.is_empty());
     }
 
     #[test]
     fn output_is_deterministic() {
         let source = inventory(Some("classical-public-key"));
-        let first = PostureAssessment::assess(&source).unwrap().to_json().unwrap();
-        let second = PostureAssessment::assess(&source).unwrap().to_json().unwrap();
+        let first = PostureAssessment::assess(&source)
+            .unwrap()
+            .to_json()
+            .unwrap();
+        let second = PostureAssessment::assess(&source)
+            .unwrap()
+            .to_json()
+            .unwrap();
         assert_eq!(first, second);
     }
 
@@ -287,7 +339,9 @@ mod tests {
         source.schema_version = 99;
         assert!(matches!(
             PostureAssessment::assess(&source),
-            Err(PostureError::InvalidInventory(CryptoInventoryError::UnsupportedSchema(99)))
+            Err(PostureError::InvalidInventory(
+                CryptoInventoryError::UnsupportedSchema(99)
+            ))
         ));
     }
 
