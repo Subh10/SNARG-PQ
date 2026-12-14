@@ -174,3 +174,59 @@ jobs:
         run: cargo test --workspace --features aegis-pq-core/ml-kem-eval
       - name: Test NIST ML-KEM vector suite on MSRV
         run: cargo test --workspace --features aegis-pq-core/ml-kem-nist-vectors
+
+  postgresql-contract:
+    name: PostgreSQL migrations, tenant isolation, provider ledger
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: aegis
+          POSTGRES_PASSWORD: aegis_test_only
+          POSTGRES_DB: aegis_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aegis -d aegis_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Apply migrations and test tenant/provider-ledger contracts
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_migration_smoke.sh
+      - name: Apply verifier-profile version reservation migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0008_verifier_profile_version_reservations.sql
+      - name: Create isolated verifier allocator database
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="CREATE DATABASE aegis_allocator_test"
+      - name: Test verifier-profile version reservation contract
+        env:
+          DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_allocator_test
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_verifier_profile_allocation.sh
+      - name: Test runtime verifier-profile allocation repository
+        env:
+          DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_allocator_test
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml postgres_verifier_profile_repository::tests::runtime_repository_allocates_and_consumes_profiles_atomically -- --exact --nocapture
+      - name: Test runtime verifier-profile lifecycle transitions
+        env:
+          DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_allocator_test
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml postgres_verifier_profile_lifecycle::tests::postgres_lifecycle_transitions_are_tenant_scoped_versioned_and_audited -- --exact --nocapture
+      - name: Test end-to-end authenticated workload dispatch acceptance
+        env:
+          DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_allocator_test
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml postgres_execution_repository::tests::end_to_end_authenticated_tls_profile_registry_authority_and_atomic_dispatch -- --exact --nocapture
+      - name: Verify runtime workload identity revocation is checked per request
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml workload_identity_repository::tests::postgres_revocation_is_checked_on_each_resolution -- --exact --nocapture
+      - name: Check patch whitespace for changed TLS harness files
+        run: git diff --check
+      - name: Verify atomic workload dispatch waits for concurrent revocation
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml postgres_execution_repository::tests::concurrent_certificate_revocation_wins_before_dispatch_linearization -- --exact --nocapture
+      - name: Verify legacy dispatch rejects service-principal bypass
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml postgres_execution_repository::tests::legacy_dispatch_rejects_service_principal_without_database_access -- --exact --nocapture
+      - name: Test persisted authorization contract
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_authorization_contract.sh
