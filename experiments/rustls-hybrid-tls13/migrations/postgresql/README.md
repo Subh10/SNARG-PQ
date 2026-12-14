@@ -25,7 +25,8 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 9. `0009_agent_model_policy_registry.sql` — tenant-scoped model-policy identities, immutable revisions, agent bindings, append-only audit, and row-level security. It does not enable runtime policy enforcement or backfill legacy policy IDs.
 10. `0010_workload_certificate_identity_immutable.sql` — database-enforced immutability of certificate identity, issuer/workload parent references, SAN, fingerprint, serial and certificate validity bounds. Operational registration windows remain lifecycle-mutable. Certificate rotation must create a new row.
 11. `0011_orchestration_audit_persistence.sql` — tenant-scoped workflow-version audit streams, database-assigned per-stream sequence numbers, serialized append transactions, idempotency keys, monotonic timestamps, RLS and immutable event rows.
-12. `0012_connector_dispatch_idempotency_revocation.sql` — tenant-scoped dispatch-intent persistence, digest-bound idempotent replay, step-scoped revocation fences, and serialized dispatch/revocation transactions.\n13. `0013_durable_connector_approvals.sql` — durable tenant-scoped approval requests and terminal decisions, self-approval prevention, and an approval-verifying dispatch-intent entry point.
+12. `0012_connector_dispatch_idempotency_revocation.sql` — tenant-scoped dispatch-intent persistence, digest-bound idempotent replay, step-scoped revocation fences, and serialized dispatch/revocation transactions.
+13. `0013_durable_connector_approvals.sql` — durable tenant-scoped approval requests and terminal decisions, self-approval prevention, and an approval-verifying dispatch-intent entry point.
 
 The executable contract scripts are `../tests/postgresql_migration_smoke.sh`, `../tests/postgresql_verifier_profile_allocation.sh`, `../tests/postgresql_model_policy_smoke.sh`, and `../tests/postgresql_certificate_identity_contract.sh`. The CI workflow is `../../../../.github/workflows/ci.yml`.
 
@@ -37,7 +38,8 @@ The executable contract scripts are `../tests/postgresql_migration_smoke.sh`, `.
 - `agent_audit_events`: correlated allow/deny and administrative audit events.
 - `tool_execution_intents` and `tool_execution_lease_events`: durable intent, idempotency and fenced worker-lease state.
 - `tool_provider_attempts`: tenant-scoped provider key, request digest, account scope, API version, retry deadline and provider reference. The first adapter is restricted to Stripe test mode and PaymentIntents.
-- `tool_provider_observations`: append-only response/webhook/reconciliation evidence with tenant-scoped webhook event deduplication.\n- `orchestration_audit_streams` and `orchestration_audit_events`: tenant- and workflow-version-scoped audit history with database-assigned sequence numbers, row-locked append ordering, per-stream idempotency, monotonic timestamps, RLS and update/delete rejection.
+- `tool_provider_observations`: append-only response/webhook/reconciliation evidence with tenant-scoped webhook event deduplication.
+- `orchestration_audit_streams` and `orchestration_audit_events`: tenant- and workflow-version-scoped audit history with database-assigned sequence numbers, row-locked append ordering, per-stream idempotency, monotonic timestamps, RLS and update/delete rejection.
 
 Composite tenant-aware foreign keys are used for every agent-owned record. The schema deliberately does not accept tenant or actor identity from model output.
 
@@ -120,3 +122,29 @@ persistence only: it does not invoke connectors or atomically couple an
 external side effect. Approval state is terminal in this initial contract;
 changing a decision requires a new workflow version/request. Revocation remains
 the separate one-way dispatch fence from migration 0012.
+
+
+## Durable connector dispatch outbox and worker leases
+
+Migration 0014 adds a tenant-scoped outbox row for each approved dispatch intent.
+The enqueue function verifies the persisted approval through migration 0013,
+creates/replays the migration-0012 dispatch intent, and inserts the outbox row
+in the same PostgreSQL transaction. The outbox contains only execution metadata;
+the connector request body and credentials are not stored there.
+
+Workers claim ready rows with `FOR UPDATE SKIP LOCKED`. Each claim increments
+a monotonically increasing lease generation and rotates a random lease token.
+Expired leases can be reclaimed; completion and retry require the current token,
+generation, and an unexpired lease. Attempts are bounded and exhausted work
+moves to a dead-letter state. Runtime roles should receive EXECUTE only on the
+enqueue/claim/complete/retry functions and SELECT as operationally required;
+do not grant direct table writes.
+
+This is a durable scheduling and fencing primitive, not an at-least-once
+delivery guarantee to an external system and not exactly-once side effects.
+A worker may crash after an external side effect but before completion; connector
+adapters must use downstream idempotency keys and reconcile uncertain outcomes.
+No concrete connector, payload resolver, secret loader, network client,
+distributed scheduler, alerting, or dead-letter operator workflow is included.
+The database stores worker IDs supplied by the application and does not
+authenticate workers. A database administrator can still alter this state.
