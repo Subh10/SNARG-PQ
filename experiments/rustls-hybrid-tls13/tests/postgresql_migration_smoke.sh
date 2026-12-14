@@ -12,14 +12,14 @@ TENANT_RLS_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/pos
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$TENANT_RLS_MIGRATION"
 PROVIDER_LEDGER_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0004_provider_attempt_ledger.sql"
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$PROVIDER_LEDGER_MIGRATION"
-ORCHESTRATION_AUDIT_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0011_orchestration_audit_persistence.sql"
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$ORCHESTRATION_AUDIT_MIGRATION"
 WORKLOAD_IDENTITY_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0005_workload_identity_registry.sql"
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$WORKLOAD_IDENTITY_MIGRATION"
 VERIFIER_PROFILE_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0006_workload_verifier_profiles.sql"
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$VERIFIER_PROFILE_MIGRATION"
 VERIFIER_PROFILE_LIFECYCLE_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0007_verifier_profile_immutable_lifecycle.sql"
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$VERIFIER_PROFILE_LIFECYCLE_MIGRATION"
+ORCHESTRATION_AUDIT_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0011_orchestration_audit_persistence.sql"
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$ORCHESTRATION_AUDIT_MIGRATION"
 
 # Exercise RLS as a non-owner role; table owners/superusers bypass RLS unless FORCE is set,
 # so this explicitly switches to a least-privilege role.
