@@ -121,7 +121,7 @@ mod tests {
     use super::*;
     use crate::ai_playbook::PlaybookAction;
     use crate::approval_lifecycle::{
-        apply_approval_decision, new_approval_state, ApprovalDecisionRecord, ApprovalRequest,
+        ApprovalDecisionRecord, ApprovalRequest, apply_approval_decision, new_approval_state,
     };
     use crate::security_orchestration::{
         ApprovalDecision, ConnectorKind, ConnectorPermission, OrchestrationStep,
@@ -152,31 +152,44 @@ mod tests {
     }
 
     fn approval(workflow: &SecurityWorkflow) -> ApprovalLifecycleState {
-        let pending = new_approval_state(workflow, ApprovalRequest {
-            workflow_id: workflow.id.clone(),
-            workflow_version: workflow.version.clone(),
-            step_id: "step-evidence-1".into(),
-            requested_by: "requester-1".into(),
-        }).unwrap();
-        apply_approval_decision(&pending, ApprovalDecisionRecord {
-            workflow_id: workflow.id.clone(),
-            workflow_version: workflow.version.clone(),
-            step_id: "step-evidence-1".into(),
-            actor_id: "reviewer-1".into(),
-            decision: ApprovalDecision::Approved,
-            decided_at_unix: 1_797_000_000,
-            reason: "Approved the exact evidence step.".into(),
-            idempotency_key: "approval-dispatch-1".into(),
-        }).unwrap()
+        let pending = new_approval_state(
+            workflow,
+            ApprovalRequest {
+                workflow_id: workflow.id.clone(),
+                workflow_version: workflow.version.clone(),
+                step_id: "step-evidence-1".into(),
+                requested_by: "requester-1".into(),
+            },
+        )
+        .unwrap();
+        apply_approval_decision(
+            &pending,
+            ApprovalDecisionRecord {
+                workflow_id: workflow.id.clone(),
+                workflow_version: workflow.version.clone(),
+                step_id: "step-evidence-1".into(),
+                actor_id: "reviewer-1".into(),
+                decision: ApprovalDecision::Approved,
+                decided_at_unix: 1_797_000_000,
+                reason: "Approved the exact evidence step.".into(),
+                idempotency_key: "approval-dispatch-1".into(),
+            },
+        )
+        .unwrap()
     }
 
     #[test]
     fn prepares_tenant_and_approval_bound_metadata_only_intent() {
         let workflow = workflow();
         let intent = prepare_connector_dispatch(
-            "tenant-a", "execution-1", "dispatch-key-1", &"ab".repeat(32),
-            &workflow, &approval(&workflow),
-        ).unwrap();
+            "tenant-a",
+            "execution-1",
+            "dispatch-key-1",
+            &"ab".repeat(32),
+            &workflow,
+            &approval(&workflow),
+        )
+        .unwrap();
         assert_eq!(intent.tenant_id(), "tenant-a");
         assert_eq!(intent.execution_id(), "execution-1");
         assert_eq!(intent.workflow_id(), "workflow-dispatch-1");
@@ -192,11 +205,25 @@ mod tests {
         let workflow = workflow();
         let approval = approval(&workflow);
         assert_eq!(
-            prepare_connector_dispatch("", "execution-1", "key", &"ab".repeat(32), &workflow, &approval),
+            prepare_connector_dispatch(
+                "",
+                "execution-1",
+                "key",
+                &"ab".repeat(32),
+                &workflow,
+                &approval
+            ),
             Err(ConnectorDispatchError::InvalidIdentifier)
         );
         assert_eq!(
-            prepare_connector_dispatch("tenant-a", "x".repeat(201).as_str(), "key", &"ab".repeat(32), &workflow, &approval),
+            prepare_connector_dispatch(
+                "tenant-a",
+                "x".repeat(201).as_str(),
+                "key",
+                &"ab".repeat(32),
+                &workflow,
+                &approval
+            ),
             Err(ConnectorDispatchError::InvalidIdentifier)
         );
     }
@@ -225,15 +252,28 @@ mod tests {
     #[test]
     fn refuses_pending_or_rejected_approval() {
         let workflow = workflow();
-        let pending = new_approval_state(&workflow, ApprovalRequest {
-            workflow_id: workflow.id.clone(),
-            workflow_version: workflow.version.clone(),
-            step_id: "step-evidence-1".into(),
-            requested_by: "requester-1".into(),
-        }).unwrap();
+        let pending = new_approval_state(
+            &workflow,
+            ApprovalRequest {
+                workflow_id: workflow.id.clone(),
+                workflow_version: workflow.version.clone(),
+                step_id: "step-evidence-1".into(),
+                requested_by: "requester-1".into(),
+            },
+        )
+        .unwrap();
         assert!(matches!(
-            prepare_connector_dispatch("tenant-a", "execution-1", "key", &"ab".repeat(32), &workflow, &pending),
-            Err(ConnectorDispatchError::Authorization(ConnectorAuthorizationError::ApprovalNotGranted))
+            prepare_connector_dispatch(
+                "tenant-a",
+                "execution-1",
+                "key",
+                &"ab".repeat(32),
+                &workflow,
+                &pending
+            ),
+            Err(ConnectorDispatchError::Authorization(
+                ConnectorAuthorizationError::ApprovalNotGranted
+            ))
         ));
     }
 }
