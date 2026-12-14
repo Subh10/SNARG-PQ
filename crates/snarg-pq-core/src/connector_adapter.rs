@@ -1,22 +1,17 @@
 //! Typed contracts for resolving approved connector payloads and adapting connectors.
 //!
-//! This module deliberately does not execute work. It defines a narrow boundary
-//! for a future worker: resolve a bounded payload, bind it to an already
-//! persisted dispatch intent, then pass it to an explicitly selected adapter.
+//! This module defines a narrow boundary for a future worker: resolve a bounded
+//! payload, bind it to a persisted dispatch intent, then pass it to an adapter.
 //! Implementations must revalidate durable approval/revocation and the current
 //! worker lease immediately before any external side effect.
 
 use crate::connector_dispatch::ConnectorDispatchIntent;
 use crate::security_orchestration::ConnectorKind;
 
-/// Version of the connector payload and adapter contract.
 pub const CONNECTOR_ADAPTER_CONTRACT_VERSION: &str = "1.0.0";
-/// Maximum serialized connector request body accepted by this boundary.
 pub const MAX_CONNECTOR_PAYLOAD_BYTES: usize = 64 * 1024;
-/// Maximum length for opaque connector response identifiers.
 pub const MAX_CONNECTOR_RESPONSE_ID_LENGTH: usize = 200;
 
-/// A reference to payload data stored outside the dispatch outbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectorPayloadReference {
     tenant_id: String,
@@ -43,24 +38,11 @@ impl ConnectorPayloadReference {
         })
     }
 
-    pub fn tenant_id(&self) -> &str {
-        &self.tenant_id
-    }
-
-    pub fn execution_id(&self) -> &str {
-        &self.execution_id
-    }
-
-    pub fn request_digest_hex(&self) -> &str {
-        &self.request_digest_hex
-    }
+    pub fn tenant_id(&self) -> &str { &self.tenant_id }
+    pub fn execution_id(&self) -> &str { &self.execution_id }
+    pub fn request_digest_hex(&self) -> &str { &self.request_digest_hex }
 }
 
-/// Bounded request bytes returned by an application-owned payload resolver.
-///
-/// The resolver must compute the digest over the same canonical representation
-/// used when the dispatch intent was created. This type does not itself hash
-/// the bytes; the runtime must use a trusted resolver and verify that digest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedConnectorPayload {
     canonical_request_digest_hex: String,
@@ -90,30 +72,19 @@ impl ResolvedConnectorPayload {
         })
     }
 
-    pub fn canonical_request_digest_hex(&self) -> &str {
-        &self.canonical_request_digest_hex
-    }
-
-    pub fn content_type(&self) -> &str {
-        &self.content_type
-    }
-
-    pub fn body(&self) -> &[u8] {
-        &self.body
-    }
+    pub fn canonical_request_digest_hex(&self) -> &str { &self.canonical_request_digest_hex }
+    pub fn content_type(&self) -> &str { &self.content_type }
+    pub fn body(&self) -> &[u8] { &self.body }
 }
 
-/// Application-owned resolver for payloads kept outside the outbox.
 pub trait ConnectorPayloadResolver {
     type Error;
-
     fn resolve(
         &self,
         reference: &ConnectorPayloadReference,
     ) -> Result<ResolvedConnectorPayload, Self::Error>;
 }
 
-/// A payload bound to one exact tenant-scoped dispatch intent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectorExecutionRequest {
     tenant_id: String,
@@ -140,28 +111,32 @@ impl ConnectorExecutionRequest {
         })
     }
 
-    pub fn tenant_id(&self) -> &str {
-        &self.tenant_id
+    #[cfg(test)]
+    pub(crate) fn test_fixture(
+        tenant_id: &str,
+        execution_id: &str,
+        connector: ConnectorKind,
+        idempotency_key: &str,
+        digest: &str,
+        content_type: &str,
+        body: Vec<u8>,
+    ) -> Self {
+        Self {
+            tenant_id: tenant_id.to_owned(),
+            execution_id: execution_id.to_owned(),
+            connector,
+            idempotency_key: idempotency_key.to_owned(),
+            payload: ResolvedConnectorPayload::new(digest, content_type, body).unwrap(),
+        }
     }
 
-    pub fn execution_id(&self) -> &str {
-        &self.execution_id
-    }
-
-    pub fn connector(&self) -> ConnectorKind {
-        self.connector
-    }
-
-    pub fn idempotency_key(&self) -> &str {
-        &self.idempotency_key
-    }
-
-    pub fn payload(&self) -> &ResolvedConnectorPayload {
-        &self.payload
-    }
+    pub fn tenant_id(&self) -> &str { &self.tenant_id }
+    pub fn execution_id(&self) -> &str { &self.execution_id }
+    pub fn connector(&self) -> ConnectorKind { self.connector }
+    pub fn idempotency_key(&self) -> &str { &self.idempotency_key }
+    pub fn payload(&self) -> &ResolvedConnectorPayload { &self.payload }
 }
 
-/// Outcome reported by a connector adapter after its own downstream call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectorExecutionReceipt {
     external_reference: String,
@@ -175,22 +150,13 @@ impl ConnectorExecutionReceipt {
     ) -> Result<Self, ConnectorContractError> {
         let external_reference = external_reference.into();
         validate_identifier(&external_reference)?;
-        Ok(Self {
-            external_reference,
-            outcome,
-        })
+        Ok(Self { external_reference, outcome })
     }
 
-    pub fn external_reference(&self) -> &str {
-        &self.external_reference
-    }
-
-    pub fn outcome(&self) -> ConnectorExecutionOutcome {
-        self.outcome
-    }
+    pub fn external_reference(&self) -> &str { &self.external_reference }
+    pub fn outcome(&self) -> ConnectorExecutionOutcome { self.outcome }
 }
 
-/// Normalized adapter result; an uncertain outcome must be reconciled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectorExecutionOutcome {
     Succeeded,
@@ -198,7 +164,6 @@ pub enum ConnectorExecutionOutcome {
     OutcomeUnknown,
 }
 
-/// Typed failures for payload and adapter contracts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectorContractError {
     InvalidIdentifier,
@@ -208,17 +173,11 @@ pub enum ConnectorContractError {
     PayloadDigestMismatch,
 }
 
-/// Application-provided adapter for exactly one declared connector kind.
-///
-/// Implementations must use downstream idempotency where supported, enforce
-/// endpoint allowlists and TLS validation, apply bounded timeouts, redact logs,
-/// and reconcile uncertain outcomes. They must not treat a worker lease as
-/// exactly-once protection: a stale worker may already have started a request.
+/// Adapters must use downstream idempotency, endpoint allowlists, TLS validation,
+/// bounded timeouts, redacted logs, and reconciliation of uncertain outcomes.
 pub trait ConnectorAdapter {
     type Error;
-
     fn connector_kind(&self) -> ConnectorKind;
-
     fn execute(
         &self,
         request: &ConnectorExecutionRequest,
