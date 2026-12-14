@@ -5,9 +5,7 @@
 //! A future runtime must revalidate tenant identity, approval state, grants,
 //! revocation state, and idempotency inside its durable transaction boundary.
 
-use crate::connector_authorization::{
-    authorize_approved_step, ConnectorAuthorizationError,
-};
+use crate::connector_authorization::{ConnectorAuthorizationError, authorize_approved_step};
 use crate::security_orchestration::SecurityWorkflow;
 use crate::approval_lifecycle::ApprovalLifecycleState;
 
@@ -61,7 +59,9 @@ pub fn prepare_connector_dispatch(
         }
     }
     if request_digest_hex.len() != 64
-        || !request_digest_hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !request_digest_hex
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
     {
         return Err(ConnectorDispatchError::InvalidRequestDigest);
     }
@@ -84,16 +84,36 @@ pub fn prepare_connector_dispatch(
 }
 
 impl ConnectorDispatchIntent {
-    pub fn tenant_id(&self) -> &str { &self.tenant_id }
-    pub fn execution_id(&self) -> &str { &self.execution_id }
-    pub fn workflow_id(&self) -> &str { &self.workflow_id }
-    pub fn workflow_version(&self) -> &str { &self.workflow_version }
-    pub fn step_id(&self) -> &str { &self.step_id }
-    pub fn connector(&self) -> crate::security_orchestration::ConnectorKind { self.connector }
-    pub fn approved_by(&self) -> &str { &self.approved_by }
-    pub fn approval_idempotency_key(&self) -> &str { &self.approval_idempotency_key }
-    pub fn idempotency_key(&self) -> &str { &self.idempotency_key }
-    pub fn request_digest_hex(&self) -> &str { &self.request_digest_hex }
+    pub fn tenant_id(&self) -> &str {
+        &self.tenant_id
+    }
+    pub fn execution_id(&self) -> &str {
+        &self.execution_id
+    }
+    pub fn workflow_id(&self) -> &str {
+        &self.workflow_id
+    }
+    pub fn workflow_version(&self) -> &str {
+        &self.workflow_version
+    }
+    pub fn step_id(&self) -> &str {
+        &self.step_id
+    }
+    pub fn connector(&self) -> crate::security_orchestration::ConnectorKind {
+        self.connector
+    }
+    pub fn approved_by(&self) -> &str {
+        &self.approved_by
+    }
+    pub fn approval_idempotency_key(&self) -> &str {
+        &self.approval_idempotency_key
+    }
+    pub fn idempotency_key(&self) -> &str {
+        &self.idempotency_key
+    }
+    pub fn request_digest_hex(&self) -> &str {
+        &self.request_digest_hex
+    }
 }
 
 #[cfg(test)]
