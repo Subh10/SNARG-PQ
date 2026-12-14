@@ -35,6 +35,7 @@ CREATE TABLE aegis_authority.orchestration_audit_events (
     step_id text,
     actor_id text NOT NULL CHECK (length(actor_id) BETWEEN 1 AND 200),
     idempotency_key text NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 200),
+    UNIQUE (event_id),
     PRIMARY KEY (tenant_id, workflow_id, workflow_version, sequence),
     UNIQUE (tenant_id, workflow_id, workflow_version, idempotency_key),
     FOREIGN KEY (tenant_id, workflow_id, workflow_version)
