@@ -25,6 +25,7 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 9. `0009_agent_model_policy_registry.sql` — tenant-scoped model-policy identities, immutable revisions, agent bindings, append-only audit, and row-level security. It does not enable runtime policy enforcement or backfill legacy policy IDs.
 10. `0010_workload_certificate_identity_immutable.sql` — database-enforced immutability of certificate identity, issuer/workload parent references, SAN, fingerprint, serial and certificate validity bounds. Operational registration windows remain lifecycle-mutable. Certificate rotation must create a new row.
 11. `0011_orchestration_audit_persistence.sql` — tenant-scoped workflow-version audit streams, database-assigned per-stream sequence numbers, serialized append transactions, idempotency keys, monotonic timestamps, RLS and immutable event rows.
+12. `0012_connector_dispatch_idempotency_revocation.sql` — tenant-scoped dispatch-intent persistence, digest-bound idempotent replay, step-scoped revocation fences, and serialized dispatch/revocation transactions.
 
 The executable contract scripts are `../tests/postgresql_migration_smoke.sh`, `../tests/postgresql_verifier_profile_allocation.sh`, `../tests/postgresql_model_policy_smoke.sh`, and `../tests/postgresql_certificate_identity_contract.sh`. The CI workflow is `../../../../.github/workflows/ci.yml`.
 
@@ -64,3 +65,36 @@ This is durable PostgreSQL persistence, not tamper-proof or externally anchored 
 This migration does not implement authentication middleware, agent credential issuance, caller-to-agent policy evaluation, tool execution, rate limiting, approval verification, durable idempotency/outbox, tamper-evident external audit retention, or production secrets management. The append-only trigger blocks ordinary row UPDATE/DELETE, but database owners/superusers can alter triggers or privileges; external audit protection and administrative separation remain deployment responsibilities.
 
 No production readiness, security certification, defence accreditation, or dual-database support is implied.
+
+
+## Connector dispatch persistence and revocation fence
+
+Migration 0012 adds `connector_dispatch_intents` and
+`connector_dispatch_revocations`. The dispatch table stores only normalized
+metadata and a 32-byte request digest; it never stores request bodies or
+credentials. Idempotency keys are unique within a tenant. Replaying the same
+key and matching workflow/step/connector/digest returns `replayed`; reusing
+the key for a different request is rejected.
+
+The revocation function records a one-way revocation for an exact
+tenant/workflow/version/step scope. Dispatch preparation and revocation acquire
+the same transaction-scoped PostgreSQL advisory lock for that scope. A dispatch
+that obtains the lock after a committed revocation is rejected. This defines
+the database linearization point for this persisted fence; a dispatch that
+linearizes first may already have an intent recorded before a later revocation.
+
+Grant the runtime role SELECT as required and EXECUTE on
+`record_connector_dispatch_intent(...)` and
+`revoke_connector_dispatch_scope(...)`. Do not grant direct INSERT, UPDATE,
+DELETE, TRUNCATE, or table ownership. Both tables enforce tenant RLS and the
+functions verify transaction-local `aegis.tenant_id`.
+
+Important boundary: this is durable intent/idempotency and a revocation fence,
+not a connector executor. The caller must still authenticate tenant and actor
+identity, verify the durable approval record and its exact workflow/step
+binding before calling the function, and ensure that approval revocation is
+atomically reflected in this revocation fence. The migration does not itself
+persist or authenticate approvals, load credentials, invoke connectors, or
+atomically couple an external side effect to the intent. An external executor
+must re-check state immediately before side effects and use an outbox/lease
+protocol for crash recovery.
