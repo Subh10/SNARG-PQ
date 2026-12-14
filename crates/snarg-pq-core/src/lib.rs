@@ -18,6 +18,9 @@ pub mod crypto_evidence;
 /// Deterministic, evidence-backed application-security observations.
 pub mod appsec;
 
+/// Explainable correlation and review prioritization for security observations.
+pub mod security_intelligence;
+
 /// Read-only Cargo manifest and lockfile parsing.
 pub mod cargo;
 
