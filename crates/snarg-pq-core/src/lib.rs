@@ -27,6 +27,11 @@ pub mod ai_review;
 /// Explicitly opted-in, bounded provider transport boundary for AI review.
 pub mod ai_provider;
 
+/// Zeroizing credential container and application-owned secret-source contract.
+/// Enable with the ai-provider-secrets feature.
+#[cfg(feature = "ai-provider-secrets")]
+pub mod ai_provider_secrets;
+
 /// Read-only Cargo manifest and lockfile parsing.
 pub mod cargo;
 
@@ -63,9 +68,8 @@ pub mod ml_kem_kdf;
 
 /// Feature-gated AES-256-GCM-SIV authenticated-encryption API.
 ///
-/// Enable with ml-kem-aead. This primitive does not provide peer
-/// authentication, replay protection, protocol framing, or a complete
-/// secure-messaging protocol.
+/// This primitive does not provide peer authentication, replay protection,
+/// protocol framing, or a complete secure-messaging protocol.
 #[cfg(feature = "ml-kem-aead")]
 pub mod ml_kem_aead;
 
