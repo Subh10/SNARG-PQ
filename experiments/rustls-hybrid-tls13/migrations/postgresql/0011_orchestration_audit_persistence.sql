@@ -17,7 +17,7 @@ CREATE TABLE aegis_authority.orchestration_audit_streams (
 );
 
 CREATE TABLE aegis_authority.orchestration_audit_events (
-    event_id uuid PRIMARY KEY,
+    event_id uuid NOT NULL,
     tenant_id text NOT NULL,
     workflow_id text NOT NULL,
     workflow_version text NOT NULL,
@@ -37,7 +37,6 @@ CREATE TABLE aegis_authority.orchestration_audit_events (
     idempotency_key text NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 200),
     PRIMARY KEY (tenant_id, workflow_id, workflow_version, sequence),
     UNIQUE (tenant_id, workflow_id, workflow_version, idempotency_key),
-    UNIQUE (event_id),
     FOREIGN KEY (tenant_id, workflow_id, workflow_version)
         REFERENCES aegis_authority.orchestration_audit_streams
             (tenant_id, workflow_id, workflow_version)
