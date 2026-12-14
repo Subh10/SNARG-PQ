@@ -9,6 +9,9 @@ pub mod inventory;
 /// Normalized, evidence-linked cryptographic posture assets.
 pub mod posture;
 
+/// Versioned, provenance-backed post-quantum algorithm standards registry.
+pub mod crypto_registry;
+
 /// Read-only Cargo manifest and lockfile parsing.
 pub mod cargo;
 
