@@ -196,6 +196,19 @@ impl PostgresExecutionRepository {
                 FROM aegis_authority.tool_execution_intents i
                 WHERE i.tenant_id=$1
                   AND (i.status='pending' OR (i.status='leased' AND i.lease_expires_at <= clock_timestamp()))
+                  AND EXISTS (
+                    SELECT 1
+                    FROM aegis_authority.agents a
+                    JOIN aegis_authority.agent_invocation_bindings b
+                      ON b.tenant_id=a.tenant_id AND b.agent_id=a.agent_id AND b.environment=a.environment
+                    WHERE a.tenant_id=i.tenant_id AND a.agent_id=i.agent_id
+                      AND a.status='active'
+                      AND (a.expires_at IS NULL OR a.expires_at > clock_timestamp())
+                      AND b.principal_type='service' AND b.subject_id=$2
+                      AND b.not_before <= clock_timestamp()
+                      AND b.expires_at > clock_timestamp()
+                      AND b.revoked_at IS NULL
+                  )
                 ORDER BY i.created_at
                 LIMIT 1
              ),
