@@ -51,6 +51,9 @@ pub mod connector_dispatch;
 /// Typed payload resolution and connector adapter contracts; no I/O is performed.
 pub mod connector_adapter;
 
+/// Validated ticket-draft connector adapter over an application-owned transport.
+pub mod ticket_draft_adapter;
+
 /// Explicitly opted-in, bounded provider transport boundary for AI review.
 pub mod ai_provider;
 
