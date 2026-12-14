@@ -8,7 +8,7 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 - Schema namespace: `aegis_authority`.
 - Transactional DDL: the migration is wrapped in `BEGIN` / `COMMIT`.
 - Timestamps use `timestamptz`; defaults use database `clock_timestamp()`.
-- Opaque identifiers are supplied by the application. Migration 0009 requires PostgreSQL's `pgcrypto` extension for database-enforced SHA-256 verification of canonical JSONB policy documents; the migration creates it if absent. The migration role must therefore be permitted to install the trusted extension (or an administrator must pre-install it).
+- Opaque identifiers are supplied by the application. Migration 0009 requires PostgreSQL's `pgcrypto` extension for database-enforced SHA-256 verification of canonical JSONB policy documents; the migration creates it in the `public` schema if absent and fails clearly if an existing installation is located elsewhere. The migration role must therefore be permitted to install the trusted extension in `public` (or an administrator must pre-install it there).
 - Budget limits are integer minor units paired with a three-letter currency code. The application must validate currency codes against its supported-currency registry.
 - `resource_scope` and `constraints` are JSONB objects only. The service must validate them against versioned schemas and evaluate them with typed policy code; they must never be converted into SQL or treated as authorization by themselves.
 
