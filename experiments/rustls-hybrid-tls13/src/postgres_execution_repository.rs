@@ -1149,7 +1149,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn concurrent_agent_suspension_waits_for_dispatch_linearization() {
+    async fn concurrent_tool_grant_revocation_waits_for_dispatch_linearization() {
         let Some(pool) = pool().await else { return };
         let (raw_connection, client_der) =
             crate::workload_identity_repository::tests::authenticated_hybrid_peer();
@@ -1255,7 +1255,7 @@ mod tests {
             .expect("claim intent").expect("one claim");
 
         // Hold the intent row so dispatch pauses only after acquiring the
-        // active agent's FOR SHARE lock. A concurrent suspension must wait
+        // active grant's FOR SHARE lock. A concurrent grant revocation must wait
         // until the durable dispatch transition commits.
         let mut intent_blocker = pool.begin().await.expect("begin dispatch intent blocker");
         set_tenant(&mut intent_blocker, &tenant_id).await.expect("set dispatch blocker tenant");
@@ -1280,37 +1280,37 @@ mod tests {
             }
         }).await;
         assert!(dispatch_waiting.is_ok(),
-            "dispatch must reach the intent transition while retaining the active-agent share lock");
+            "dispatch must reach the intent transition while retaining the active-grant share lock");
 
-        let mut suspend = pool.begin().await.expect("begin suspension after dispatch lock");
-        set_tenant(&mut suspend, &tenant_id).await.expect("set suspension tenant");
-        let suspend_pool = pool.clone();
-        let suspend_tenant = tenant_id.clone();
-        let suspend_agent = agent_id.clone();
-        let suspend_task = tokio::spawn(async move {
+        let mut suspend = pool.begin().await.expect("begin grant revocation after dispatch lock");
+        set_tenant(&mut suspend, &tenant_id).await.expect("set grant revocation tenant");
+        let revoke_pool = pool.clone();
+        let revoke_tenant = tenant_id.clone();
+        let revoke_agent = agent_id.clone();
+        let revoke_task = tokio::spawn(async move {
             sqlx::query(
-                "UPDATE aegis_authority.agents SET status='suspended' WHERE tenant_id=$1 AND agent_id=$2 AND status='active'"
-            ).bind(&suspend_tenant).bind(&suspend_agent)
+                "UPDATE aegis_authority.tool_grants SET revoked_at=clock_timestamp() WHERE tenant_id=$1 AND agent_id=$2 AND grant_id=$3 AND revoked_at IS NULL"
+            ).bind(&revoke_tenant).bind(&revoke_agent).bind(&grant_id)
              .execute(&mut *suspend).await?;
             suspend.commit().await
         });
-        let suspension_waiting = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let revocation_waiting = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
                 let waiting: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%UPDATE aegis_authority.agents%')"
-                ).fetch_one(&suspend_pool).await.expect("inspect suspension lock wait");
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%UPDATE aegis_authority.tool_grants%')"
+                ).fetch_one(&revoke_pool).await.expect("inspect grant revocation lock wait");
                 if waiting { break; }
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         }).await;
-        assert!(suspension_waiting.is_ok(),
-            "agent suspension must wait while dispatch holds the agent share lock");
+        assert!(revocation_waiting.is_ok(),
+            "grant revocation must wait while dispatch holds the grant share lock");
 
         intent_blocker.commit().await.expect("release dispatch intent blocker");
         assert!(matches!(gate.await.expect("join dispatch gate"), Ok(true)),
             "dispatch that acquired authority locks first must commit its durable transition");
-        suspend_task.await.expect("join delayed suspension")
-            .expect("suspension commits after dispatch releases agent lock");
+        revoke_task.await.expect("join delayed grant revocation")
+            .expect("grant revocation commits after dispatch releases grant lock");
 
         let mut cleanup = pool.begin().await.expect("begin fixture cleanup");
         set_tenant(&mut cleanup, &tenant_id).await.expect("set cleanup tenant");
