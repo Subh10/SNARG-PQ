@@ -539,6 +539,7 @@ async fn competing_workers_cannot_claim_the_same_execution_twice() {
     // Preserve append-only lease history in the disposable CI database.
     pool.close().await;
 
+}
 
 #[tokio::test]
 async fn claim_and_binding_revocation_obey_commit_order() {
@@ -849,6 +850,4 @@ async fn revoked_grant_blocks_lease_renewal_and_expired_reclaim() {
     );
 
     pool.close().await;
-}
-
 }
