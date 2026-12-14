@@ -83,16 +83,27 @@ impl AiProviderPolicy {
         }
         if self.allowed_model_ids.is_empty()
             || self.allowed_model_ids.iter().any(|model| {
-                model.is_empty() || model.len() > 160
-                    || !model.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-' | b':'))
-                    || !model.contains('/') || model.starts_with('/') || model.ends_with('/') || model.contains("//")
+                model.is_empty()
+                    || model.len() > 160
+                    || !model.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric()
+                            || matches!(byte, b'/' | b'.' | b'_' | b'-' | b':')
+                    })
+                    || !model.contains('/')
+                    || model.starts_with('/')
+                    || model.ends_with('/')
+                    || model.contains("//")
             })
         {
-            return Err(AiProviderError { field: "invalid_model_allowlist" });
+            return Err(AiProviderError {
+                field: "invalid_model_allowlist",
+            });
         }
         for (index, model) in self.allowed_model_ids.iter().enumerate() {
             if self.allowed_model_ids[index + 1..].contains(model) {
-                return Err(AiProviderError { field: "duplicate_model_allowlist_entry" });
+                return Err(AiProviderError {
+                    field: "duplicate_model_allowlist_entry",
+                });
             }
         }
         if self.timeout_ms == 0 || self.timeout_ms > MAX_PROVIDER_TIMEOUT_MS {
@@ -120,7 +131,9 @@ pub trait AiReviewProvider {
     fn provider_id(&self) -> &'static str;
 
     /// Exact model identifier selected by the adapter. Unknown identity is denied.
-    fn model_id(&self) -> Option<&str> { None }
+    fn model_id(&self) -> Option<&str> {
+        None
+    }
 
     fn complete(
         &self,
@@ -189,9 +202,17 @@ pub fn review_with_provider<P: AiReviewProvider>(
             field: "provider_not_allowlisted",
         });
     }
-    let model_id = provider.model_id().ok_or(AiProviderError { field: "model_identity_required" })?;
-    if !policy.allowed_model_ids.iter().any(|allowed| allowed == model_id) {
-        return Err(AiProviderError { field: "model_not_allowlisted" });
+    let model_id = provider.model_id().ok_or(AiProviderError {
+        field: "model_identity_required",
+    })?;
+    if !policy
+        .allowed_model_ids
+        .iter()
+        .any(|allowed| allowed == model_id)
+    {
+        return Err(AiProviderError {
+            field: "model_not_allowlisted",
+        });
     }
     let request = prepare_request(context, consent, limits)?;
     let response = provider
@@ -266,7 +287,9 @@ mod tests {
         fn provider_id(&self) -> &'static str {
             "test-provider"
         }
-        fn model_id(&self) -> Option<&str> { Some("test/model-v1") }
+        fn model_id(&self) -> Option<&str> {
+            Some("test/model-v1")
+        }
 
         fn complete(
             &self,
@@ -420,7 +443,9 @@ mod tests {
     fn model_must_be_exactly_allowlisted_before_transport() {
         let observation = observation();
         let context = build_review_context(&observation);
-        let provider = FakeProvider { response: draft_bytes() };
+        let provider = FakeProvider {
+            response: draft_bytes(),
+        };
         let denied = AiProviderPolicy {
             allowed_provider_ids: vec!["test-provider".into()],
             allowed_model_ids: vec!["another/model".into()],
@@ -434,7 +459,9 @@ mod tests {
                 consent(),
                 AiProviderLimits::default(),
                 &denied,
-            ).unwrap_err().field,
+            )
+            .unwrap_err()
+            .field,
             "model_not_allowlisted"
         );
     }
@@ -446,13 +473,19 @@ mod tests {
             allowed_model_ids: vec!["provider/*".into()],
             timeout_ms: 5_000,
         };
-        assert_eq!(wildcard.validate().unwrap_err().field, "invalid_model_allowlist");
+        assert_eq!(
+            wildcard.validate().unwrap_err().field,
+            "invalid_model_allowlist"
+        );
         let duplicate = AiProviderPolicy {
             allowed_provider_ids: vec!["provider-a".into()],
             allowed_model_ids: vec!["provider/model".into(), "provider/model".into()],
             timeout_ms: 5_000,
         };
-        assert_eq!(duplicate.validate().unwrap_err().field, "duplicate_model_allowlist_entry");
+        assert_eq!(
+            duplicate.validate().unwrap_err().field,
+            "duplicate_model_allowlist_entry"
+        );
     }
 
     #[test]
