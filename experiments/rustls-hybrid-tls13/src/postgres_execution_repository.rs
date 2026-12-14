@@ -3114,6 +3114,64 @@ mod tests {
         assert_eq!(claim.lease_owner, worker_principal.subject_id);
         assert!(repo.renew_lease(&worker_principal, &claim, 45).await.expect("renew active lease"));
 
+        // Renewal must serialize with a concurrent binding revocation. Hold
+        // the revocation row lock, prove renewal waits on that authority row,
+        // then commit revocation and verify renewal cannot extend the lease.
+        let mut lease_before_race_tx = pool.begin().await.expect("read lease before renewal/revocation race");
+        set_tenant(&mut lease_before_race_tx, &tenant).await.expect("set pre-race lease tenant");
+        let lease_expiry_before_race: f64 = sqlx::query_scalar(
+            "SELECT extract(epoch FROM lease_expires_at)::float8 FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2"
+        ).bind(&tenant).bind(claim.execution_id)
+         .fetch_one(&mut *lease_before_race_tx).await.expect("read pre-race lease expiry");
+        lease_before_race_tx.commit().await.expect("commit pre-race lease read");
+
+        let mut renewal_race_revoke = pool.begin().await.expect("begin renewal/revocation race");
+        set_tenant(&mut renewal_race_revoke, &tenant).await.expect("set renewal/revocation tenant");
+        sqlx::query(
+            "UPDATE aegis_authority.agent_invocation_bindings
+             SET revoked_at=clock_timestamp()
+             WHERE tenant_id=$1 AND agent_id=$2 AND principal_type='service'
+               AND subject_id=$3 AND environment='test' AND revoked_at IS NULL"
+        ).bind(&tenant).bind(&agent).bind(&worker_principal.subject_id)
+         .execute(&mut *renewal_race_revoke).await.expect("stage renewal-race binding revocation");
+
+        let renewal_pool = pool.clone();
+        let renewal_principal = worker_principal.clone();
+        let renewal_claim = claim.clone();
+        let renewal_task = tokio::spawn(async move {
+            PostgresExecutionRepository::new(renewal_pool)
+                .renew_lease(&renewal_principal, &renewal_claim, 45).await
+        });
+        let renewal_waiting = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (
+                        SELECT 1 FROM pg_stat_activity
+                        WHERE wait_event_type='Lock'
+                          AND query LIKE '%agent_invocation_bindings%'
+                    )"
+                ).fetch_one(&pool).await.expect("inspect renewal lock wait");
+                if waiting { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await;
+        assert!(renewal_waiting.is_ok(),
+            "lease renewal must wait for an in-flight invocation-binding revocation");
+        renewal_race_revoke.commit().await.expect("commit renewal-race binding revocation");
+        assert!(!renewal_task.await.expect("join renewal task")
+            .expect("renewal after revocation"),
+            "renewal must reject the binding after concurrent revocation commits");
+
+        let mut lease_after_race_tx = pool.begin().await.expect("read lease after renewal/revocation race");
+        set_tenant(&mut lease_after_race_tx, &tenant).await.expect("set post-race lease tenant");
+        let lease_expiry_after_race: f64 = sqlx::query_scalar(
+            "SELECT extract(epoch FROM lease_expires_at)::float8 FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2"
+        ).bind(&tenant).bind(claim.execution_id)
+         .fetch_one(&mut *lease_after_race_tx).await.expect("read post-race lease expiry");
+        lease_after_race_tx.commit().await.expect("commit post-race lease read");
+        assert_eq!(lease_expiry_after_race, lease_expiry_before_race,
+            "denied renewal must leave the lease expiry unchanged");
+
         // A revoked worker binding must not keep extending an otherwise live lease.
         let mut revoke_worker_tx = pool.begin().await.expect("begin worker-binding revocation");
         set_tenant(&mut revoke_worker_tx, &tenant).await.expect("set worker-binding tenant");
