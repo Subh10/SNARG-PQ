@@ -632,60 +632,27 @@ async fn claim_and_binding_revocation_obey_commit_order() {
     .await
     .expect("stage concurrent binding revocation");
 
-    let repository_for_claim = PostgresExecutionRepository::new(pool.clone());
-    let principal = claim_first.principal.clone();
-    let claim_task = tokio::spawn(async move {
-        repository_for_claim.claim_one(&principal, 60).await
-    });
-
-    let blocked_on_binding = tokio::time::timeout(
+    // claim_one is a reservation operation: its eligibility snapshot may
+    // precede an uncommitted revocation. It must complete without treating the
+    // lease as dispatch authority; renewal revalidates the committed binding.
+    let claimed = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        async {
-            loop {
-                if claim_task.is_finished() {
-                    break false;
-                }
-                let waiting: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (
-                       SELECT 1 FROM pg_stat_activity
-                       WHERE wait_event_type='Lock'
-                         AND query LIKE '%agent_invocation_bindings%'
-                     )",
-                )
-                .fetch_one(&pool)
-                .await
-                .expect("inspect claim/revocation lock wait");
-                if waiting {
-                    break true;
-                }
-                tokio::task::yield_now().await;
-            }
-        },
+        PostgresExecutionRepository::new(pool.clone())
+            .claim_one(&claim_first.principal, 60),
     )
     .await
-    .expect("claim must either finish or expose its authority-row lock wait");
+    .expect("claim should complete while revocation is still uncommitted")
+    .expect("claim query before revocation commit")
+    .expect("claim may reserve before revocation commits");
 
-    if blocked_on_binding {
-        revoke.commit().await.expect("commit revocation before blocked claim");
-        assert!(
-            claim_task.await.expect("join blocked claim")
-                .expect("claim query after revocation")
-                .is_none(),
-            "claim waiting behind committed revocation must be denied"
-        );
-    } else {
-        let claimed = claim_task.await.expect("join claim that serialized first")
-            .expect("claim query before revocation commit")
-            .expect("claim may reserve before revocation commits");
-        revoke.commit().await.expect("commit revocation after claim");
-        assert!(
-            !PostgresExecutionRepository::new(pool.clone())
-                .renew_lease(&claim_first.principal, &claimed, 60)
-                .await
-                .expect("revalidate claim after binding revocation"),
-            "a lease claimed before revocation must not renew after revocation commits"
-        );
-    }
+    revoke.commit().await.expect("commit revocation after claim");
+    assert!(
+        !PostgresExecutionRepository::new(pool.clone())
+            .renew_lease(&claim_first.principal, &claimed, 60)
+            .await
+            .expect("revalidate claim after binding revocation"),
+        "a lease claimed before revocation must not renew after revocation commits"
+    );
 
     pool.close().await;
 }
