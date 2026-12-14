@@ -114,9 +114,7 @@ pub enum OrchestrationError {
 }
 
 /// Validate a workflow before it is displayed, exported or recorded.
-pub fn validate_security_workflow(
-    workflow: &SecurityWorkflow,
-) -> Result<(), OrchestrationError> {
+pub fn validate_security_workflow(workflow: &SecurityWorkflow) -> Result<(), OrchestrationError> {
     if workflow.id.trim().is_empty() {
         return Err(OrchestrationError::EmptyWorkflowId);
     }
@@ -182,7 +180,11 @@ pub fn validate_orchestration_audit_event(
     if event.idempotency_key.trim().is_empty() {
         return Err(OrchestrationError::EmptyIdempotencyKey);
     }
-    if event.step_id.as_ref().is_some_and(|step_id| step_id.trim().is_empty()) {
+    if event
+        .step_id
+        .as_ref()
+        .is_some_and(|step_id| step_id.trim().is_empty())
+    {
         return Err(OrchestrationError::EmptyAuditIdentity);
     }
     Ok(())
