@@ -501,7 +501,7 @@ async fn competing_workers_cannot_claim_the_same_execution_twice() {
     assert_eq!(winner.execution_id, fixture.execution);
     assert_eq!(winner.fencing_token, fixture.claim.fencing_token + 1);
     assert!(
-        winner.lease_owner == fixture.principal.subject_id
+        winner.lease_owner == fixture.claim.lease_owner
             || winner.lease_owner == second_subject,
         "the lease owner must be one of the two authenticated contenders"
     );
