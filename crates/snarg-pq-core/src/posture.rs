@@ -60,11 +60,9 @@ impl CryptographicAsset {
     pub fn from_inventory_finding(
         finding: &InventoryFinding,
     ) -> Result<Self, PostureValidationError> {
-        finding
-            .validate()
-            .map_err(|_| PostureValidationError {
-                field: "inventory_finding",
-            })?;
+        finding.validate().map_err(|_| PostureValidationError {
+            field: "inventory_finding",
+        })?;
         let mut asset = Self {
             asset_id: String::new(),
             kind: AssetKind::Dependency,
@@ -89,12 +87,11 @@ impl CryptographicAsset {
             "snarg:asset:v1:{}:{}:{}",
             self.kind.as_str(),
             hex(self.canonical_id.as_bytes()),
-            hex(
-                self.evidence
-                    .first()
-                    .map(|evidence| evidence.path.as_bytes())
-                    .unwrap_or_default()
-            )
+            hex(self
+                .evidence
+                .first()
+                .map(|evidence| evidence.path.as_bytes())
+                .unwrap_or_default())
         )
     }
 
@@ -178,7 +175,9 @@ fn validate_path(path: &str) -> Result<(), PostureValidationError> {
     let invalid = path.trim().is_empty()
         || path.starts_with('/')
         || path.contains('\\')
-        || path.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+        || path
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
         || path.as_bytes().get(1) == Some(&b':');
     if invalid {
         return Err(PostureValidationError {
@@ -249,8 +248,7 @@ mod tests {
     fn asset_id_is_stable_and_path_sensitive() {
         let a = CryptographicAsset::from_inventory_finding(&finding("Cargo.lock")).unwrap();
         let b = CryptographicAsset::from_inventory_finding(&finding("Cargo.lock")).unwrap();
-        let c =
-            CryptographicAsset::from_inventory_finding(&finding("vendor/Cargo.lock")).unwrap();
+        let c = CryptographicAsset::from_inventory_finding(&finding("vendor/Cargo.lock")).unwrap();
         assert_eq!(a.asset_id, b.asset_id);
         assert_ne!(a.asset_id, c.asset_id);
     }
@@ -267,11 +265,21 @@ mod tests {
 
     #[test]
     fn rejects_non_normalized_and_windows_paths() {
-        for path in [".", "src/./lib.rs", "C:/repo/Cargo.lock", "src\\lib.rs", "src//lib.rs"] {
+        for path in [
+            ".",
+            "src/./lib.rs",
+            "C:/repo/Cargo.lock",
+            "src\\lib.rs",
+            "src//lib.rs",
+        ] {
             let mut asset =
                 CryptographicAsset::from_inventory_finding(&finding("Cargo.lock")).unwrap();
             asset.evidence[0].path = path.into();
-            assert_eq!(asset.validate().unwrap_err().field, "evidence_path", "{path}");
+            assert_eq!(
+                asset.validate().unwrap_err().field,
+                "evidence_path",
+                "{path}"
+            );
         }
     }
 
