@@ -6,6 +6,9 @@
 /// Evidence-oriented inventory model shared by discovery tools.
 pub mod inventory;
 
+/// Normalized, evidence-linked cryptographic posture assets.
+pub mod posture;
+
 /// Read-only Cargo manifest and lockfile parsing.
 pub mod cargo;
 
