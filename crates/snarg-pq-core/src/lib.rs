@@ -48,6 +48,9 @@ pub mod connector_authorization;
 /// Tenant-scoped, approval-bound metadata-only connector dispatch intents.
 pub mod connector_dispatch;
 
+/// Typed payload resolution and connector adapter contracts; no I/O is performed.
+pub mod connector_adapter;
+
 /// Explicitly opted-in, bounded provider transport boundary for AI review.
 pub mod ai_provider;
 
