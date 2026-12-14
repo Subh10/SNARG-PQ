@@ -3,8 +3,11 @@
 //! Cryptographic functionality is feature-gated and remains under evaluation.
 //! Do not treat this scaffold as a production-approved cryptographic service.
 
-/// Evidence-oriented inventory model shared by discovery tools.
+/// Evidence-oriented inventory model shared by local and CI discovery tools.
 pub mod inventory;
+
+/// Canonical cryptographic assets, provenance, and explicit relationships.
+pub mod crypto_asset;
 
 /// Read-only Cargo manifest and lockfile parsing.
 pub mod cargo;
@@ -42,9 +45,8 @@ pub mod ml_kem_kdf;
 
 /// Feature-gated AES-256-GCM-SIV authenticated-encryption API.
 ///
-/// Enable with ml-kem-aead. This primitive does not provide peer
-/// authentication, replay protection, protocol framing, or a complete
-/// secure-messaging protocol.
+/// This primitive does not provide peer authentication, replay protection,
+/// protocol framing, or a complete secure-messaging protocol.
 #[cfg(feature = "ml-kem-aead")]
 pub mod ml_kem_aead;
 
