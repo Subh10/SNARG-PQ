@@ -1,10 +1,10 @@
 [package]
-name = "aegis-pq-core"
+name = "snarg-pq-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Developer-facing foundations for the AEGIS-PQ platform"
+description = "Developer-facing foundations for the SNARG-PQ platform"
 
 [lib]
 path = "src/lib.rs"
