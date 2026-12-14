@@ -108,9 +108,7 @@ pub fn build_dry_run_playbook(
 }
 
 /// Validate the safety invariants of a proposed playbook before display/export.
-pub fn validate_dry_run_playbook(
-    playbook: &DryRunSecurityPlaybook,
-) -> Result<(), PlaybookError> {
+pub fn validate_dry_run_playbook(playbook: &DryRunSecurityPlaybook) -> Result<(), PlaybookError> {
     if playbook.source_finding_id.trim().is_empty() {
         return Err(PlaybookError::EmptyFindingId);
     }
