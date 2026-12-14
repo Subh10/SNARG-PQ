@@ -302,26 +302,27 @@ impl PostgresExecutionRepository {
 
         // Read immutable intent attributes to discover the authorization rows.
         // The intent is locked and rechecked after registry/authority locks.
-        let intent: Option<(String, String, String, String, String, i64, String)> =
+        let intent: Option<(String, String, String, String, String, i64, String, String)> =
             sqlx::query_as(
-                "SELECT agent_id,grant_id,principal_type,principal_subject_id,operation_id,grant_version,COALESCE(intent->>'resource','') FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2"
+                "SELECT agent_id,grant_id,principal_type,principal_subject_id,operation_id,grant_version,COALESCE(intent->>'resource',''),COALESCE(intent->>'model_artifact_id','') FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2"
             )
             .bind(tenant_id)
             .bind(claim.execution_id)
             .fetch_optional(&mut *tx)
             .await?;
-        let Some((agent_id, grant_id, principal_type, subject_id, operation_id, grant_version, resource_id)) = intent else {
+        let Some((agent_id, grant_id, principal_type, subject_id, operation_id, grant_version, resource_id, model_artifact_id)) = intent else {
             tx.rollback().await?;
             return Ok(false);
         };
-        if principal_type != "service" || resource_id.is_empty() {
+        if principal_type != "service" || resource_id.is_empty() || model_artifact_id.is_empty() {
             tx.rollback().await?;
             return Ok(false);
         }
 
         // Global lock order: verifier profile -> issuer -> workload -> certificate ->
-        // agent -> invocation binding -> grant -> execution intent. Lifecycle/revocation
-        // writers must use the same order for conflicting updates.
+        // agent -> model-policy identity -> model-policy revision -> model-policy binding ->
+        // invocation binding -> grant -> execution intent. Policy lifecycle updates
+        // serialize against these shared locks before dispatch authorization commits.
         // First discover the immutable relationship, then lock each mutable row
         // explicitly in the documented order. Every locked row is revalidated.
         let registry_keys: Option<(String, String, String)> = sqlx::query_as(
@@ -414,10 +415,39 @@ impl PostgresExecutionRepository {
         ).map_err(|_| IdentityError::InvalidTrustedContext)?;
 
         let agent: Option<String> = sqlx::query_scalar(
-            "SELECT agent_id FROM aegis_authority.agents WHERE tenant_id=$1 AND agent_id=$2 AND environment=$3 AND status='active' AND (expires_at IS NULL OR expires_at > clock_timestamp()) FOR SHARE"
+            "SELECT model_policy_id FROM aegis_authority.agents WHERE tenant_id=$1 AND agent_id=$2 AND environment=$3 AND status='active' AND (expires_at IS NULL OR expires_at > clock_timestamp()) FOR SHARE"
         )
         .bind(tenant_id).bind(&agent_id).bind(expected_environment)
         .fetch_optional(&mut *tx).await?;
+        if agent.is_none() {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+
+        // Require exactly one current binding to the configured policy and an exact
+        // model artifact allow-list match. Shared row locks serialize revocation.
+        let policy_matches: Vec<(String, bool)> = sqlx::query_as(
+            r#"SELECT b.binding_id, (r.policy_document->'allowed_models') ? $5
+             FROM aegis_authority.agent_model_policies p
+             JOIN aegis_authority.agent_model_policy_revisions r
+               ON r.tenant_id=p.tenant_id AND r.policy_id=p.policy_id
+             JOIN aegis_authority.agent_model_policy_bindings b
+               ON b.tenant_id=r.tenant_id AND b.policy_id=r.policy_id
+              AND b.policy_version=r.policy_version
+             WHERE p.tenant_id=$1 AND p.policy_id=$2 AND p.status='active'
+               AND r.status='published' AND b.tenant_id=$1 AND b.agent_id=$3
+               AND b.policy_id=$2 AND b.environment=$4 AND b.status='active'
+               AND b.not_before <= clock_timestamp()
+               AND (b.expires_at IS NULL OR b.expires_at > clock_timestamp())
+             FOR SHARE OF p, r, b"#
+        )
+        .bind(tenant_id).bind(agent.as_ref().expect("agent checked above")).bind(&agent_id)
+        .bind(expected_environment).bind(&model_artifact_id)
+        .fetch_all(&mut *tx).await?;
+        if policy_matches.len() != 1 || !policy_matches[0].1 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
         let binding: Option<String> = sqlx::query_scalar(
             "SELECT binding_id FROM aegis_authority.agent_invocation_bindings WHERE tenant_id=$1 AND agent_id=$2 AND principal_type='service' AND subject_id=$3 AND environment=$4 AND not_before <= clock_timestamp() AND expires_at > clock_timestamp() AND revoked_at IS NULL FOR SHARE"
         )
@@ -437,14 +467,14 @@ impl PostgresExecutionRepository {
 
         // Lock and re-read the intent only after the authority rows, then make
         // the conditional transition under the same transaction snapshot/locks.
-        let current: Option<(String, String, String, String, String, i64, String)> = sqlx::query_as(
-            "SELECT principal_type,principal_subject_id,agent_id,grant_id,operation_id,grant_version,COALESCE(intent->>'resource','') FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2 AND status='leased' AND lease_owner=$3 AND fencing_token=$4 AND lease_expires_at > clock_timestamp() FOR UPDATE"
+        let current: Option<(String, String, String, String, String, i64, String, String)> = sqlx::query_as(
+            "SELECT principal_type,principal_subject_id,agent_id,grant_id,operation_id,grant_version,COALESCE(intent->>'resource',''),COALESCE(intent->>'model_artifact_id','') FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2 AND status='leased' AND lease_owner=$3 AND fencing_token=$4 AND lease_expires_at > clock_timestamp() FOR UPDATE"
         )
         .bind(tenant_id).bind(claim.execution_id)
         .bind(&claim.lease_owner).bind(claim.fencing_token)
         .fetch_optional(&mut *tx).await?;
         let valid_intent = current.as_ref().is_some_and(
-            |(kind, subject, agent, current_grant, current_operation, version, current_resource)| {
+            |(kind, subject, agent, current_grant, current_operation, version, current_resource, current_model_artifact)| {
                 kind == "service"
                     && subject == &principal.subject_id
                     && agent == &agent_id
@@ -452,6 +482,7 @@ impl PostgresExecutionRepository {
                     && current_operation == &operation_id
                     && *version == grant_version
                     && current_resource == &resource_id
+                    && current_model_artifact == &model_artifact_id
             },
         );
         if !valid_intent {
@@ -581,6 +612,21 @@ mod tests {
     async fn pool() -> Option<PgPool> {
         let url = std::env::var("DATABASE_URL").ok()?;
         Some(PgPoolOptions::new().max_connections(5).connect(&url).await.expect("connect disposable PostgreSQL"))
+    }
+
+
+    async fn create_published_model_policy(
+        tx: &mut Transaction<'_, Postgres>, tenant_id: &str, agent_id: &str,
+        policy_id: &str, binding_id: &str, artifact_id: &str, environment: &str,
+    ) {
+        let document = serde_json::json!({"allowed_models":[artifact_id],"tool_capabilities":["inventory.read:list"],"data_egress":"private"});
+        sqlx::query("INSERT INTO aegis_authority.agent_model_policies (tenant_id,policy_id,display_name,owner_subject_id,status) VALUES ($1,$2,'Runtime dispatch test policy','test-owner','active')")
+            .bind(tenant_id).bind(policy_id).execute(&mut **tx).await.expect("insert model policy identity");
+        sqlx::query("INSERT INTO aegis_authority.agent_model_policy_revisions (tenant_id,policy_id,policy_version,schema_version,policy_document,policy_digest,status,created_by,published_by,published_at) VALUES ($1,$2,1,1,$3,public.digest(convert_to($3::jsonb::text,'UTF8'),'sha256'),'published','test-owner','test-approver',clock_timestamp())")
+            .bind(tenant_id).bind(policy_id).bind(&document).execute(&mut **tx).await.expect("publish model policy revision");
+        sqlx::query("INSERT INTO aegis_authority.agent_model_policy_bindings (tenant_id,agent_id,binding_id,policy_id,policy_version,environment,status,not_before,expires_at,created_by) VALUES ($1,$2,$3,$4,1,$5,'active',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour','test-approver')")
+            .bind(tenant_id).bind(agent_id).bind(binding_id).bind(policy_id).bind(environment)
+            .execute(&mut **tx).await.expect("bind published model policy");
     }
 
     // Claims one named fixture intent without allowing an older expired lease
@@ -713,6 +759,10 @@ mod tests {
             "INSERT INTO aegis_authority.agents (tenant_id,agent_id,display_name,purpose,owner_subject_id,agent_type,environment,status,model_policy_id) VALUES ($1,$2,'Atomic dispatch test','Test workload dispatch','owner','service','prod','active','model-policy:test')"
         ).bind(&tenant_id).bind(&agent_id)
          .execute(&mut *fixture).await.expect("insert agent");
+        create_published_model_policy(
+            &mut fixture, &tenant_id, &agent_id, "model-policy:test",
+            &format!("model-binding-{suffix}"), "model-artifact:sha256:test", "prod",
+        ).await;
         sqlx::query(
             "INSERT INTO aegis_authority.agent_invocation_bindings (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by) VALUES ($1,$2,$3,'service',$4,'prod',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour','test')"
         ).bind(&tenant_id).bind(&agent_id).bind(&binding_id).bind(&subject_id)
@@ -732,7 +782,7 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
-            intent: serde_json::json!({"resource":"app:crm"}),
+            intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:test"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
         let claim = repo.claim_one(&principal, 60).await
@@ -866,6 +916,10 @@ mod tests {
             "INSERT INTO aegis_authority.agents (tenant_id,agent_id,display_name,purpose,owner_subject_id,agent_type,environment,status,model_policy_id) VALUES ($1,$2,'Atomic dispatch test','Test workload dispatch','owner','service','prod','active','model-policy:test')"
         ).bind(&tenant_id).bind(&agent_id)
          .execute(&mut *fixture).await.expect("insert agent");
+        create_published_model_policy(
+            &mut fixture, &tenant_id, &agent_id, "model-policy:test",
+            &format!("model-binding-{suffix}"), "model-artifact:sha256:test", "prod",
+        ).await;
         sqlx::query(
             "INSERT INTO aegis_authority.agent_invocation_bindings (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by) VALUES ($1,$2,$3,'service',$4,'prod',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour','test')"
         ).bind(&tenant_id).bind(&agent_id).bind(&binding_id).bind(&subject_id)
@@ -885,7 +939,7 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
-            intent: serde_json::json!({"resource":"app:crm"}),
+            intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:test"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
         let claim = repo.claim_one(&principal, 60).await
@@ -1019,6 +1073,10 @@ mod tests {
             "INSERT INTO aegis_authority.agents (tenant_id,agent_id,display_name,purpose,owner_subject_id,agent_type,environment,status,model_policy_id) VALUES ($1,$2,'Atomic dispatch test','Test workload dispatch','owner','service','prod','active','model-policy:test')"
         ).bind(&tenant_id).bind(&agent_id)
          .execute(&mut *fixture).await.expect("insert agent");
+        create_published_model_policy(
+            &mut fixture, &tenant_id, &agent_id, "model-policy:test",
+            &format!("model-binding-{suffix}"), "model-artifact:sha256:test", "prod",
+        ).await;
         sqlx::query(
             "INSERT INTO aegis_authority.agent_invocation_bindings (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by) VALUES ($1,$2,$3,'service',$4,'prod',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour','test')"
         ).bind(&tenant_id).bind(&agent_id).bind(&binding_id).bind(&subject_id)
@@ -1038,7 +1096,7 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
-            intent: serde_json::json!({"resource":"app:crm"}),
+            intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:test"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
         let claim = repo.claim_one(&principal, 60).await
@@ -1172,6 +1230,10 @@ mod tests {
             "INSERT INTO aegis_authority.agents (tenant_id,agent_id,display_name,purpose,owner_subject_id,agent_type,environment,status,model_policy_id) VALUES ($1,$2,'Atomic dispatch test','Test workload dispatch','owner','service','prod','active','model-policy:test')"
         ).bind(&tenant_id).bind(&agent_id)
          .execute(&mut *fixture).await.expect("insert agent");
+        create_published_model_policy(
+            &mut fixture, &tenant_id, &agent_id, "model-policy:test",
+            &format!("model-binding-{suffix}"), "model-artifact:sha256:test", "prod",
+        ).await;
         sqlx::query(
             "INSERT INTO aegis_authority.agent_invocation_bindings (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by) VALUES ($1,$2,$3,'service',$4,'prod',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour','test')"
         ).bind(&tenant_id).bind(&agent_id).bind(&binding_id).bind(&subject_id)
@@ -1191,7 +1253,7 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
-            intent: serde_json::json!({"resource":"app:crm"}),
+            intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:test"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
         let claim = repo.claim_one(&principal, 60).await
@@ -1325,6 +1387,10 @@ mod tests {
             "INSERT INTO aegis_authority.agents (tenant_id,agent_id,display_name,purpose,owner_subject_id,agent_type,environment,status,model_policy_id,created_at,expires_at) VALUES ($1,$2,'Atomic dispatch test','Test workload dispatch','owner','service','prod','active','model-policy:test',clock_timestamp()-interval '2 hours',clock_timestamp()+interval '1 hour')"
         ).bind(&tenant_id).bind(&agent_id)
          .execute(&mut *fixture).await.expect("insert agent");
+        create_published_model_policy(
+            &mut fixture, &tenant_id, &agent_id, "model-policy:test",
+            &format!("model-binding-{suffix}"), "model-artifact:sha256:test", "prod",
+        ).await;
         sqlx::query(
             "INSERT INTO aegis_authority.agent_invocation_bindings (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by) VALUES ($1,$2,$3,'service',$4,'prod',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour','test')"
         ).bind(&tenant_id).bind(&agent_id).bind(&binding_id).bind(&subject_id)
@@ -1344,7 +1410,7 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
-            intent: serde_json::json!({"resource":"app:crm"}),
+            intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:test"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
         let claim = repo.claim_one(&principal, 60).await
@@ -1479,6 +1545,10 @@ mod tests {
             "INSERT INTO aegis_authority.agents (tenant_id,agent_id,display_name,purpose,owner_subject_id,agent_type,environment,status,model_policy_id,created_at,expires_at) VALUES ($1,$2,'Atomic dispatch test','Test workload dispatch','owner','service','prod','active','model-policy:test',clock_timestamp()-interval '2 hours',clock_timestamp()+interval '1 hour')"
         ).bind(&tenant_id).bind(&agent_id)
          .execute(&mut *fixture).await.expect("insert agent");
+        create_published_model_policy(
+            &mut fixture, &tenant_id, &agent_id, "model-policy:test",
+            &format!("model-binding-{suffix}"), "model-artifact:sha256:test", "prod",
+        ).await;
         sqlx::query(
             "INSERT INTO aegis_authority.agent_invocation_bindings (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by) VALUES ($1,$2,$3,'service',$4,'prod',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour','test')"
         ).bind(&tenant_id).bind(&agent_id).bind(&binding_id).bind(&subject_id)
@@ -1498,7 +1568,7 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
-            intent: serde_json::json!({"resource":"app:crm"}),
+            intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:test"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
         let claim = repo.claim_one(&principal, 60).await
@@ -1633,6 +1703,10 @@ mod tests {
             "INSERT INTO aegis_authority.agents (tenant_id,agent_id,display_name,purpose,owner_subject_id,agent_type,environment,status,model_policy_id) VALUES ($1,$2,'Atomic dispatch test','Test workload dispatch','owner','service','prod','active','model-policy:test')"
         ).bind(&tenant_id).bind(&agent_id)
          .execute(&mut *fixture).await.expect("insert agent");
+        create_published_model_policy(
+            &mut fixture, &tenant_id, &agent_id, "model-policy:test",
+            &format!("model-binding-{suffix}"), "model-artifact:sha256:test", "prod",
+        ).await;
         sqlx::query(
             "INSERT INTO aegis_authority.agent_invocation_bindings (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by) VALUES ($1,$2,$3,'service',$4,'prod',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour','test')"
         ).bind(&tenant_id).bind(&agent_id).bind(&binding_id).bind(&subject_id)
@@ -1652,7 +1726,7 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
-            intent: serde_json::json!({"resource":"app:crm"}),
+            intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:test"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
         let claim = repo.claim_one(&principal, 60).await
@@ -1787,6 +1861,10 @@ mod tests {
             "INSERT INTO aegis_authority.agents (tenant_id,agent_id,display_name,purpose,owner_subject_id,agent_type,environment,status,model_policy_id) VALUES ($1,$2,'Atomic dispatch test','Test workload dispatch','owner','service','prod','active','model-policy:test')"
         ).bind(&tenant_id).bind(&agent_id)
          .execute(&mut *fixture).await.expect("insert agent");
+        create_published_model_policy(
+            &mut fixture, &tenant_id, &agent_id, "model-policy:test",
+            &format!("model-binding-{suffix}"), "model-artifact:sha256:test", "prod",
+        ).await;
         sqlx::query(
             "INSERT INTO aegis_authority.agent_invocation_bindings (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by) VALUES ($1,$2,$3,'service',$4,'prod',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour','test')"
         ).bind(&tenant_id).bind(&agent_id).bind(&binding_id).bind(&subject_id)
@@ -1806,7 +1884,7 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
-            intent: serde_json::json!({"resource":"app:crm"}),
+            intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:test"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
         let claim = repo.claim_one(&principal, 60).await
@@ -1939,6 +2017,10 @@ mod tests {
             "INSERT INTO aegis_authority.agents (tenant_id,agent_id,display_name,purpose,owner_subject_id,agent_type,environment,status,model_policy_id) VALUES ($1,$2,'Atomic dispatch test','Test workload dispatch','owner','service','prod','active','model-policy:test')"
         ).bind(&tenant_id).bind(&agent_id)
          .execute(&mut *fixture).await.expect("insert agent");
+        create_published_model_policy(
+            &mut fixture, &tenant_id, &agent_id, "model-policy:test",
+            &format!("model-binding-{suffix}"), "model-artifact:sha256:test", "prod",
+        ).await;
         sqlx::query(
             "INSERT INTO aegis_authority.agent_invocation_bindings (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by) VALUES ($1,$2,$3,'service',$4,'prod',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour','test')"
         ).bind(&tenant_id).bind(&agent_id).bind(&binding_id).bind(&subject_id)
@@ -1958,7 +2040,7 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
-            intent: serde_json::json!({"resource":"app:crm"}),
+            intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:test"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
         let claim = repo.claim_one(&principal, 60).await
@@ -2091,6 +2173,10 @@ mod tests {
             "INSERT INTO aegis_authority.agents (tenant_id,agent_id,display_name,purpose,owner_subject_id,agent_type,environment,status,model_policy_id) VALUES ($1,$2,'Atomic dispatch test','Test workload dispatch','owner','service','prod','active','model-policy:test')"
         ).bind(&tenant_id).bind(&agent_id)
          .execute(&mut *fixture).await.expect("insert agent");
+        create_published_model_policy(
+            &mut fixture, &tenant_id, &agent_id, "model-policy:test",
+            &format!("model-binding-{suffix}"), "model-artifact:sha256:test", "prod",
+        ).await;
         sqlx::query(
             "INSERT INTO aegis_authority.agent_invocation_bindings (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by) VALUES ($1,$2,$3,'service',$4,'prod',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour','test')"
         ).bind(&tenant_id).bind(&agent_id).bind(&binding_id).bind(&subject_id)
@@ -2110,7 +2196,7 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
-            intent: serde_json::json!({"resource":"app:crm"}),
+            intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:test"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
         let claim = repo.claim_one(&principal, 60).await
@@ -2276,6 +2362,10 @@ mod tests {
             "INSERT INTO aegis_authority.agents (tenant_id,agent_id,display_name,purpose,owner_subject_id,agent_type,environment,status,model_policy_id) VALUES ($1,$2,'Atomic dispatch test','Test workload dispatch','owner','service','prod','active','model-policy:test')"
         ).bind(&tenant_id).bind(&agent_id)
          .execute(&mut *fixture).await.expect("insert agent");
+        create_published_model_policy(
+            &mut fixture, &tenant_id, &agent_id, "model-policy:test",
+            &format!("model-binding-{suffix}"), "model-artifact:sha256:test", "prod",
+        ).await;
         sqlx::query(
             "INSERT INTO aegis_authority.agent_invocation_bindings (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by) VALUES ($1,$2,$3,'service',$4,'prod',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour','test')"
         ).bind(&tenant_id).bind(&agent_id).bind(&binding_id).bind(&subject_id)
@@ -2295,7 +2385,7 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
-            intent: serde_json::json!({"resource":"app:crm"}),
+            intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:test"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
         let claim = repo.claim_one(&principal, 60).await
@@ -2462,6 +2552,10 @@ mod tests {
             "INSERT INTO aegis_authority.agents (tenant_id,agent_id,display_name,purpose,owner_subject_id,agent_type,environment,status,model_policy_id) VALUES ($1,$2,'Atomic dispatch test','Test workload dispatch','owner','service','prod','active','model-policy:test')"
         ).bind(&tenant_id).bind(&agent_id)
          .execute(&mut *fixture).await.expect("insert agent");
+        create_published_model_policy(
+            &mut fixture, &tenant_id, &agent_id, "model-policy:test",
+            &format!("model-binding-{suffix}"), "model-artifact:sha256:test", "prod",
+        ).await;
         sqlx::query(
             "INSERT INTO aegis_authority.agent_invocation_bindings (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by) VALUES ($1,$2,$3,'service',$4,'prod',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour','test')"
         ).bind(&tenant_id).bind(&agent_id).bind(&binding_id).bind(&subject_id)
@@ -2481,7 +2575,7 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
-            intent: serde_json::json!({"resource":"app:crm"}),
+            intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:test"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
         let claim = repo.claim_one(&principal, 60).await
@@ -2615,6 +2709,10 @@ mod tests {
             "INSERT INTO aegis_authority.agents (tenant_id,agent_id,display_name,purpose,owner_subject_id,agent_type,environment,status,model_policy_id) VALUES ($1,$2,'Atomic dispatch test','Test workload dispatch','owner','service','prod','active','model-policy:test')"
         ).bind(&tenant_id).bind(&agent_id)
          .execute(&mut *fixture).await.expect("insert agent");
+        create_published_model_policy(
+            &mut fixture, &tenant_id, &agent_id, "model-policy:test",
+            &format!("model-binding-{suffix}"), "model-artifact:sha256:test", "prod",
+        ).await;
         sqlx::query(
             "INSERT INTO aegis_authority.agent_invocation_bindings (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by) VALUES ($1,$2,$3,'service',$4,'prod',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour','test')"
         ).bind(&tenant_id).bind(&agent_id).bind(&binding_id).bind(&subject_id)
@@ -2634,7 +2732,7 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
-            intent: serde_json::json!({"resource":"app:crm"}),
+            intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:test"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
         let claim = repo.claim_one(&principal, 60).await
@@ -2768,6 +2866,10 @@ mod tests {
             "INSERT INTO aegis_authority.agents (tenant_id,agent_id,display_name,purpose,owner_subject_id,agent_type,environment,status,model_policy_id) VALUES ($1,$2,'Atomic dispatch test','Test workload dispatch','owner','service','prod','active','model-policy:test')"
         ).bind(&tenant_id).bind(&agent_id)
          .execute(&mut *fixture).await.expect("insert agent");
+        create_published_model_policy(
+            &mut fixture, &tenant_id, &agent_id, "model-policy:test",
+            &format!("model-binding-{suffix}"), "model-artifact:sha256:test", "prod",
+        ).await;
         sqlx::query(
             "INSERT INTO aegis_authority.agent_invocation_bindings (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by) VALUES ($1,$2,$3,'service',$4,'prod',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour','test')"
         ).bind(&tenant_id).bind(&agent_id).bind(&binding_id).bind(&subject_id)
@@ -2787,7 +2889,7 @@ mod tests {
             resource_id: "app:crm".into(),
             idempotency_key: format!("atomic-gate-{suffix}"),
             request_digest: [9u8; 32],
-            intent: serde_json::json!({"resource":"app:crm"}),
+            intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:test"}),
         };
         let created = repo.create_intent(&principal, &intent).await.expect("create service intent");
         let claim = repo.claim_one(&principal, 60).await
@@ -3016,7 +3118,7 @@ mod tests {
         let request = NewExecutionIntent {
             agent_id: agent.clone(), grant_id: grant, operation_id: "list".into(),
             resource_id: "app:crm".into(), idempotency_key: format!("idem-key-{suffix}"),
-            request_digest: [7u8; 32], intent: serde_json::json!({"resource":"app:crm"}),
+            request_digest: [7u8; 32], intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:test"}),
         };
         let first = repo.create_intent(&principal, &request).await.expect("create intent");
         assert!(!first.already_existed);
@@ -3286,6 +3388,10 @@ mod tests {
              VALUES ($1,$2,'E2E workload agent','Authenticated workload dispatch test','owner','service','prod','active','model-policy:e2e')"
         ).bind(&tenant_id).bind(&agent_id)
         .execute(&mut *fixture).await.expect("register service agent");
+        create_published_model_policy(
+            &mut fixture, &tenant_id, &agent_id, "model-policy:e2e",
+            "model-binding:e2e", "model-artifact:sha256:e2e", "prod",
+        ).await;
         sqlx::query(
             "INSERT INTO aegis_authority.agent_invocation_bindings
              (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by)
@@ -3385,6 +3491,10 @@ mod tests {
              VALUES ($1,$2,'Tenant B E2E agent','Cross-tenant dispatch isolation','owner-b','service','prod','active','model-policy:e2e-b')"
         ).bind(&tenant_b).bind(&tenant_b_agent)
          .execute(&mut *tenant_b_fixture).await.expect("register tenant-B agent");
+        create_published_model_policy(
+            &mut tenant_b_fixture, &tenant_b, &tenant_b_agent, "model-policy:e2e-b",
+            "model-binding:e2e-b", "model-artifact:sha256:e2e-b", "prod",
+        ).await;
         sqlx::query(
             "INSERT INTO aegis_authority.agent_invocation_bindings
              (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by)
@@ -3415,7 +3525,7 @@ mod tests {
                 resource_id: "app:tenant-b-crm".into(),
                 idempotency_key: format!("e2e-cross-tenant-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-cross-tenant-request-{suffix}").as_bytes()).into(),
-                intent: serde_json::json!({"resource":"app:tenant-b-crm"}),
+                intent: serde_json::json!({"resource":"app:tenant-b-crm","model_artifact_id":"model-artifact:sha256:e2e-b"}),
             },
         ).await.expect("create tenant-B authorized execution");
         let tenant_b_claim = repository.claim_one(
@@ -3486,7 +3596,7 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-stale-fencing-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-stale-fencing-request-{suffix}").as_bytes()).into(),
-                intent: serde_json::json!({"resource":"app:crm"}),
+                intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:e2e"}),
             },
         ).await.expect("create stale-fencing execution");
         let stale_claim = claim_specific_for_test(
@@ -3566,7 +3676,7 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-resource-scope-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-resource-scope-request-{suffix}").as_bytes()).into(),
-                intent: serde_json::json!({"resource":"app:crm"}),
+                intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:e2e"}),
             },
         ).await.expect("create in-scope resource execution");
         let resource_scope_claim = claim_specific_for_test(
@@ -3611,6 +3721,34 @@ mod tests {
             ).await.expect("in-scope resource should pass dispatch gate"),
             "the exact resource authorized by the grant should pass the durable dispatch gate"
         );
+
+        // An otherwise authorized workload cannot dispatch an artifact absent
+        // from the exact published revision's allowed_models list.
+        let disallowed_model_intent = repository.create_intent(
+            &principal,
+            &NewExecutionIntent {
+                agent_id: agent_id.clone(), grant_id: grant_id.clone(),
+                operation_id: "list".into(), resource_id: "app:crm".into(),
+                idempotency_key: format!("e2e-disallowed-model-{suffix}"),
+                request_digest: Sha256::digest(format!("e2e-disallowed-model-request-{suffix}").as_bytes()).into(),
+                intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:unapproved"}),
+            },
+        ).await.expect("create intent with disallowed model artifact");
+        let disallowed_model_claim = claim_specific_for_test(
+            &pool, &tenant_id, disallowed_model_intent.execution_id, "e2e-worker-disallowed-model",
+        ).await;
+        assert!(
+            !repository.begin_dispatch_with_authenticated_workload(
+                &authenticated_connection, &disallowed_model_claim,
+            ).await.expect("unapproved model artifact must deny dispatch"),
+            "dispatch must fail closed when the exact model artifact is not allow-listed"
+        );
+        let disallowed_model_status: String = sqlx::query_scalar(
+            "SELECT status FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2"
+        ).bind(&tenant_id).bind(disallowed_model_intent.execution_id)
+         .fetch_one(&pool).await.expect("read disallowed-model execution state");
+        assert_eq!(disallowed_model_status, "leased");
+
         // Positive control stops at the dispatching state; no provider transport is invoked.
         let created = repository.create_intent(
             &principal,
@@ -3621,7 +3759,7 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-idempotency-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-request-{suffix}").as_bytes()).into(),
-                intent: serde_json::json!({"resource":"app:crm"}),
+                intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:e2e"}),
             },
         ).await.expect("create authorized execution intent");
         let claim = repository.claim_one(&principal, 60).await
@@ -3721,7 +3859,7 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-unregistered-idempotency-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-unregistered-request-{suffix}").as_bytes()).into(),
-                intent: serde_json::json!({"resource":"app:crm"}),
+                intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:e2e"}),
             },
         ).await.expect("create intent for unregistered workload");
         let unknown_claim = repository.claim_one(&principal, 60).await
@@ -3749,7 +3887,7 @@ mod tests {
                 operation_id: "list".into(), resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-expired-lease-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-expired-lease-request-{suffix}").as_bytes()).into(),
-                intent: serde_json::json!({"resource":"app:crm"}),
+                intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:e2e"}),
             },
         ).await.expect("create intent for expired-lease test");
         let expired_lease_claim = repository.claim_one(
@@ -3877,7 +4015,7 @@ mod tests {
                 operation_id: "list".into(), resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-revoked-profile-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-revoked-profile-request-{suffix}").as_bytes()).into(),
-                intent: serde_json::json!({"resource":"app:crm"}),
+                intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:e2e"}),
             },
         ).await.expect("create intent for revoked verifier-profile test");
         let profile_revoked_claim = claim_specific_for_test(
@@ -3913,7 +4051,7 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-expired-registration-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-expired-registration-request-{suffix}").as_bytes()).into(),
-                intent: serde_json::json!({"resource":"app:crm"}),
+                intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:e2e"}),
             },
         ).await.expect("create intent before workload registration expiry");
         let expired_registration_claim = claim_specific_for_test(
@@ -3965,7 +4103,7 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-environment-mismatch-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-environment-mismatch-request-{suffix}").as_bytes()).into(),
-                intent: serde_json::json!({"resource":"app:crm"}),
+                intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:e2e"}),
             },
         ).await.expect("create intent before invocation environment mismatch");
         let environment_mismatch_claim = claim_specific_for_test(
@@ -4028,7 +4166,7 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-revoked-issuer-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-revoked-issuer-request-{suffix}").as_bytes()).into(),
-                intent: serde_json::json!({"resource":"app:crm"}),
+                intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:e2e"}),
             },
         ).await.expect("create intent for revoked issuer test");
         let issuer_revoked_claim = claim_specific_for_test(
@@ -4082,7 +4220,7 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-revoked-certificate-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-revoked-certificate-request-{suffix}").as_bytes()).into(),
-                intent: serde_json::json!({"resource":"app:crm"}),
+                intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:e2e"}),
             },
         ).await.expect("create intent for revoked certificate test");
         let revoked_claim = claim_specific_for_test(
@@ -4115,7 +4253,7 @@ mod tests {
                 resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-revoked-grant-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-revoked-grant-request-{suffix}").as_bytes()).into(),
-                intent: serde_json::json!({"resource":"app:crm"}),
+                intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:e2e"}),
             },
         ).await.expect("create intent for revoked-grant test");
         let revoked_grant_claim = claim_specific_for_test(
@@ -4159,7 +4297,7 @@ mod tests {
                 operation_id: "list".into(), resource_id: "app:crm".into(),
                 idempotency_key: format!("e2e-revoked-binding-{suffix}"),
                 request_digest: Sha256::digest(format!("e2e-revoked-binding-request-{suffix}").as_bytes()).into(),
-                intent: serde_json::json!({"resource":"app:crm"}),
+                intent: serde_json::json!({"resource":"app:crm","model_artifact_id":"model-artifact:sha256:e2e"}),
             },
         ).await.expect("create intent for revoked-binding test");
         let revoked_binding_claim = claim_specific_for_test(
