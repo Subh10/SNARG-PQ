@@ -3187,17 +3187,17 @@ mod tests {
          .bind(Utc::now()+Duration::hours(1))
          .execute(&mut *restore_after_race).await.expect("restore worker binding after race");
         restore_after_race.commit().await.expect("commit post-race worker binding");
-        let restored_race_claim = repo.claim_one(&worker_principal, 30).await
-            .expect("claim pending intent after restoring binding")
-            .expect("restored binding makes the pending race intent claimable");
-        assert_eq!(restored_race_claim.execution_id, race_execution.execution_id,
-            "revocation-denied intent remains pending and can be claimed after a fresh binding is granted");
         assert_eq!(race_execution.execution_id,
             sqlx::query_scalar::<_, Uuid>(
                 "SELECT execution_id FROM aegis_authority.tool_execution_intents
                  WHERE tenant_id=$1 AND execution_id=$2 AND status='pending'"
             ).bind(&tenant).bind(race_execution.execution_id)
              .fetch_one(&pool).await.expect("race intent remains pending"));
+        let restored_race_claim = repo.claim_one(&worker_principal, 30).await
+            .expect("claim pending intent after restoring binding")
+            .expect("restored binding makes the pending race intent claimable");
+        assert_eq!(restored_race_claim.execution_id, race_execution.execution_id,
+            "revocation-denied intent remains claimable after a fresh binding is granted");
 
         let other_worker = VerifiedExecutionPrincipal::from_verified_context(
             tenant.clone(), "service".into(), "service:other-worker".into(),
