@@ -32,6 +32,10 @@ pub mod ai_provider;
 #[cfg(feature = "ai-provider-secrets")]
 pub mod ai_provider_secrets;
 
+// HTTPS-only provider adapter boundary; requires explicit secret handling.
+#[cfg(feature = "ai-provider-secrets")]
+pub mod ai_provider_https;
+
 /// Read-only Cargo manifest and lockfile parsing.
 pub mod cargo;
 
