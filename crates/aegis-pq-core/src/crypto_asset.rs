@@ -298,19 +298,19 @@ impl CryptoInventory {
             evidence
                 .entry(evidence_id.clone())
                 .or_insert(EvidenceProvenance {
-                evidence_id: evidence_id.clone(),
-                source_kind,
-                source_uri: f.evidence_path,
-                locator: None,
-                observed_at: None,
-                collector: collector.into(),
-                collector_version: collector_version.into(),
-                limitations: vec![
-                    "Package or source evidence does not establish runtime use.".into(),
-                    "Classification is not an algorithm configuration or quantum-safety verdict."
-                        .into(),
-                ],
-            });
+                    evidence_id: evidence_id.clone(),
+                    source_kind,
+                    source_uri: f.evidence_path,
+                    locator: None,
+                    observed_at: None,
+                    collector: collector.into(),
+                    collector_version: collector_version.into(),
+                    limitations: vec![
+                        "Package or source evidence does not establish runtime use.".into(),
+                        "Classification is not an algorithm configuration or quantum-safety verdict."
+                            .into(),
+                    ],
+                });
             let asset = assets.entry(id.clone()).or_insert(CryptoAsset {
                 asset_id: id,
                 kind: AssetKind::Package,
