@@ -44,10 +44,14 @@ pub fn correlate(
     assets: &[CryptographicAsset],
 ) -> Result<Vec<CorrelatedSecurityObservation>, IntelligenceError> {
     for finding in findings {
-        finding.validate().map_err(|_| IntelligenceError { field: "finding" })?;
+        finding
+            .validate()
+            .map_err(|_| IntelligenceError { field: "finding" })?;
     }
     for asset in assets {
-        asset.validate().map_err(|_| IntelligenceError { field: "asset" })?;
+        asset
+            .validate()
+            .map_err(|_| IntelligenceError { field: "asset" })?;
     }
 
     let mut output = Vec::new();
@@ -56,21 +60,29 @@ pub fn correlate(
             .iter()
             .filter(|asset| {
                 asset.canonical_id == finding.package
-                    && asset.evidence.iter().any(|evidence| {
-                        evidence.path == finding.evidence_path
-                    })
+                    && asset
+                        .evidence
+                        .iter()
+                        .any(|evidence| evidence.path == finding.evidence_path)
             })
             .collect();
         if matches.len() > 1 {
-            return Err(IntelligenceError { field: "ambiguous_asset_correlation" });
+            return Err(IntelligenceError {
+                field: "ambiguous_asset_correlation",
+            });
         }
         if let Some(asset) = matches.first() {
             output.push(build_observation(finding, asset));
         }
     }
     output.sort_by(|a, b| a.finding_id.cmp(&b.finding_id));
-    if output.windows(2).any(|pair| pair[0].finding_id == pair[1].finding_id) {
-        return Err(IntelligenceError { field: "duplicate_finding_id" });
+    if output
+        .windows(2)
+        .any(|pair| pair[0].finding_id == pair[1].finding_id)
+    {
+        return Err(IntelligenceError {
+            field: "duplicate_finding_id",
+        });
     }
     Ok(output)
 }
@@ -89,7 +101,10 @@ fn build_observation(
     factors.push(PriorityFactor {
         name: "inventory-category".into(),
         points: category_points,
-        rationale: format!("Observation category: {}", finding.observation_kind.as_str()),
+        rationale: format!(
+            "Observation category: {}",
+            finding.observation_kind.as_str()
+        ),
     });
 
     let scope_points = match finding.dependency_scope {
@@ -101,7 +116,10 @@ fn build_observation(
     factors.push(PriorityFactor {
         name: "dependency-scope".into(),
         points: scope_points,
-        rationale: format!("Observed dependency scope: {}", finding.dependency_scope.as_str()),
+        rationale: format!(
+            "Observed dependency scope: {}",
+            finding.dependency_scope.as_str()
+        ),
     });
 
     let evidence_points = match finding.evidence_type {
@@ -158,9 +176,7 @@ impl std::error::Error for IntelligenceError {}
 mod tests {
     use super::*;
     use crate::appsec::AppSecFinding;
-    use crate::inventory::{
-        ClassificationRule, DependencyScope, EvidenceType, InventoryFinding,
-    };
+    use crate::inventory::{ClassificationRule, DependencyScope, EvidenceType, InventoryFinding};
     use crate::posture::CryptographicAsset;
 
     fn inventory(scope: DependencyScope, evidence_type: EvidenceType) -> InventoryFinding {
@@ -191,7 +207,12 @@ mod tests {
     #[test]
     fn exact_package_and_evidence_path_are_required_for_correlation() {
         let (finding, asset) = inputs(DependencyScope::Direct, EvidenceType::ManifestDeclaration);
-        assert_eq!(correlate(&[finding.clone()], &[asset.clone()]).unwrap().len(), 1);
+        assert_eq!(
+            correlate(&[finding.clone()], &[asset.clone()])
+                .unwrap()
+                .len(),
+            1
+        );
         let mut wrong_path = asset.clone();
         wrong_path.evidence[0].path = "other/Cargo.lock".into();
         wrong_path.asset_id = wrong_path.stable_id();
@@ -204,14 +225,27 @@ mod tests {
         let result = correlate(&[finding], &[asset]).unwrap();
         assert_eq!(result[0].review_priority_score, 80);
         assert_eq!(result[0].review_priority, ReviewPriority::Expedited);
-        assert_eq!(result[0].factors.iter().map(|factor| factor.points).sum::<u8>(), 80);
+        assert_eq!(
+            result[0]
+                .factors
+                .iter()
+                .map(|factor| factor.points)
+                .sum::<u8>(),
+            80
+        );
         assert_eq!(result[0].factors.len(), 3);
-        assert!(result[0].limitations.iter().any(|text| text.contains("not vulnerability severity")));
+        assert!(
+            result[0]
+                .limitations
+                .iter()
+                .any(|text| text.contains("not vulnerability severity"))
+        );
     }
 
     #[test]
     fn package_names_are_not_fuzzy_matched() {
-        let (finding, mut asset) = inputs(DependencyScope::Direct, EvidenceType::ManifestDeclaration);
+        let (finding, mut asset) =
+            inputs(DependencyScope::Direct, EvidenceType::ManifestDeclaration);
         asset.canonical_id = "rsa-alias".into();
         asset.asset_id = asset.stable_id();
         assert!(correlate(&[finding], &[asset]).unwrap().is_empty());
@@ -221,14 +255,17 @@ mod tests {
     fn rejects_ambiguous_matching_assets() {
         let (finding, asset) = inputs(DependencyScope::Transitive, EvidenceType::LockfilePackage);
         assert_eq!(
-            correlate(&[finding], &[asset.clone(), asset]).unwrap_err().field,
+            correlate(&[finding], &[asset.clone(), asset])
+                .unwrap_err()
+                .field,
             "ambiguous_asset_correlation"
         );
     }
 
     #[test]
     fn scope_and_evidence_change_only_explainable_score_components() {
-        let (direct, direct_asset) = inputs(DependencyScope::Direct, EvidenceType::ManifestDeclaration);
+        let (direct, direct_asset) =
+            inputs(DependencyScope::Direct, EvidenceType::ManifestDeclaration);
         let (dev, dev_asset) = inputs(DependencyScope::Development, EvidenceType::LockfilePackage);
         let direct_score = correlate(&[direct], &[direct_asset]).unwrap()[0].review_priority_score;
         let dev_score = correlate(&[dev], &[dev_asset]).unwrap()[0].review_priority_score;
