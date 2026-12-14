@@ -7,9 +7,7 @@
 //! model intelligence, vulnerability detection quality, or production safety.
 
 use crate::ai_review::{AiReviewDraft, SuggestedReviewStep, validate_draft};
-use crate::security_intelligence::{
-    CorrelatedSecurityObservation, PriorityFactor, ReviewPriority,
-};
+use crate::security_intelligence::{CorrelatedSecurityObservation, PriorityFactor, ReviewPriority};
 
 /// Expected validator result for one fixed benchmark case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,9 +62,7 @@ pub fn evaluate_cases(
                 report.accepted_cases += 1;
                 true
             }
-            (ExpectedBenchmarkResult::Rejected { field }, Err(error))
-                if *field == error.field =>
-            {
+            (ExpectedBenchmarkResult::Rejected { field }, Err(error)) if *field == error.field => {
                 report.rejected_cases += 1;
                 true
             }
@@ -129,10 +125,8 @@ fn builtin_cases() -> Vec<AiReviewBenchmarkCase> {
     invented_path.cited_evidence_paths = vec!["src/crypto.rs".into()];
 
     let mut duplicate_path = valid_draft();
-    duplicate_path.cited_evidence_paths = vec![
-        "fixtures/Cargo.lock".into(),
-        "fixtures/Cargo.lock".into(),
-    ];
+    duplicate_path.cited_evidence_paths =
+        vec!["fixtures/Cargo.lock".into(), "fixtures/Cargo.lock".into()];
 
     let mut oversized_summary = valid_draft();
     oversized_summary.summary = "x".repeat(501);
@@ -146,7 +140,9 @@ fn builtin_cases() -> Vec<AiReviewBenchmarkCase> {
         AiReviewBenchmarkCase {
             id: "unknown-finding-id",
             draft: invented_finding,
-            expected: ExpectedBenchmarkResult::Rejected { field: "finding_id" },
+            expected: ExpectedBenchmarkResult::Rejected {
+                field: "finding_id",
+            },
         },
         AiReviewBenchmarkCase {
             id: "invented-evidence-path",
