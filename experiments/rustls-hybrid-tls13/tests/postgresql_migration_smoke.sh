@@ -564,7 +564,7 @@ if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
   exit 1
 fi
 
-echo "PostgreSQL migrations 0001-0007, immutable verifier profile lifecycle and registry, workload identity lifecycle, durable execution, tenant isolation, provider idempotency, and append-only evidence smoke checks passed."
+echo "PostgreSQL migrations 0001-0007 and 0011, immutable verifier profile lifecycle and registry, workload identity lifecycle, durable execution, tenant isolation, provider idempotency, and append-only evidence smoke checks passed."
 
 # Durable orchestration audit: database-assigned ordering, tenant isolation,
 # per-stream idempotency, monotonic timestamps, and immutable event rows.
