@@ -250,7 +250,7 @@ mod tests {
         assert_eq!(
             prepare_request(&context, disabled, AiProviderLimits::default())
                 .unwrap_err()
-            .field,
+                .field,
             "disabled"
         );
         let mut unapproved = consent();
