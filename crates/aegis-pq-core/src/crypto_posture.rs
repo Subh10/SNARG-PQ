@@ -83,29 +83,29 @@ impl PostureAssessment {
                 .algorithm_class
                 .as_deref()
             {
-                    Some("classical-public-key") => (
-                        PostureSignal::ClassicalPublicKeyPackageObserved,
-                        ReviewPriority::Review,
-                        "Classical public-key package observed",
-                        "The inventory classification identifies a classical public-key package. Package presence alone does not prove that the code is enabled, reachable, or used to protect data.",
-                        "Confirm actual algorithm use, protocol context, data lifetime and sensitivity, then record an owner and migration decision.",
-                    ),
-                    Some("post-quantum-kem")
-                    | Some("post-quantum-signature")
-                    | Some("post-quantum-cryptography-package") => (
-                        PostureSignal::PostQuantumPackageObserved,
-                        ReviewPriority::Informational,
-                        "Post-quantum package observed",
-                        "The inventory classification identifies a package associated with post-quantum cryptography. Package presence does not establish correct configuration, standards conformance, or effective protection.",
-                        "Verify the algorithm, parameter set, implementation version, protocol integration and approved deployment configuration.",
-                    ),
-                    _ => (
-                        PostureSignal::UnclassifiedPackageObserved,
-                        ReviewPriority::NeedsContext,
-                        "Package classification needs context",
-                        "The package has no recognized posture classification in this rule-set version. No cryptographic property or risk level is inferred.",
-                        "Enrich the inventory with authoritative algorithm, protocol and usage evidence before assigning posture.",
-                    ),
+                Some("classical-public-key") => (
+                    PostureSignal::ClassicalPublicKeyPackageObserved,
+                    ReviewPriority::Review,
+                    "Classical public-key package observed",
+                    "The inventory classification identifies a classical public-key package. Package presence alone does not prove that the code is enabled, reachable, or used to protect data.",
+                    "Confirm actual algorithm use, protocol context, data lifetime and sensitivity, then record an owner and migration decision.",
+                ),
+                Some("post-quantum-kem")
+                | Some("post-quantum-signature")
+                | Some("post-quantum-cryptography-package") => (
+                    PostureSignal::PostQuantumPackageObserved,
+                    ReviewPriority::Informational,
+                    "Post-quantum package observed",
+                    "The inventory classification identifies a package associated with post-quantum cryptography. Package presence does not establish correct configuration, standards conformance, or effective protection.",
+                    "Verify the algorithm, parameter set, implementation version, protocol integration and approved deployment configuration.",
+                ),
+                _ => (
+                    PostureSignal::UnclassifiedPackageObserved,
+                    ReviewPriority::NeedsContext,
+                    "Package classification needs context",
+                    "The package has no recognized posture classification in this rule-set version. No cryptographic property or risk level is inferred.",
+                    "Enrich the inventory with authoritative algorithm, protocol and usage evidence before assigning posture.",
+                ),
                 };
 
             let mut evidence_ids = asset.evidence_ids.clone();
