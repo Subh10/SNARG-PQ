@@ -30,6 +30,9 @@ pub mod ai_review_benchmark;
 /// Versioned, human-reviewed quality scoring for AI security-review evaluations.
 pub mod ai_review_quality;
 
+/// Versioned, dry-run-only AI security playbook planning.
+pub mod ai_playbook;
+
 /// Explicitly opted-in, bounded provider transport boundary for AI review.
 pub mod ai_provider;
 
