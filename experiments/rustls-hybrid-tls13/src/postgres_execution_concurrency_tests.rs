@@ -220,3 +220,104 @@ async fn lease_renewal_is_denied_when_binding_revocation_commits_first() {
     // the associated fixture rows rather than violating the audit contract.
     pool.close().await;
 }
+
+
+#[tokio::test]
+async fn lease_renewal_is_denied_when_agent_suspension_commits_first() {
+    let Some(pool) = test_pool().await else { return };
+    let fixture = fixture(&pool).await;
+
+    // Transaction A stages agent suspension and holds the agent row lock.
+    let mut suspend = pool.begin().await.expect("begin agent suspension");
+    sqlx::query("SELECT set_config('aegis.tenant_id', $1, true)")
+        .bind(&fixture.tenant)
+        .execute(&mut *suspend)
+        .await
+        .expect("set suspension tenant");
+    sqlx::query(
+        "UPDATE aegis_authority.agents
+         SET status='suspended', row_version=row_version+1,
+             updated_at=clock_timestamp()
+         WHERE tenant_id=$1 AND agent_id=$2 AND status='active'",
+    )
+    .bind(&fixture.tenant)
+    .bind(&fixture.agent)
+    .execute(&mut *suspend)
+    .await
+    .expect("stage agent suspension");
+
+    // Renewal must wait for the active-agent FOR SHARE lock, then re-read
+    // the committed status and refuse to extend the lease.
+    let repository = PostgresExecutionRepository::new(pool.clone());
+    let principal = fixture.principal.clone();
+    let claim = fixture.claim.clone();
+    let renew = tokio::spawn(async move {
+        repository.renew_lease(&principal, &claim, 60).await
+    });
+
+    let observed_wait = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (
+                       SELECT 1 FROM pg_stat_activity
+                       WHERE wait_event_type='Lock'
+                         AND query LIKE '%aegis_authority.agents%'
+                         AND query LIKE '%FOR SHARE%'
+                     )",
+                )
+                .fetch_one(&pool)
+                .await
+                .expect("inspect PostgreSQL agent lock wait");
+                if waiting {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        },
+    )
+    .await;
+    assert!(observed_wait.is_ok(), "renewal did not reach the active-agent row lock");
+
+    suspend.commit().await.expect("commit agent suspension");
+    let renewed = tokio::time::timeout(std::time::Duration::from_secs(5), renew)
+        .await
+        .expect("renewal must finish after suspension commits")
+        .expect("join renewal task")
+        .expect("renewal SQL should complete");
+    assert!(!renewed, "suspended agent must deny lease renewal");
+
+    let mut verify = pool.begin().await.expect("begin persisted-state verification");
+    sqlx::query("SELECT set_config('aegis.tenant_id', $1, true)")
+        .bind(&fixture.tenant)
+        .execute(&mut *verify)
+        .await
+        .expect("set verification tenant");
+    let (agent_status, execution_status, token, renewed_events): (String, String, i64, i64) =
+        sqlx::query_as(
+            "SELECT a.status,i.status,i.fencing_token,
+                    (SELECT count(*) FROM aegis_authority.tool_execution_lease_events e
+                     WHERE e.tenant_id=i.tenant_id AND e.execution_id=i.execution_id
+                       AND e.event_type='renewed')
+             FROM aegis_authority.agents a
+             JOIN aegis_authority.tool_execution_intents i
+               ON i.tenant_id=a.tenant_id AND i.agent_id=a.agent_id
+             WHERE a.tenant_id=$1 AND a.agent_id=$2 AND i.execution_id=$3",
+        )
+        .bind(&fixture.tenant)
+        .bind(&fixture.agent)
+        .bind(fixture.execution)
+        .fetch_one(&mut *verify)
+        .await
+        .expect("read persisted agent and lease state");
+    verify.commit().await.expect("commit verification read");
+
+    assert_eq!(agent_status, "suspended");
+    assert_eq!(execution_status, "leased");
+    assert_eq!(token, fixture.claim.fencing_token);
+    assert_eq!(renewed_events, 0, "denied renewal must not append a renewed event");
+
+    // This is a disposable CI database; preserve append-only audit evidence.
+    pool.close().await;
+}
