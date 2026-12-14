@@ -572,7 +572,7 @@ echo "PostgreSQL migrations 0001-0007 and 0011, immutable verifier profile lifec
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 GRANT SELECT ON aegis_authority.orchestration_audit_streams TO aegis_tenant_test;
 GRANT SELECT ON aegis_authority.orchestration_audit_events TO aegis_tenant_test;
-GRANT EXECUTE ON FUNCTION aegis_authority.append_orchestration_audit_event(uuid, text, text, text, timestamptz, text, text, text, text) TO aegis_tenant_test;
+GRANT EXECUTE ON FUNCTION aegis_authority.append_orchestration_audit_event(uuid, text, text, text, text, text, text, text) TO aegis_tenant_test;
 SQL
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
@@ -583,15 +583,14 @@ DO $$
 DECLARE
     first_sequence bigint;
     second_sequence bigint;
-    first_time timestamptz := '2026-01-01 00:00:00+00'::timestamptz;
 BEGIN
     first_sequence := aegis_authority.append_orchestration_audit_event(
         '10000000-0000-4000-8000-000000000001', 'tenant-a', 'workflow-a', '1.0.0',
-        first_time, 'workflow_planned', NULL, 'human:operator-a', 'audit-key-001'
+        'workflow_planned', NULL, 'human:operator-a', 'audit-key-001'
     );
     second_sequence := aegis_authority.append_orchestration_audit_event(
         '10000000-0000-4000-8000-000000000002', 'tenant-a', 'workflow-a', '1.0.0',
-        first_time + interval '1 second', 'approval_requested', 'step-1',
+        'approval_requested', 'step-1',
         'human:operator-a', 'audit-key-002'
     );
     IF first_sequence <> 1 OR second_sequence <> 2 THEN
@@ -618,7 +617,7 @@ SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT aegis_authority.append_orchestration_audit_event(
  '10000000-0000-4000-8000-000000000003', 'tenant-a', 'workflow-a', '1.0.0',
- '2026-01-01 00:00:02+00'::timestamptz, 'dry_run_completed', NULL,
+ 'dry_run_completed', NULL,
  'human:operator-b', 'audit-key-003'
 );
 COMMIT;
@@ -628,14 +627,14 @@ then
   exit 1
 fi
 
-# Duplicate idempotency keys and non-increasing timestamps must fail.
+# Duplicate idempotency keys must fail; timestamps are assigned by the database.
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.append_orchestration_audit_event(
  '10000000-0000-4000-8000-000000000004', 'tenant-a', 'workflow-a', '1.0.0',
- '2026-01-01 00:00:02+00'::timestamptz, 'dry_run_completed', NULL,
+ 'dry_run_completed', NULL,
  'human:operator-a', 'audit-key-001'
 );
 COMMIT;
@@ -645,21 +644,6 @@ then
   exit 1
 fi
 
-if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.append_orchestration_audit_event(
- '10000000-0000-4000-8000-000000000005', 'tenant-a', 'workflow-a', '1.0.0',
- '2026-01-01 00:00:00.500+00'::timestamptz, 'dry_run_completed', NULL,
- 'human:operator-a', 'audit-key-005'
-);
-COMMIT;
-SQL
-then
-  echo "ERROR: non-increasing orchestration audit timestamp unexpectedly succeeded" >&2
-  exit 1
-fi
 
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  UPDATE aegis_authority.orchestration_audit_events
@@ -683,7 +667,9 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align --command="
    (SELECT last_sequence FROM aegis_authority.orchestration_audit_streams
      WHERE tenant_id='tenant-a' AND workflow_id='workflow-a' AND workflow_version='1.0.0') = 2
    AND (SELECT count(*) FROM aegis_authority.orchestration_audit_events
-     WHERE tenant_id='tenant-a' AND workflow_id='workflow-a' AND workflow_version='1.0.0') = 2;
+     WHERE tenant_id='tenant-a' AND workflow_id='workflow-a' AND workflow_version='1.0.0') = 2
+   AND (SELECT min(recorded_at) < max(recorded_at) FROM aegis_authority.orchestration_audit_events
+     WHERE tenant_id='tenant-a' AND workflow_id='workflow-a' AND workflow_version='1.0.0');
 " | grep -qx t
 
 echo "Durable tenant-scoped orchestration audit persistence checks passed."
