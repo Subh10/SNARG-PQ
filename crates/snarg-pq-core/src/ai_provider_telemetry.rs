@@ -118,7 +118,8 @@ impl AiProviderUsageSummary {
         }
         if let Some(value) = record.completion_tokens {
             self.completion_tokens = self.completion_tokens.saturating_add(value);
-            self.records_with_completion_tokens = self.records_with_completion_tokens.saturating_add(1);
+            self.records_with_completion_tokens =
+                self.records_with_completion_tokens.saturating_add(1);
         }
         if let Some(value) = record.estimated_cost_micros {
             self.estimated_cost_micros = self.estimated_cost_micros.saturating_add(value);
