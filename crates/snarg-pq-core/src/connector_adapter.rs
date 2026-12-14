@@ -277,8 +277,7 @@ fn validate_digest(value: &str) -> Result<(), ConnectorContractError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
+    use crate::connector_dispatch::prepare_connector_dispatch;
     use std::cell::Cell;
 
     struct TestResolver {
@@ -301,12 +300,11 @@ mod tests {
     fn test_intent() -> ConnectorDispatchIntent {
         use crate::ai_playbook::PlaybookAction;
         use crate::approval_lifecycle::{
-            ApprovalDecisionRecord, ApprovalRequest, apply_approval_decision,
-            new_approval_state,
+            ApprovalDecisionRecord, ApprovalRequest, apply_approval_decision, new_approval_state,
         };
         use crate::security_orchestration::{
             ApprovalDecision, ConnectorPermission, OrchestrationStep, OrchestrationTrigger,
-            RetryPolicy, SecurityWorkflow, SECURITY_ORCHESTRATION_VERSION,
+            RetryPolicy, SECURITY_ORCHESTRATION_VERSION, SecurityWorkflow,
         };
 
         let workflow = SecurityWorkflow {
@@ -418,14 +416,19 @@ mod tests {
             .unwrap()),
         };
 
-        let request =
-            resolve_connector_execution_request(&intent, &reference, &resolver).unwrap();
+        let request = resolve_connector_execution_request(&intent, &reference, &resolver).unwrap();
         assert!(resolver.called.get());
         assert_eq!(request.tenant_id(), "tenant-a");
         assert_eq!(request.execution_id(), "execution-1");
         assert_eq!(request.idempotency_key(), "dispatch-payload-1");
-        assert_eq!(request.payload().canonical_request_digest_hex(), &"ab".repeat(32));
-        assert_eq!(request.payload().body(), br#"{"action":"collect_evidence"}"#);
+        assert_eq!(
+            request.payload().canonical_request_digest_hex(),
+            &"ab".repeat(32)
+        );
+        assert_eq!(
+            request.payload().body(),
+            br#"{"action":"collect_evidence"}"#
+        );
     }
 
     #[test]
