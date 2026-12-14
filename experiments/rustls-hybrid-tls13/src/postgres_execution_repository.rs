@@ -191,7 +191,7 @@ impl PostgresExecutionRepository {
         let mut tx = self.pool.begin().await?;
         set_tenant(&mut tx, tenant_id).await?;
         let claimed: Option<(Uuid, i64)> = sqlx::query_as(
-            "WITH candidate AS (SELECT i.tenant_id, i.execution_id FROM aegis_authority.tool_execution_intents i WHERE i.tenant_id=$1 AND (i.status='pending' OR (i.status='leased' AND i.lease_expires_at <= clock_timestamp())) AND EXISTS (SELECT 1 FROM aegis_authority.agents a JOIN aegis_authority.agent_invocation_bindings b ON b.tenant_id=a.tenant_id AND b.agent_id=a.agent_id AND b.environment=a.environment WHERE a.tenant_id=i.tenant_id AND a.agent_id=i.agent_id AND a.status='active' AND (a.expires_at IS NULL OR a.expires_at > clock_timestamp()) AND b.principal_type='service' AND b.subject_id=$2 AND b.not_before <= clock_timestamp() AND b.expires_at > clock_timestamp() AND b.revoked_at IS NULL) ORDER BY i.created_at FOR UPDATE OF i SKIP LOCKED LIMIT 1) UPDATE aegis_authority.tool_execution_intents i SET status='leased', lease_owner=$2, lease_expires_at=clock_timestamp() + ($3 * interval '1 second'), fencing_token=i.fencing_token + 1, updated_at=clock_timestamp() FROM candidate c WHERE i.tenant_id=c.tenant_id AND i.execution_id=c.execution_id RETURNING i.execution_id, i.fencing_token"
+            "WITH candidate AS (SELECT i.tenant_id, i.execution_id FROM aegis_authority.tool_execution_intents i WHERE i.tenant_id=$1 AND (i.status='pending' OR (i.status='leased' AND i.lease_expires_at <= clock_timestamp())) AND EXISTS (SELECT 1 FROM aegis_authority.agents a JOIN aegis_authority.agent_invocation_bindings b ON b.tenant_id=a.tenant_id AND b.agent_id=a.agent_id AND b.environment=a.environment WHERE a.tenant_id=i.tenant_id AND a.agent_id=i.agent_id AND a.status='active' AND (a.expires_at IS NULL OR a.expires_at > clock_timestamp()) AND b.principal_type='service' AND b.subject_id=$2 AND b.not_before <= clock_timestamp() AND b.expires_at > clock_timestamp() AND b.revoked_at IS NULL) AND EXISTS (SELECT 1 FROM aegis_authority.tool_grants g WHERE g.tenant_id=i.tenant_id AND g.agent_id=i.agent_id AND g.grant_id=i.grant_id AND g.grant_version=i.grant_version AND g.not_before <= clock_timestamp() AND g.expires_at > clock_timestamp() AND g.revoked_at IS NULL) ORDER BY i.created_at FOR UPDATE OF i SKIP LOCKED LIMIT 1) UPDATE aegis_authority.tool_execution_intents i SET status='leased', lease_owner=$2, lease_expires_at=clock_timestamp() + ($3 * interval '1 second'), fencing_token=i.fencing_token + 1, updated_at=clock_timestamp() FROM candidate c WHERE i.tenant_id=c.tenant_id AND i.execution_id=c.execution_id RETURNING i.execution_id, i.fencing_token"
         )
         .bind(tenant_id).bind(worker_id).bind(lease_seconds)
         .fetch_optional(&mut *tx).await?;
@@ -232,15 +232,15 @@ impl PostgresExecutionRepository {
         let mut tx = self.pool.begin().await?;
         set_tenant(&mut tx, tenant_id).await?;
 
-        // Revalidate the current agent and worker binding before extending the
-        // lease. Lock authority rows before the intent, matching dispatch order.
-        let agent_id: Option<String> = sqlx::query_scalar(
-            "SELECT agent_id FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2 AND status='leased' AND lease_owner=$3 AND fencing_token=$4 AND lease_expires_at > clock_timestamp()"
+        // Revalidate the current agent, worker binding, and exact grant before
+        // extending the lease. Lock authority rows in dispatch order, then the intent.
+        let authority: Option<(String, String, i64)> = sqlx::query_as(
+            "SELECT agent_id,grant_id,grant_version FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2 AND status='leased' AND lease_owner=$3 AND fencing_token=$4 AND lease_expires_at > clock_timestamp()"
         )
         .bind(tenant_id).bind(claim.execution_id).bind(&claim.lease_owner)
         .bind(claim.fencing_token)
         .fetch_optional(&mut *tx).await?;
-        let Some(agent_id) = agent_id else {
+        let Some((agent_id, grant_id, grant_version)) = authority else {
             tx.rollback().await?;
             return Ok(false);
         };
@@ -260,6 +260,18 @@ impl PostgresExecutionRepository {
         .bind(&agent_environment)
         .fetch_optional(&mut *tx).await?;
         if binding.is_none() {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+
+        // A lease is not permission: the exact grant version must still be
+        // active, and its row lock serializes renewal against grant revocation.
+        let grant: Option<String> = sqlx::query_scalar(
+            "SELECT grant_id FROM aegis_authority.tool_grants WHERE tenant_id=$1 AND agent_id=$2 AND grant_id=$3 AND grant_version=$4 AND not_before <= clock_timestamp() AND expires_at > clock_timestamp() AND revoked_at IS NULL FOR SHARE"
+        )
+        .bind(tenant_id).bind(&agent_id).bind(&grant_id).bind(grant_version)
+        .fetch_optional(&mut *tx).await?;
+        if grant.is_none() {
             tx.rollback().await?;
             return Ok(false);
         }
