@@ -328,9 +328,18 @@ impl CryptoInventory {
                 attributes: BTreeMap::from([
                     ("discover.finding_id".into(), finding_id),
                     ("discover.rule_id".into(), f.rule.rule_id.clone()),
-                    ("discover.registry_version".into(), f.rule.registry_version.clone()),
-                    ("discover.source_reference".into(), f.rule.source_reference.clone()),
-                    ("discover.dependency_scope".into(), f.dependency_scope.as_str().into()),
+                    (
+                        "discover.registry_version".into(),
+                        f.rule.registry_version.clone(),
+                    ),
+                    (
+                        "discover.source_reference".into(),
+                        f.rule.source_reference.clone(),
+                    ),
+                    (
+                        "discover.dependency_scope".into(),
+                        f.dependency_scope.as_str().into(),
+                    ),
                     ("discover.reported_package".into(), f.package.clone()),
                 ]),
             };
@@ -572,15 +581,24 @@ mod tests {
         assert_eq!(v.evidence.len(), 1);
         assert_eq!(v.assets[0].name, "ml-kem");
         assert_eq!(
-            v.evidence[0].attributes.get("discover.rule_id").map(String::as_str),
+            v.evidence[0]
+                .attributes
+                .get("discover.rule_id")
+                .map(String::as_str),
             Some("RUST-PQC-ML-KEM")
         );
         assert_eq!(
-            v.evidence[0].attributes.get("discover.registry_version").map(String::as_str),
+            v.evidence[0]
+                .attributes
+                .get("discover.registry_version")
+                .map(String::as_str),
             Some("2026.12.0")
         );
         assert_eq!(
-            v.evidence[0].attributes.get("discover.dependency_scope").map(String::as_str),
+            v.evidence[0]
+                .attributes
+                .get("discover.dependency_scope")
+                .map(String::as_str),
             Some("unknown")
         );
     }
