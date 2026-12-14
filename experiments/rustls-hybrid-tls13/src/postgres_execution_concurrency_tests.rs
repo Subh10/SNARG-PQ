@@ -406,3 +406,130 @@ async fn reclaimed_lease_fences_out_the_previous_worker_token() {
     // Preserve append-only lease history in the disposable CI database.
     pool.close().await;
 }
+
+
+#[tokio::test]
+async fn competing_workers_cannot_claim_the_same_execution_twice() {
+    let Some(pool) = test_pool().await else { return };
+    let fixture = fixture(&pool).await;
+    let second_subject = format!("worker-contender-{}", Uuid::new_v4());
+    let second_binding = format!("binding-contender-{}", Uuid::new_v4());
+    let second_principal = VerifiedExecutionPrincipal::from_verified_context(
+        fixture.tenant.clone(),
+        "service".to_owned(),
+        second_subject.clone(),
+    )
+    .expect("verified second service principal");
+
+    // Give a second, independently authenticated worker authority over the
+    // same agent/environment and therefore the same pending execution queue.
+    let mut grant_binding = pool.begin().await.expect("begin second worker binding");
+    sqlx::query("SELECT set_config('aegis.tenant_id', $1, true)")
+        .bind(&fixture.tenant)
+        .execute(&mut *grant_binding)
+        .await
+        .expect("set second binding tenant");
+    sqlx::query(
+        "INSERT INTO aegis_authority.agent_invocation_bindings
+         (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,
+          not_before,expires_at,created_by)
+         VALUES ($1,$2,$3,'service',$4,'test',
+                 clock_timestamp()-interval '1 minute',
+                 clock_timestamp()+interval '1 hour','test')",
+    )
+    .bind(&fixture.tenant)
+    .bind(&fixture.agent)
+    .bind(&second_binding)
+    .bind(&second_subject)
+    .execute(&mut *grant_binding)
+    .await
+    .expect("insert second worker invocation binding");
+    grant_binding.commit().await.expect("commit second worker binding");
+
+    // Expire the fixture's initial lease. Both workers now contend for the
+    // same single execution row through the production SKIP LOCKED claim path.
+    let mut expire = pool.begin().await.expect("begin competing claim expiry");
+    sqlx::query("SELECT set_config('aegis.tenant_id', $1, true)")
+        .bind(&fixture.tenant)
+        .execute(&mut *expire)
+        .await
+        .expect("set expiry tenant");
+    sqlx::query(
+        "UPDATE aegis_authority.tool_execution_intents
+         SET lease_expires_at=clock_timestamp()-interval '1 second',
+             updated_at=clock_timestamp()
+         WHERE tenant_id=$1 AND execution_id=$2 AND status='leased'",
+    )
+    .bind(&fixture.tenant)
+    .bind(fixture.execution)
+    .execute(&mut *expire)
+    .await
+    .expect("expire initial lease");
+    expire.commit().await.expect("commit initial lease expiry");
+
+    let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(3));
+    let first_repo = PostgresExecutionRepository::new(pool.clone());
+    let second_repo = PostgresExecutionRepository::new(pool.clone());
+    let first_principal = fixture.principal.clone();
+    let second_principal_for_task = second_principal.clone();
+    let first_barrier = barrier.clone();
+    let second_barrier = barrier.clone();
+    let first = tokio::spawn(async move {
+        first_barrier.wait().await;
+        first_repo.claim_one(&first_principal, 60).await
+    });
+    let second = tokio::spawn(async move {
+        second_barrier.wait().await;
+        second_repo.claim_one(&second_principal_for_task, 60).await
+    });
+    barrier.wait().await;
+
+    let first_result = first.await.expect("join first competing worker")?;
+    let second_result = second.await.expect("join second competing worker")?;
+    assert_ne!(
+        first_result.is_some(),
+        second_result.is_some(),
+        "exactly one competing worker must claim the execution"
+    );
+    let winner = first_result.or(second_result).expect("one worker must win");
+    assert_eq!(winner.execution_id, fixture.execution);
+    assert_eq!(winner.fencing_token, fixture.claim.fencing_token + 1);
+    assert!(
+        winner.lease_owner == fixture.principal.subject_id
+            || winner.lease_owner == second_subject,
+        "the lease owner must be one of the two authenticated contenders"
+    );
+
+    let mut verify = pool.begin().await.expect("begin competing-claim verification");
+    sqlx::query("SELECT set_config('aegis.tenant_id', $1, true)")
+        .bind(&fixture.tenant)
+        .execute(&mut *verify)
+        .await
+        .expect("set verification tenant");
+    let (status, token, owner, acquired_events): (String, i64, String, i64) =
+        sqlx::query_as(
+            "SELECT i.status,i.fencing_token,i.lease_owner,
+                    (SELECT count(*) FROM aegis_authority.tool_execution_lease_events e
+                     WHERE e.tenant_id=i.tenant_id AND e.execution_id=i.execution_id
+                       AND e.event_type='acquired')
+             FROM aegis_authority.tool_execution_intents i
+             WHERE i.tenant_id=$1 AND i.execution_id=$2",
+        )
+        .bind(&fixture.tenant)
+        .bind(fixture.execution)
+        .fetch_one(&mut *verify)
+        .await
+        .expect("read persisted competing-claim state");
+    verify.commit().await.expect("commit competing-claim verification");
+
+    assert_eq!(status, "leased");
+    assert_eq!(token, winner.fencing_token);
+    assert_eq!(owner, winner.lease_owner);
+    assert_eq!(
+        acquired_events, 2,
+        "only the initial claim and one successful reclaim may be recorded"
+    );
+
+    // Preserve append-only lease history in the disposable CI database.
+    pool.close().await;
+}
