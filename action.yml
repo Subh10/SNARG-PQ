@@ -1,6 +1,6 @@
-name: AEGIS-PQ Rust PQC Inventory
-description: Inventory post-quantum and classical cryptography dependencies in Rust projects.
-author: AEGIS-PQ
+name: SNARG-PQ Rust PQC Inventory
+description: Inventory Rust cryptographic dependencies as an entry point to SNARG-PQ cryptographic intelligence.
+author: SNARG-PQ
 branding:
   icon: shield
   color: blue

@@ -1,31 +1,29 @@
-# GitHub Marketplace Listing — AEGIS-PQ Rust PQC Inventory
+# GitHub Marketplace Listing — SNARG-PQ Rust PQC Inventory
 
-Recommended public listing metadata for the v0.1.0 developer preview.
+Recommended public listing metadata for the existing v0.1.0 developer preview.
 
 ## Listing identity
 
-- **Marketplace title:** AEGIS-PQ Rust PQC Inventory
-- **Short description:** Inventory post-quantum and classical cryptography dependencies in Rust projects.
+- **Marketplace title:** SNARG-PQ Rust PQC Inventory
+- **Short description:** Inventory Rust cryptographic dependencies as an entry point to unified cryptographic intelligence.
 - **Primary category:** Code quality
 - **Secondary positioning:** Security (select if the Marketplace submission UI offers a suitable secondary category)
-- **Repository:** https://github.com/Subh10/Subh10-aegis-pq
+- **Repository:** https://github.com/Subh10/SNARG-PQ
 - **License:** Apache-2.0
 - **Platform:** GitHub Actions
 - **Ecosystem:** Rust / Cargo
 - **Runtime:** Composite Action; Ubuntu runner with Python 3.11+
 - **Branding:** Shield icon, blue (declared in action.yml)
 
-## Marketplace description
+## Product positioning
 
-### Understand your Rust project's cryptographic dependency landscape
+SNARG-PQ is an early-stage platform for sovereign institutions and large enterprises, with a product direction spanning cryptographic intelligence, security governance, and authorization-aware security automation.
 
-Prepare for the post-quantum transition with a lightweight inventory of cryptography-related dependencies in your Rust projects.
+The currently published Action is narrower: it inventories recognized post-quantum package names and a documented selection of classical public-key dependency names in Rust projects. It generates a machine-readable JSON report and a human-readable Markdown summary.
 
-AEGIS-PQ Rust PQC Inventory scans Cargo.lock or Cargo.toml workspace manifests, identifies recognized post-quantum cryptography (PQC) package names and a documented selection of classical public-key cryptography dependencies, then generates a machine-readable JSON report and a human-readable Markdown summary.
+Position this Action as an initial inventory capability—not as the complete SNARG-PQ platform, a cryptographic security scanner, an audit, or a quantum-safety certification.
 
-Use it as an inventory step in your post-quantum migration workflow—not as a cryptographic security scanner, audit, or compliance verdict.
-
-### Features
+## Features available in this Action
 
 - Recognizes selected PQC package names, including ML-KEM, ML-DSA, SLH-DSA and the pqcrypto-* family.
 - Separately reports a limited, documented set of classical public-key dependency names.
@@ -36,7 +34,7 @@ Use it as an inventory step in your post-quantum migration workflow—not as a c
 - Offers an opt-in fail-on-classical policy gate.
 - Uses Python's standard library; no third-party Python packages are installed.
 
-### Quick start
+## Quick start
 
 ```yaml
 name: PQC dependency inventory
@@ -56,27 +54,27 @@ jobs:
       - uses: actions/checkout@v4
       - name: Inventory cryptography dependencies
         id: inventory
-        uses: Subh10/Subh10-aegis-pq@v0.1.0
+        uses: Subh10/SNARG-PQ@v0.1.0
         with:
           path: .
           fail-on-classical: "false"
       - name: Upload JSON inventory
         uses: actions/upload-artifact@v4
         with:
-          name: aegis-pq-inventory
+          name: snarg-pq-inventory
           path: ${{ steps.inventory.outputs.report }}
 ```
 
 For stricter supply-chain pinning, replace the version tag with the full immutable commit SHA for the release.
 
-### Inputs
+## Inputs
 
 | Input | Required | Default | Description |
 |---|---:|---|---|
 | `path` | No | `.` | Rust workspace root relative to the repository |
 | `fail-on-classical` | No | `false` | Fail when selected classical public-key dependency names are detected |
 
-### Outputs
+## Outputs
 
 | Output | Description |
 |---|---|
@@ -84,7 +82,7 @@ For stricter supply-chain pinning, replace the version tag with the full immutab
 | `pqc-count` | Number of recognized PQC dependency entries |
 | `classical-count` | Number of selected classical public-key dependency entries |
 
-### Important limitations
+## Important limitations
 
 This is a package-name inventory heuristic. It does not inspect runtime code paths, prove that a dependency is used, evaluate cryptographic configuration or protocol negotiation, detect every cryptographic library, or determine whether a repository is quantum-safe or vulnerable. Presence is not proof of use; absence is not proof of absence.
 
@@ -101,6 +99,7 @@ The Action does not provide cryptographic certification, compliance attestation,
 - SLH-DSA
 - cryptography inventory
 - quantum migration
+- cryptographic posture management
 
 ## Submission checklist
 
@@ -115,5 +114,7 @@ The Action does not provide cryptographic certification, compliance attestation,
 - [x] Review listing preview, category and search terms in GitHub's submission UI
 - [x] Confirm Marketplace listing is publicly visible
 - [x] Released Action install smoke test against `@v0.1.0` passes for PQC-only, classical-only, mixed, and policy-failure cases
+
+**Marketplace administration note:** This file and action.yml update the repository's listing materials and Action metadata. The live Marketplace listing title, short description, and screenshots must still be reviewed and saved in GitHub's Marketplace listing editor.
 
 Do not imply cryptographic certification or exhaustive dependency coverage in the Marketplace listing.
