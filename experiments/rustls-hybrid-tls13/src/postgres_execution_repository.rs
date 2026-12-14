@@ -3389,6 +3389,10 @@ mod tests {
 
         // Suspension wins before claim obtains FOR SHARE: the waiting claim
         // must re-check the updated agent row and leave the intent pending.
+        let mut suspended_claim_request = request.clone();
+        suspended_claim_request.idempotency_key = format!("idem-agent-suspend-claim-denied-{suffix}");
+        let suspended_claim_execution = repo.create_intent(&principal, &suspended_claim_request).await
+            .expect("create pending intent for suspension-before-claim race");
         let mut suspend_before_claim = pool.begin().await.expect("begin suspension-before-claim");
         set_tenant(&mut suspend_before_claim, &tenant).await.expect("set suspension-before-claim tenant");
         sqlx::query("UPDATE aegis_authority.agents SET status='suspended' WHERE tenant_id=$1 AND agent_id=$2")
@@ -3420,8 +3424,13 @@ mod tests {
             .bind(&tenant).bind(&agent).execute(&mut *reactivate_after_claim).await
             .expect("reactivate agent after claim suspension test");
         reactivate_after_claim.commit().await.expect("commit agent reactivation after claim");
+        let claim_after_reactivation = repo.claim_one(&worker_principal, 30).await
+            .expect("claim pending intent after agent reactivation")
+            .expect("reactivated agent makes the pending intent claimable");
+        assert_eq!(claim_after_reactivation.execution_id, suspended_claim_execution.execution_id,
+            "suspension-denied intent remains pending and claimable after reactivation");
 
-        // Claim gets the agent shared lock first, then waits on the intent row.
+        // Claim gets the agent shared lock first, then waits on the invocation-binding row.
         // Suspension must wait until the claim commits its lease.
         let mut claim_wins_request = request.clone();
         claim_wins_request.idempotency_key = format!("idem-agent-suspend-claim-wins-{suffix}");
