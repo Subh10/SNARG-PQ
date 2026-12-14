@@ -33,6 +33,8 @@ DISPATCH_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postg
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$DISPATCH_MIGRATION"
 APPROVAL_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0013_durable_connector_approvals.sql"
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$APPROVAL_MIGRATION"
+OUTBOX_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0014_connector_dispatch_outbox_leases.sql"
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$OUTBOX_MIGRATION"
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO aegis_authority.agents (
@@ -935,3 +937,86 @@ SELECT
 SQL
 
 echo "Durable connector approval and approval-gated dispatch checks passed."
+
+
+# Durable outbox and fenced worker lease: enqueue only through approved dispatch,
+# reclaim expired lease with a new generation/token, reject stale completion.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+GRANT EXECUTE ON FUNCTION aegis_authority.enqueue_approved_connector_dispatch(text, text, text, text, text, text, text, text, text, bytea) TO aegis_tenant_test;
+GRANT EXECUTE ON FUNCTION aegis_authority.claim_connector_dispatch_outbox(text, text, integer) TO aegis_tenant_test;
+GRANT EXECUTE ON FUNCTION aegis_authority.complete_connector_dispatch_outbox(text, text, uuid, bigint) TO aegis_tenant_test;
+GRANT EXECUTE ON FUNCTION aegis_authority.retry_connector_dispatch_outbox(text, text, uuid, bigint, text, integer) TO aegis_tenant_test;
+GRANT SELECT ON aegis_authority.connector_dispatch_outbox TO aegis_tenant_test;
+SQL
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.enqueue_approved_connector_dispatch(
+ 'tenant-a', 'outbox-exec-1', 'workflow-approval-a', '1.0.0',
+ 'step-approve', 'ticket_draft', 'human:reviewer-a', 'approval-decision-key-1',
+ 'outbox-dispatch-key-1', decode(repeat('56', 32), 'hex')
+);
+COMMIT;
+SQL
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+DO $$
+DECLARE
+  first_claim record;
+  second_claim record;
+  stale_rejected boolean := false;
+  result text;
+BEGIN
+  SELECT * INTO first_claim
+    FROM aegis_authority.claim_connector_dispatch_outbox('tenant-a', 'worker-a', 5);
+  IF first_claim.execution_id <> 'outbox-exec-1' OR first_claim.lease_generation <> 1 THEN
+    RAISE EXCEPTION 'unexpected first outbox claim';
+  END IF;
+
+  PERFORM pg_sleep(6);
+
+  SELECT * INTO second_claim
+    FROM aegis_authority.claim_connector_dispatch_outbox('tenant-a', 'worker-b', 30);
+  IF second_claim.execution_id <> 'outbox-exec-1'
+     OR second_claim.lease_generation <> 2
+     OR second_claim.lease_token = first_claim.lease_token THEN
+    RAISE EXCEPTION 'expired lease was not safely fenced on reclaim';
+  END IF;
+
+  BEGIN
+    PERFORM aegis_authority.complete_connector_dispatch_outbox(
+      'tenant-a', 'outbox-exec-1', first_claim.lease_token, first_claim.lease_generation
+    );
+  EXCEPTION WHEN OTHERS THEN
+    stale_rejected := true;
+  END;
+  IF NOT stale_rejected THEN RAISE EXCEPTION 'stale worker lease unexpectedly completed'; END IF;
+
+  result := aegis_authority.complete_connector_dispatch_outbox(
+    'tenant-a', 'outbox-exec-1', second_claim.lease_token, second_claim.lease_generation
+  );
+  IF result <> 'completed' THEN RAISE EXCEPTION 'current lease completion failed'; END IF;
+  result := aegis_authority.complete_connector_dispatch_outbox(
+    'tenant-a', 'outbox-exec-1', second_claim.lease_token, second_claim.lease_generation
+  );
+  IF result <> 'replayed' THEN RAISE EXCEPTION 'completion replay was not idempotent'; END IF;
+END;
+$$;
+COMMIT;
+SQL
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-b';
+SELECT count(*) FROM aegis_authority.connector_dispatch_outbox
+ WHERE execution_id = 'outbox-exec-1';
+ROLLBACK;
+SQL
+
+echo "Durable connector dispatch outbox and fenced worker lease checks passed."
