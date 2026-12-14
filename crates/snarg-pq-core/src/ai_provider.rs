@@ -17,6 +17,9 @@ use std::fmt;
 
 const DEFAULT_MAX_REQUEST_BYTES: usize = 16 * 1024;
 const DEFAULT_MAX_RESPONSE_BYTES: usize = 8 * 1024;
+const HARD_MAX_REQUEST_BYTES: usize = 64 * 1024;
+const HARD_MAX_RESPONSE_BYTES: usize = 32 * 1024;
+const MAX_PROVIDER_TIMEOUT_MS: u64 = 120_000;
 
 /// Explicit gates required before any provider adapter is invoked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +52,40 @@ impl Default for AiProviderLimits {
 pub struct AiProviderPolicy {
     pub allowed_provider_ids: Vec<String>,
     pub timeout_ms: u64,
+}
+
+impl AiProviderPolicy {
+    /// Reject unsafe or ambiguous execution policy before transport is invoked.
+    pub fn validate(&self) -> Result<(), AiProviderError> {
+        if self.allowed_provider_ids.is_empty()
+            || self.allowed_provider_ids.iter().any(|id| {
+                id.is_empty()
+                    || !id.bytes().all(|byte| {
+                        byte.is_ascii_lowercase()
+                            || byte.is_ascii_digit()
+                            || matches!(byte, b'-' | b'_' | b'.')
+                    })
+                    || !id.as_bytes()[0].is_ascii_lowercase()
+            })
+        {
+            return Err(AiProviderError {
+                field: "invalid_provider_allowlist",
+            });
+        }
+        for (index, id) in self.allowed_provider_ids.iter().enumerate() {
+            if self.allowed_provider_ids[index + 1..].contains(id) {
+                return Err(AiProviderError {
+                    field: "duplicate_provider_allowlist_entry",
+                });
+            }
+        }
+        if self.timeout_ms == 0 || self.timeout_ms > MAX_PROVIDER_TIMEOUT_MS {
+            return Err(AiProviderError {
+                field: "invalid_provider_timeout",
+            });
+        }
+        Ok(())
+    }
 }
 
 /// Versioned, minimized request envelope. It contains only the review context
@@ -88,7 +125,11 @@ pub fn prepare_request(
             field: "external_transfer_consent_required",
         });
     }
-    if limits.max_request_bytes == 0 || limits.max_response_bytes == 0 {
+    if limits.max_request_bytes == 0
+        || limits.max_response_bytes == 0
+        || limits.max_request_bytes > HARD_MAX_REQUEST_BYTES
+        || limits.max_response_bytes > HARD_MAX_RESPONSE_BYTES
+    {
         return Err(AiProviderError {
             field: "invalid_limits",
         });
@@ -119,6 +160,7 @@ pub fn review_with_provider<P: AiReviewProvider>(
     limits: AiProviderLimits,
     policy: &AiProviderPolicy,
 ) -> Result<ValidatedAiReview, AiProviderError> {
+    policy.validate()?;
     if !policy
         .allowed_provider_ids
         .iter()
@@ -126,11 +168,6 @@ pub fn review_with_provider<P: AiReviewProvider>(
     {
         return Err(AiProviderError {
             field: "provider_not_allowlisted",
-        });
-    }
-    if policy.timeout_ms == 0 {
-        return Err(AiProviderError {
-            field: "invalid_provider_timeout",
         });
     }
     let request = prepare_request(context, consent, limits)?;
@@ -375,6 +412,59 @@ mod tests {
             )
             .unwrap_err()
             .field,
+            "invalid_provider_timeout"
+        );
+    }
+
+    #[test]
+    fn hard_request_and_response_caps_cannot_be_overridden() {
+        let context = build_review_context(&observation());
+        let limits = AiProviderLimits {
+            max_request_bytes: HARD_MAX_REQUEST_BYTES + 1,
+            max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
+        };
+        assert_eq!(
+            prepare_request(&context, consent(), limits)
+                .unwrap_err()
+                .field,
+            "invalid_limits"
+        );
+        let limits = AiProviderLimits {
+            max_request_bytes: DEFAULT_MAX_REQUEST_BYTES,
+            max_response_bytes: HARD_MAX_RESPONSE_BYTES + 1,
+        };
+        assert_eq!(
+            prepare_request(&context, consent(), limits)
+                .unwrap_err()
+                .field,
+            "invalid_limits"
+        );
+    }
+
+    #[test]
+    fn provider_policy_rejects_ambiguous_allowlists_and_excessive_timeouts() {
+        let invalid_id = AiProviderPolicy {
+            allowed_provider_ids: vec!["Test Provider".into()],
+            timeout_ms: 5_000,
+        };
+        assert_eq!(
+            invalid_id.validate().unwrap_err().field,
+            "invalid_provider_allowlist"
+        );
+        let duplicate = AiProviderPolicy {
+            allowed_provider_ids: vec!["provider-a".into(), "provider-a".into()],
+            timeout_ms: 5_000,
+        };
+        assert_eq!(
+            duplicate.validate().unwrap_err().field,
+            "duplicate_provider_allowlist_entry"
+        );
+        let excessive = AiProviderPolicy {
+            allowed_provider_ids: vec!["provider-a".into()],
+            timeout_ms: MAX_PROVIDER_TIMEOUT_MS + 1,
+        };
+        assert_eq!(
+            excessive.validate().unwrap_err().field,
             "invalid_provider_timeout"
         );
     }
