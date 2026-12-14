@@ -106,7 +106,7 @@ impl PostureAssessment {
                     "The package has no recognized posture classification in this rule-set version. No cryptographic property or risk level is inferred.",
                     "Enrich the inventory with authoritative algorithm, protocol and usage evidence before assigning posture.",
                 ),
-                };
+            };
 
             let mut evidence_ids = asset.evidence_ids.clone();
             evidence_ids.sort();
