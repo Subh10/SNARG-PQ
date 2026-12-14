@@ -3282,6 +3282,17 @@ mod tests {
         assert!(lease_expiry_after_wins > lease_expiry_before_wins,
             "successful renewal must extend the lease before revocation obtains its lock");
 
+        // Restore an active binding so the subsequent independent claim-vs-
+        // revocation regression starts from its intended authorized state.
+        let mut restore_after_renewal_wins = pool.begin().await.expect("restore binding after renewal-wins race");
+        set_tenant(&mut restore_after_renewal_wins, &tenant).await.expect("set post-renewal-wins restoration tenant");
+        sqlx::query("INSERT INTO aegis_authority.agent_invocation_bindings (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by) VALUES ($1,$2,$3,'service',$4,'test',$5,$6,'test-admin')")
+            .bind(&tenant).bind(&agent).bind(format!("worker-binding-renewal-wins-restored-{suffix}"))
+            .bind(&worker_principal.subject_id).bind(Utc::now()-Duration::minutes(1))
+            .bind(Utc::now()+Duration::hours(1))
+            .execute(&mut *restore_after_renewal_wins).await.expect("restore active binding after renewal-wins race");
+        restore_after_renewal_wins.commit().await.expect("commit post-renewal-wins binding restoration");
+
         // Claim must lock the active worker binding before locking/updating the
         // intent. Hold a concurrent revocation open and prove the claim waits,
         // then re-evaluates the binding after the revocation commits.
