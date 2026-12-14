@@ -84,6 +84,28 @@ pub fn prepare_connector_dispatch(
 }
 
 impl ConnectorDispatchIntent {
+    #[cfg(test)]
+    pub(crate) fn test_fixture(
+        tenant_id: &str,
+        execution_id: &str,
+        connector: crate::security_orchestration::ConnectorKind,
+        idempotency_key: &str,
+        request_digest_hex: &str,
+    ) -> Self {
+        Self {
+            tenant_id: tenant_id.to_owned(),
+            execution_id: execution_id.to_owned(),
+            workflow_id: "test-workflow".into(),
+            workflow_version: "1.0.0".into(),
+            step_id: "test-step".into(),
+            connector,
+            approved_by: "test-approver".into(),
+            approval_idempotency_key: "test-approval-key".into(),
+            idempotency_key: idempotency_key.to_owned(),
+            request_digest_hex: request_digest_hex.to_ascii_lowercase(),
+        }
+    }
+
     pub fn tenant_id(&self) -> &str {
         &self.tenant_id
     }
