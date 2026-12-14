@@ -106,8 +106,8 @@ mod tests {
     fn credential_is_borrowed_without_becoming_debug_output() {
         let credential = ProviderCredential::new(b"top-secret".to_vec()).unwrap();
         assert_eq!(
-            credential.with_secret(|secret| secret),
-            b"top-secret"
+            credential.with_secret(|secret| secret == b"top-secret"),
+            true
         );
         assert_eq!(
             format!("{credential:?}"),
@@ -135,8 +135,8 @@ mod tests {
         let source = TestSecretSource;
         let credential = source.load("test-provider").unwrap();
         assert_eq!(
-            credential.with_secret(|secret| secret),
-            b"test-secret-value"
+            credential.with_secret(|secret| secret == b"test-secret-value"),
+            true
         );
         assert_eq!(
             source.load("unconfigured").unwrap_err().field,
