@@ -464,6 +464,7 @@ mod tests {
         );
     }
 
+    #[test]
     fn payload_reference_normalizes_digest_and_preserves_scope() {
         let reference =
             ConnectorPayloadReference::new("tenant-a", "execution-1", "AB".repeat(32)).unwrap();
