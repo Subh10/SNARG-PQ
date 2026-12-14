@@ -1,7 +1,7 @@
 # SNARG-PQ engineering phase release-readiness record
 
 **Status:** engineering evidence snapshot; not a production release approval.
-**Evidence baseline:** PR #119 current head `d60d4bf2411c2f18e092a07d1d627eba6fba16ce`; PR #120 current head `0d0df42fb28333aea157bc09638e586ddd06f92e`.
+**Evidence baseline:** PR #119 current head `d60d4bf2411c2f18e092a07d1d627eba6fba16ce`; PR #120 validated code-and-migration head `d498eac70de052bcfb652fc6342a8c443d0891ab`.
 **Snapshot date:** 2026-12-14.
 
 ## Purpose
@@ -22,18 +22,19 @@ PR #119 current head `d60d4bf2411c2f18e092a07d1d627eba6fba16ce` has seven applic
 | Rustls hybrid TLS 1.3 experiment | 49180105813 | success |
 | Integrate API fuzz smoke | 49180105800 | success |
 
-PR #120 current head `0d0df42fb28333aea157bc09638e586ddd06f92e` has six applicable GitHub Actions runs, all completed with conclusion `success`:
+PR #120 code-and-migration head `d498eac70de052bcfb652fc6342a8c443d0891ab` has seven applicable GitHub Actions runs, all completed with conclusion `success`:
 
 | Workflow | Run ID | Result |
 |---|---:|---|
-| CI | 49180654354 | success |
-| Integrate API fuzz smoke | 49180654329 | success |
-| OpenSSL ML-KEM interoperability | 49180654321 | success |
-| Released Action install smoke test | 49180654412 | success |
-| Marketplace Action | 49180654460 | success |
-| Integrate feature isolation | 49180654368 | success |
+| Rustls hybrid TLS 1.3 experiment | 49198815481 | success |
+| Released Action install smoke test | 49198815444 | success |
+| Integrate feature isolation | 49198815443 | success |
+| Marketplace Action | 49198815424 | success |
+| Integrate API fuzz smoke | 49198815452 | success |
+| CI | 49198815458 | success |
+| OpenSSL ML-KEM interoperability | 49198815445 | success |
 
-These are exact-head workflow results. PR #120 does not have a Rustls experiment workflow run associated with its current head; the Rustls workflow did pass on PR #119's current head. The six PR #120 workflows do not constitute independent security assurance or production readiness.
+The PostgreSQL agent-authority migration contract passed within the Rustls workflow, including applying migration 0009 and validating model-policy lifecycle, tenant isolation, certificate identity immutability, and durable execution repository integration. The API fuzz workflow built its targets and completed bounded AEAD-open, authenticated AEAD round-trip, HKDF-bounds, and ML-KEM decapsulation campaigns successfully. These are exact-head automated results, not independent security assurance or production readiness.
 
 ## PR #120 cumulative diff scope
 
@@ -47,7 +48,7 @@ The cumulative PR #120 diff against its current base `7fb576c55556e21d9ff3209f97
 - `experiments/rustls-hybrid-tls13/src/postgres_execution_repository.rs`: binds invocation checks to agent environment and revalidates active agent/service binding before lease renewal.
 - `experiments/rustls-hybrid-tls13/tests/postgresql_model_policy_smoke.sh`: computes canonical JSONB digests and verifies that mismatched digests are rejected.
 
-Therefore PR #120 is not documentation-only. The PR's six exact-head workflows passed, but the cumulative diff still requires review of migration privilege/deployment assumptions, digest canonicalization, lease-renewal lock ordering and race behavior, and workflow runner prerequisites.
+Therefore PR #120 is not documentation-only. The seven exact-head workflows passed, including PostgreSQL migration and API fuzz coverage. The pgcrypto migration now requests installation in schema `public` and fails clearly if an existing installation is elsewhere; its PostgreSQL migration contract passed. This does not eliminate deployment privilege assumptions: the migration role must be permitted to install the trusted extension in `public`, or an administrator must preinstall it there. Application writers must still use PostgreSQL's canonical JSONB text when calculating the digest.
 
 ## Integrated work covered by PR #119
 
@@ -85,9 +86,10 @@ All seven PR #119 workflows passed on exact current head `d60d4bf2411c2f18e092a0
 ## Required checks for PR #120
 
 - [x] Reconcile PR #119 evidence to its current exact head and seven successful workflow runs.
-- [x] Reconcile PR #120 evidence to its current exact head and six successful workflow runs.
+- [x] Reconcile PR #120 code-and-migration evidence to exact head `d498eac70de052bcfb652fc6342a8c443d0891ab` and seven successful workflow runs, including PostgreSQL migration contract and bounded API fuzz campaigns.
 - [x] Identify the full seven-file cumulative PR #120 diff; it includes substantive SQL, Rust, shell-test, and workflow changes.
-- [ ] Review migration privilege/deployment assumptions and digest canonicalization.
+- [x] Review migration privilege/deployment assumptions: migration enforces `pgcrypto` in `public`; deployers must grant the migration role appropriate permission or preinstall the extension.
+- [ ] Verify every production/application policy writer computes the digest from PostgreSQL's canonical JSONB text; the current smoke test validates the database contract, not all future writers.
 - [ ] Review lease-renewal lock ordering and race behavior.
 - [ ] Confirm runner prerequisite assumptions across supported GitHub-hosted runners.
 - [ ] Review migration ordering (0008 → 0009 → 0010), migration repeatability, and disposable-database behavior.
