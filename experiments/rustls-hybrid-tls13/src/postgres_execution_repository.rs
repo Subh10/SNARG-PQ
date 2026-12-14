@@ -1149,7 +1149,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn concurrent_agent_suspension_wins_before_dispatch_linearization() {
+    async fn concurrent_agent_suspension_waits_for_dispatch_linearization() {
         let Some(pool) = pool().await else { return };
         let (raw_connection, client_der) =
             crate::workload_identity_repository::tests::authenticated_hybrid_peer();
@@ -1254,41 +1254,63 @@ mod tests {
         let claim = repo.claim_one(&principal, 60).await
             .expect("claim intent").expect("one claim");
 
-        // Hold the agent row in an uncommitted suspension. The dispatch gate must
-        // block on its FOR SHARE lock, then observe the committed disabled state
-        // and refuse the leased -> dispatching transition.
-        let mut revoke = pool.begin().await.expect("begin concurrent revocation");
-        set_tenant(&mut revoke, &tenant_id).await.expect("set revocation tenant");
+        // Hold the intent row so dispatch pauses only after acquiring the
+        // active agent's FOR SHARE lock. A concurrent suspension must wait
+        // until the durable dispatch transition commits.
+        let mut intent_blocker = pool.begin().await.expect("begin dispatch intent blocker");
+        set_tenant(&mut intent_blocker, &tenant_id).await.expect("set dispatch blocker tenant");
         sqlx::query(
-            "UPDATE aegis_authority.agents SET status='suspended' WHERE tenant_id=$1 AND agent_id=$2 AND status='active'"
-        ).bind(&tenant_id).bind(&agent_id)
-         .execute(&mut *revoke).await.expect("stage agent suspension");
+            "UPDATE aegis_authority.tool_execution_intents SET updated_at=updated_at WHERE tenant_id=$1 AND execution_id=$2"
+        ).bind(&tenant_id).bind(claim.execution_id)
+         .execute(&mut *intent_blocker).await.expect("hold execution intent row");
 
-        // Use the exact authenticated connection whose leaf certificate is
-        // registered in this fixture. A fresh helper connection would carry a
-        // different ephemeral certificate and be rejected before reaching the
-        // certificate-row lock under test.
         let gate_pool = pool.clone();
         let gate = tokio::spawn(async move {
             PostgresExecutionRepository::new(gate_pool)
                 .begin_dispatch_with_authenticated_workload(&connection, &claim)
                 .await
         });
-
-        let wait_for_lock = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let dispatch_waiting = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
                 let waiting: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%aegis_authority.agents%' AND query LIKE '%FOR SHARE%')"
-                ).fetch_one(&pool).await.expect("inspect PostgreSQL lock wait");
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%UPDATE aegis_authority.tool_execution_intents%' AND query LIKE '%dispatching%')"
+                ).fetch_one(&pool).await.expect("inspect dispatch intent lock wait");
                 if waiting { break; }
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         }).await;
-        assert!(wait_for_lock.is_ok(), "dispatch gate should wait on the agent suspension row lock");
+        assert!(dispatch_waiting.is_ok(),
+            "dispatch must reach the intent transition while retaining the active-agent share lock");
 
-        revoke.commit().await.expect("commit revocation");
-        assert!(matches!(gate.await.expect("join dispatch gate"), Ok(false)),
-            "dispatch must be denied after concurrent agent suspension commits");
+        let mut suspend = pool.begin().await.expect("begin suspension after dispatch lock");
+        set_tenant(&mut suspend, &tenant_id).await.expect("set suspension tenant");
+        let suspend_pool = pool.clone();
+        let suspend_tenant = tenant_id.clone();
+        let suspend_agent = agent_id.clone();
+        let suspend_task = tokio::spawn(async move {
+            sqlx::query(
+                "UPDATE aegis_authority.agents SET status='suspended' WHERE tenant_id=$1 AND agent_id=$2 AND status='active'"
+            ).bind(&suspend_tenant).bind(&suspend_agent)
+             .execute(&mut *suspend).await?;
+            suspend.commit().await
+        });
+        let suspension_waiting = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%UPDATE aegis_authority.agents%')"
+                ).fetch_one(&suspend_pool).await.expect("inspect suspension lock wait");
+                if waiting { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await;
+        assert!(suspension_waiting.is_ok(),
+            "agent suspension must wait while dispatch holds the agent share lock");
+
+        intent_blocker.commit().await.expect("release dispatch intent blocker");
+        assert!(matches!(gate.await.expect("join dispatch gate"), Ok(true)),
+            "dispatch that acquired authority locks first must commit its durable transition");
+        suspend_task.await.expect("join delayed suspension")
+            .expect("suspension commits after dispatch releases agent lock");
 
         let mut cleanup = pool.begin().await.expect("begin fixture cleanup");
         set_tenant(&mut cleanup, &tenant_id).await.expect("set cleanup tenant");
