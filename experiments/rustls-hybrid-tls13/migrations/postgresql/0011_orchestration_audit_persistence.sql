@@ -84,7 +84,7 @@ RETURNS bigint
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, aegis_authority
-AS $
+AS $audit$
 DECLARE
     v_sequence bigint;
     v_last_recorded_at timestamptz;
@@ -151,7 +151,7 @@ BEGIN
 
     RETURN v_sequence;
 END;
-$;
+$audit$;
 
 REVOKE ALL ON FUNCTION aegis_authority.append_orchestration_audit_event(
     uuid, text, text, text, timestamptz, text, text, text, text
