@@ -3,8 +3,9 @@
 //! This module defines a bounded transport contract only. It ships no network
 //! client, provider SDK, credential loader, or default provider. Applications
 //! must explicitly enable review and approve external data transfer. Provider
-//! adapters must enforce their own TLS, timeout, retry, and secret-handling
-//! policies. Returned drafts remain untrusted and pass the existing local
+//! adapters must enforce their own TLS and secret-handling policies and honor
+//! the caller's timeout without implicit retries. Returned drafts remain untrusted
+//! and pass the existing local
 //! evidence validator before being returned.
 
 use crate::ai_review::{
@@ -42,6 +43,14 @@ impl Default for AiProviderLimits {
     }
 }
 
+/// Application-owned execution policy. Provider IDs must be explicitly
+/// allowlisted; adapters must honor the timeout and must not retry implicitly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiProviderPolicy {
+    pub allowed_provider_ids: Vec<String>,
+    pub timeout_ms: u64,
+}
+
 /// Versioned, minimized request envelope. It contains only the review context
 /// already constructed from deterministic observations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,8 +60,9 @@ pub struct AiProviderRequest {
 }
 
 /// Provider transport adapters implement this contract outside the core crate.
-/// The adapter receives serialized request bytes and a strict response limit.
-/// It must not log credentials or request contents.
+/// The adapter receives serialized request bytes, a strict response limit, and
+/// an execution timeout. It must honor the timeout, avoid implicit retries, and
+/// never log credentials or request contents.
 pub trait AiReviewProvider {
     fn provider_id(&self) -> &'static str;
 
@@ -60,6 +70,7 @@ pub trait AiReviewProvider {
         &self,
         request_json: &[u8],
         max_response_bytes: usize,
+        timeout_ms: u64,
     ) -> Result<Vec<u8>, ProviderTransportError>;
 }
 
@@ -106,10 +117,25 @@ pub fn review_with_provider<P: AiReviewProvider>(
     observations: &[CorrelatedSecurityObservation],
     consent: AiProviderConsent,
     limits: AiProviderLimits,
+    policy: &AiProviderPolicy,
 ) -> Result<ValidatedAiReview, AiProviderError> {
+    if !policy
+        .allowed_provider_ids
+        .iter()
+        .any(|id| id == provider.provider_id())
+    {
+        return Err(AiProviderError {
+            field: "provider_not_allowlisted",
+        });
+    }
+    if policy.timeout_ms == 0 {
+        return Err(AiProviderError {
+            field: "invalid_provider_timeout",
+        });
+    }
     let request = prepare_request(context, consent, limits)?;
     let response = provider
-        .complete(&request, limits.max_response_bytes)
+        .complete(&request, limits.max_response_bytes, policy.timeout_ms)
         .map_err(|_| AiProviderError {
             field: "provider_transport",
         })?;
@@ -185,6 +211,7 @@ mod tests {
             &self,
             _request_json: &[u8],
             _max_response_bytes: usize,
+            _timeout_ms: u64,
         ) -> Result<Vec<u8>, ProviderTransportError> {
             Ok(self.response.clone())
         }
@@ -194,6 +221,13 @@ mod tests {
         AiProviderConsent {
             enabled: true,
             external_data_transfer_approved: true,
+        }
+    }
+
+    fn policy() -> AiProviderPolicy {
+        AiProviderPolicy {
+            allowed_provider_ids: vec!["test-provider".into()],
+            timeout_ms: 5_000,
         }
     }
 
@@ -261,6 +295,7 @@ mod tests {
             std::slice::from_ref(&observation),
             consent(),
             AiProviderLimits::default(),
+            &policy(),
         )
         .unwrap();
         assert!(accepted.advisory_only);
@@ -278,10 +313,69 @@ mod tests {
             max_response_bytes: 8,
         };
         assert_eq!(
-            review_with_provider(&provider, &context, &[observation], consent(), limits,)
-                .unwrap_err()
-                .field,
+            review_with_provider(
+                &provider,
+                &context,
+                &[observation],
+                consent(),
+                limits,
+                &policy(),
+            )
+            .unwrap_err()
+            .field,
             "response_too_large"
+        );
+    }
+
+    #[test]
+    fn provider_must_be_allowlisted_before_transport() {
+        let observation = observation();
+        let context = build_review_context(&observation);
+        let provider = FakeProvider {
+            response: draft_bytes(),
+        };
+        let denied = AiProviderPolicy {
+            allowed_provider_ids: vec!["another-provider".into()],
+            timeout_ms: 5_000,
+        };
+        assert_eq!(
+            review_with_provider(
+                &provider,
+                &context,
+                &[observation],
+                consent(),
+                AiProviderLimits::default(),
+                &denied,
+            )
+            .unwrap_err()
+            .field,
+            "provider_not_allowlisted"
+        );
+    }
+
+    #[test]
+    fn zero_timeout_is_rejected_before_transport() {
+        let observation = observation();
+        let context = build_review_context(&observation);
+        let provider = FakeProvider {
+            response: draft_bytes(),
+        };
+        let invalid = AiProviderPolicy {
+            allowed_provider_ids: vec!["test-provider".into()],
+            timeout_ms: 0,
+        };
+        assert_eq!(
+            review_with_provider(
+                &provider,
+                &context,
+                &[observation],
+                consent(),
+                AiProviderLimits::default(),
+                &invalid,
+            )
+            .unwrap_err()
+            .field,
+            "invalid_provider_timeout"
         );
     }
 
@@ -301,6 +395,7 @@ mod tests {
                 &[observation],
                 consent(),
                 AiProviderLimits::default(),
+                &policy(),
             )
             .unwrap_err()
             .field,
