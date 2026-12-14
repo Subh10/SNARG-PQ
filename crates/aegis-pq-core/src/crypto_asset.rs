@@ -102,6 +102,18 @@ impl EvidenceProvenance {
                 return Err(CryptoInventoryError::EmptyField(field));
             }
         }
+        let expected = Self::stable_id(
+            &self.source_kind,
+            &self.source_uri,
+            self.locator.as_deref(),
+            &self.collector,
+            &self.collector_version,
+        );
+        if self.evidence_id != expected {
+            return Err(CryptoInventoryError::EvidenceIdentityMismatch(
+                self.evidence_id.clone(),
+            ));
+        }
         Ok(())
     }
 }
@@ -391,6 +403,7 @@ impl CryptoInventory {
 pub enum CryptoInventoryError {
     EmptyField(&'static str),
     AssetIdentityMismatch(String),
+    EvidenceIdentityMismatch(String),
     DuplicateAsset(String),
     DuplicateEvidence(String),
     DuplicateRelationship,
@@ -407,6 +420,9 @@ impl fmt::Display for CryptoInventoryError {
             Self::EmptyField(v) => write!(f, "empty required field: {v}"),
             Self::AssetIdentityMismatch(v) => {
                 write!(f, "asset ID does not match canonical identity: {v}")
+            }
+            Self::EvidenceIdentityMismatch(v) => {
+                write!(f, "evidence ID does not match canonical provenance: {v}")
             }
             Self::DuplicateAsset(v) => write!(f, "duplicate asset: {v}"),
             Self::DuplicateEvidence(v) => write!(f, "duplicate evidence: {v}"),
@@ -477,6 +493,16 @@ mod tests {
             CryptoAsset::stable_id(AssetKind::Package, "ml-kem", Some("0.3.4"), None, None)
         );
     }
+    #[test]
+    fn rejects_evidence_id_not_bound_to_its_provenance() {
+        let mut v = fixture();
+        v.evidence[0].source_uri = "attacker-controlled-source".into();
+        assert!(matches!(
+            v.validate(),
+            Err(CryptoInventoryError::EvidenceIdentityMismatch(_))
+        ));
+    }
+
     #[test]
     fn rejects_unknown_references_and_self_edges() {
         let mut v = fixture();
