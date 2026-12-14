@@ -119,11 +119,19 @@ pub fn review_with_provider<P: AiReviewProvider>(
     limits: AiProviderLimits,
     policy: &AiProviderPolicy,
 ) -> Result<ValidatedAiReview, AiProviderError> {
-    if !policy.allowed_provider_ids.iter().any(|id| id == provider.provider_id()) {
-        return Err(AiProviderError { field: "provider_not_allowlisted" });
+    if !policy
+        .allowed_provider_ids
+        .iter()
+        .any(|id| id == provider.provider_id())
+    {
+        return Err(AiProviderError {
+            field: "provider_not_allowlisted",
+        });
     }
     if policy.timeout_ms == 0 {
-        return Err(AiProviderError { field: "invalid_provider_timeout" });
+        return Err(AiProviderError {
+            field: "invalid_provider_timeout",
+        });
     }
     let request = prepare_request(context, consent, limits)?;
     let response = provider
@@ -305,8 +313,15 @@ mod tests {
             max_response_bytes: 8,
         };
         assert_eq!(
-            review_with_provider(&provider, &context, &[observation], consent(), limits, &policy(),)
-                .unwrap_err()
+            review_with_provider(
+                &provider,
+                &context,
+                &[observation],
+                consent(),
+                limits,
+                &policy(),
+            )
+            .unwrap_err()
                 .field,
             "response_too_large"
         );
@@ -316,7 +331,9 @@ mod tests {
     fn provider_must_be_allowlisted_before_transport() {
         let observation = observation();
         let context = build_review_context(&observation);
-        let provider = FakeProvider { response: draft_bytes() };
+        let provider = FakeProvider {
+            response: draft_bytes(),
+        };
         let denied = AiProviderPolicy {
             allowed_provider_ids: vec!["another-provider".into()],
             timeout_ms: 5_000,
