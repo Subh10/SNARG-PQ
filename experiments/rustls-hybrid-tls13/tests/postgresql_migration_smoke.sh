@@ -573,19 +573,20 @@ GRANT SELECT, INSERT, UPDATE ON aegis_authority.orchestration_audit_streams TO a
 GRANT SELECT, INSERT ON aegis_authority.orchestration_audit_events TO aegis_tenant_test;
 SQL
 
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx $'1\n2'
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx '{1,2}'
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.append_orchestration_audit_event(
- '10000000-0000-4000-8000-000000000001', 'tenant-a', 'workflow-a', '1.0.0',
- clock_timestamp(), 'workflow_planned', NULL, 'human:operator-a', 'audit-key-001'
-);
-SELECT aegis_authority.append_orchestration_audit_event(
- '10000000-0000-4000-8000-000000000002', 'tenant-a', 'workflow-a', '1.0.0',
- clock_timestamp() + interval '1 second', 'approval_requested', 'step-1',
- 'human:operator-a', 'audit-key-002'
-);
+SELECT array_agg(aegis_authority.append_orchestration_audit_event(
+    event_id, 'tenant-a', 'workflow-a', '1.0.0', recorded_at,
+    event_kind, step_id, 'human:operator-a', idempotency_key
+))::text
+FROM (VALUES
+    ('10000000-0000-4000-8000-000000000001'::uuid, clock_timestamp(),
+     'workflow_planned'::text, NULL::text, 'audit-key-001'::text),
+    ('10000000-0000-4000-8000-000000000002'::uuid, clock_timestamp() + interval '1 second',
+     'approval_requested'::text, 'step-1'::text, 'audit-key-002'::text)
+) AS events(event_id, recorded_at, event_kind, step_id, idempotency_key);
 COMMIT;
 SQL
 
