@@ -321,3 +321,88 @@ async fn lease_renewal_is_denied_when_agent_suspension_commits_first() {
     // This is a disposable CI database; preserve append-only audit evidence.
     pool.close().await;
 }
+
+
+#[tokio::test]
+async fn reclaimed_lease_fences_out_the_previous_worker_token() {
+    let Some(pool) = test_pool().await else { return };
+    let fixture = fixture(&pool).await;
+
+    // Expire the first lease, then let the production claim path reclaim it.
+    let mut expire = pool.begin().await.expect("begin lease expiry");
+    sqlx::query("SELECT set_config('aegis.tenant_id', $1, true)")
+        .bind(&fixture.tenant)
+        .execute(&mut *expire)
+        .await
+        .expect("set expiry tenant");
+    sqlx::query(
+        "UPDATE aegis_authority.tool_execution_intents
+         SET lease_expires_at=clock_timestamp()-interval '1 second',
+             updated_at=clock_timestamp()
+         WHERE tenant_id=$1 AND execution_id=$2 AND status='leased'",
+    )
+    .bind(&fixture.tenant)
+    .bind(fixture.execution)
+    .execute(&mut *expire)
+    .await
+    .expect("expire first lease");
+    expire.commit().await.expect("commit lease expiry");
+
+    let repository = PostgresExecutionRepository::new(pool.clone());
+    let replacement = repository
+        .claim_one(&fixture.principal, 60)
+        .await
+        .expect("reclaim expired lease")
+        .expect("expired lease should be reclaimable");
+    assert_eq!(replacement.execution_id, fixture.execution);
+    assert_eq!(replacement.lease_owner, fixture.claim.lease_owner);
+    assert_eq!(replacement.fencing_token, fixture.claim.fencing_token + 1);
+
+    assert!(
+        !repository
+            .renew_lease(&fixture.principal, &fixture.claim, 60)
+            .await
+            .expect("old fencing token must be rejected"),
+        "a reclaimed lease must fence out the previous token"
+    );
+    assert!(
+        repository
+            .renew_lease(&fixture.principal, &replacement, 60)
+            .await
+            .expect("current fencing token should renew"),
+        "the current lease owner and fencing token remain valid"
+    );
+
+    let mut verify = pool.begin().await.expect("begin fencing verification");
+    sqlx::query("SELECT set_config('aegis.tenant_id', $1, true)")
+        .bind(&fixture.tenant)
+        .execute(&mut *verify)
+        .await
+        .expect("set verification tenant");
+    let (status, token, acquired_events, renewed_events): (String, i64, i64, i64) =
+        sqlx::query_as(
+            "SELECT i.status,i.fencing_token,
+                    (SELECT count(*) FROM aegis_authority.tool_execution_lease_events e
+                     WHERE e.tenant_id=i.tenant_id AND e.execution_id=i.execution_id
+                       AND e.event_type='acquired'),
+                    (SELECT count(*) FROM aegis_authority.tool_execution_lease_events e
+                     WHERE e.tenant_id=i.tenant_id AND e.execution_id=i.execution_id
+                       AND e.event_type='renewed')
+             FROM aegis_authority.tool_execution_intents i
+             WHERE i.tenant_id=$1 AND i.execution_id=$2",
+        )
+        .bind(&fixture.tenant)
+        .bind(fixture.execution)
+        .fetch_one(&mut *verify)
+        .await
+        .expect("read fencing state");
+    verify.commit().await.expect("commit fencing verification");
+
+    assert_eq!(status, "leased");
+    assert_eq!(token, replacement.fencing_token);
+    assert_eq!(acquired_events, 2, "initial claim and reclaim must both be recorded");
+    assert_eq!(renewed_events, 1, "only the current fencing token may renew");
+
+    // Preserve append-only lease history in the disposable CI database.
+    pool.close().await;
+}
