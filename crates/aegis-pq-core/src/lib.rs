@@ -1,4 +1,4 @@
-//! AEGIS-PQ Core: stable, developer-facing foundations.
+//! SNARG-PQ Core: stable, developer-facing foundations.
 //!
 //! Cryptographic functionality is feature-gated and remains under evaluation.
 //! Do not treat this scaffold as a production-approved cryptographic service.
@@ -8,6 +8,9 @@ pub mod inventory;
 
 /// Canonical cryptographic assets, provenance, and explicit relationships.
 pub mod crypto_asset;
+
+/// Deterministic, evidence-linked cryptographic posture review signals.
+pub mod crypto_posture;
 
 /// Read-only Cargo manifest and lockfile parsing.
 pub mod cargo;
