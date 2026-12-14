@@ -3429,24 +3429,25 @@ mod tests {
             .expect("create agent-suspension claim-wins intent");
         let mut claim_intent_blocker = pool.begin().await.expect("begin claim intent blocker");
         set_tenant(&mut claim_intent_blocker, &tenant).await.expect("set claim intent blocker tenant");
-        sqlx::query("UPDATE aegis_authority.tool_execution_intents SET updated_at=updated_at WHERE tenant_id=$1 AND execution_id=$2")
-            .bind(&tenant).bind(claim_wins_execution.execution_id).execute(&mut *claim_intent_blocker).await
-            .expect("hold claim-wins intent row lock");
+        sqlx::query("UPDATE aegis_authority.agent_invocation_bindings SET revoked_at=revoked_at WHERE tenant_id=$1 AND agent_id=$2 AND principal_type='service' AND subject_id=$3 AND environment='test' AND revoked_at IS NULL")
+            .bind(&tenant).bind(&agent).bind(&worker_principal.subject_id)
+            .execute(&mut *claim_intent_blocker).await
+            .expect("hold claim-wins invocation-binding row lock");
         let claim_wins_pool = pool.clone();
         let claim_wins_worker = worker_principal.clone();
         let claim_wins_task = tokio::spawn(async move {
             PostgresExecutionRepository::new(claim_wins_pool).claim_one(&claim_wins_worker, 30).await
         });
-        let claim_at_intent = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let claim_at_binding = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
                 let waiting: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%aegis_authority.tool_execution_intents%' AND query LIKE '%FOR UPDATE%')"
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%aegis_authority.agent_invocation_bindings%' AND query LIKE '%FOR SHARE%')"
                 ).fetch_one(&pool).await.expect("inspect claim intent-row wait");
                 if waiting { break; }
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         }).await;
-        assert!(claim_at_intent.is_ok(), "claim must reach the intent lock while holding the agent lock");
+        assert!(claim_at_intent.is_ok(), "claim must reach the binding lock while holding the agent lock");
         let mut suspend_after_claim = pool.begin().await.expect("begin suspension after claim lock");
         set_tenant(&mut suspend_after_claim, &tenant).await.expect("set suspension-after-claim tenant");
         let suspend_tenant = tenant.clone();
