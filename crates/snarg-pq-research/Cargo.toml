@@ -5,7 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-repository.workspace = true
 description = "Isolated experimental research workspace for SNARG-PQ"
 
 [lib]
