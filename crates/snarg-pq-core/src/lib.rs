@@ -54,6 +54,10 @@ pub mod connector_adapter;
 /// Validated ticket-draft connector adapter over an application-owned transport.
 pub mod ticket_draft_adapter;
 
+/// Opt-in HTTPS ticket-draft transport policy over host-supplied HTTP and secrets.
+#[cfg(feature = "ai-provider-secrets")]
+pub mod ticket_draft_https;
+
 /// Explicitly opted-in, bounded provider transport boundary for AI review.
 pub mod ai_provider;
 
