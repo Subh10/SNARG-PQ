@@ -75,6 +75,7 @@ pub fn evaluate_cases(
                 false
             }
             (ExpectedBenchmarkResult::Accepted, Err(_)) => false,
+            (ExpectedBenchmarkResult::Rejected { .. }, Ok(_)) => false,
         };
         if matched {
             report.passed += 1;
