@@ -3,8 +3,9 @@
 //! This module defines a bounded transport contract only. It ships no network
 //! client, provider SDK, credential loader, or default provider. Applications
 //! must explicitly enable review and approve external data transfer. Provider
-//! adapters must enforce their own TLS, timeout, retry, and secret-handling
-//! policies. Returned drafts remain untrusted and pass the existing local
+//! adapters must enforce their own TLS and secret-handling policies and honor
+//! the caller's timeout without implicit retries. Returned drafts remain untrusted
+//! and pass the existing local
 //! evidence validator before being returned.
 
 use crate::ai_review::{
@@ -49,7 +50,6 @@ pub struct AiProviderPolicy {
     pub allowed_provider_ids: Vec<String>,
     pub timeout_ms: u64,
 }
-
 
 /// Versioned, minimized request envelope. It contains only the review context
 /// already constructed from deterministic observations.
@@ -309,6 +309,54 @@ mod tests {
                 .unwrap_err()
                 .field,
             "response_too_large"
+        );
+    }
+
+    #[test]
+    fn provider_must_be_allowlisted_before_transport() {
+        let observation = observation();
+        let context = build_review_context(&observation);
+        let provider = FakeProvider { response: draft_bytes() };
+        let denied = AiProviderPolicy {
+            allowed_provider_ids: vec!["another-provider".into()],
+            timeout_ms: 5_000,
+        };
+        assert_eq!(
+            review_with_provider(
+                &provider,
+                &context,
+                &[observation],
+                consent(),
+                AiProviderLimits::default(),
+                &denied,
+            )
+            .unwrap_err()
+            .field,
+            "provider_not_allowlisted"
+        );
+    }
+
+    #[test]
+    fn zero_timeout_is_rejected_before_transport() {
+        let observation = observation();
+        let context = build_review_context(&observation);
+        let provider = FakeProvider { response: draft_bytes() };
+        let invalid = AiProviderPolicy {
+            allowed_provider_ids: vec!["test-provider".into()],
+            timeout_ms: 0,
+        };
+        assert_eq!(
+            review_with_provider(
+                &provider,
+                &context,
+                &[observation],
+                consent(),
+                AiProviderLimits::default(),
+                &invalid,
+            )
+            .unwrap_err()
+            .field,
+            "invalid_provider_timeout"
         );
     }
 
