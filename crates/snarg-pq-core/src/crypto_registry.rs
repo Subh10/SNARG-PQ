@@ -206,7 +206,9 @@ pub fn entries() -> &'static [AlgorithmRegistryEntry] {
 
 /// Look up an exact canonical algorithm identifier. Unknown identifiers are not guessed.
 pub fn get(canonical_id: &str) -> Option<&'static AlgorithmRegistryEntry> {
-    ENTRIES.iter().find(|entry| entry.canonical_id == canonical_id)
+    ENTRIES
+        .iter()
+        .find(|entry| entry.canonical_id == canonical_id)
 }
 
 #[cfg(test)]
@@ -230,7 +232,11 @@ mod tests {
     fn every_entry_has_unique_id_and_normative_provenance() {
         let mut ids = HashSet::new();
         for entry in entries() {
-            assert!(ids.insert(entry.canonical_id), "duplicate {}", entry.canonical_id);
+            assert!(
+                ids.insert(entry.canonical_id),
+                "duplicate {}",
+                entry.canonical_id
+            );
             assert!(entry.source_url.starts_with("https://csrc.nist.gov/"));
             assert_eq!(entry.publication_date, "2024-08-13");
             assert_eq!(entry.lifecycle, StandardLifecycle::Final);
@@ -246,15 +252,24 @@ mod tests {
     #[test]
     fn registry_covers_all_standardized_parameter_sets() {
         assert_eq!(
-            entries().iter().filter(|entry| entry.standard_id == "FIPS 203").count(),
+            entries()
+                .iter()
+                .filter(|entry| entry.standard_id == "FIPS 203")
+                .count(),
             3
         );
         assert_eq!(
-            entries().iter().filter(|entry| entry.standard_id == "FIPS 204").count(),
+            entries()
+                .iter()
+                .filter(|entry| entry.standard_id == "FIPS 204")
+                .count(),
             3
         );
         assert_eq!(
-            entries().iter().filter(|entry| entry.standard_id == "FIPS 205").count(),
+            entries()
+                .iter()
+                .filter(|entry| entry.standard_id == "FIPS 205")
+                .count(),
             12
         );
     }
