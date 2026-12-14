@@ -582,7 +582,7 @@ DO $$
 DECLARE
     first_sequence bigint;
     second_sequence bigint;
-    first_time timestamptz := clock_timestamp();
+    first_time timestamptz := '2026-01-01 00:00:00+00'::timestamptz;
 BEGIN
     first_sequence := aegis_authority.append_orchestration_audit_event(
         '10000000-0000-4000-8000-000000000001', 'tenant-a', 'workflow-a', '1.0.0',
@@ -617,7 +617,7 @@ SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT aegis_authority.append_orchestration_audit_event(
  '10000000-0000-4000-8000-000000000003', 'tenant-a', 'workflow-a', '1.0.0',
- clock_timestamp() + interval '2 seconds', 'dry_run_completed', NULL,
+ '2026-01-01 00:00:02+00'::timestamptz, 'dry_run_completed', NULL,
  'human:operator-b', 'audit-key-003'
 );
 COMMIT;
@@ -634,7 +634,7 @@ SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.append_orchestration_audit_event(
  '10000000-0000-4000-8000-000000000004', 'tenant-a', 'workflow-a', '1.0.0',
- clock_timestamp() + interval '2 seconds', 'dry_run_completed', NULL,
+ '2026-01-01 00:00:02+00'::timestamptz, 'dry_run_completed', NULL,
  'human:operator-a', 'audit-key-001'
 );
 COMMIT;
@@ -650,7 +650,7 @@ SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.append_orchestration_audit_event(
  '10000000-0000-4000-8000-000000000005', 'tenant-a', 'workflow-a', '1.0.0',
- clock_timestamp(), 'dry_run_completed', NULL,
+ '2026-01-01 00:00:00.500+00'::timestamptz, 'dry_run_completed', NULL,
  'human:operator-a', 'audit-key-005'
 );
 COMMIT;
