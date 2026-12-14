@@ -1455,7 +1455,7 @@ mod tests {
         let wait_for_lock = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
                 let waiting: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%aegis_authority.agents%' AND query LIKE '%FOR SHARE%')"
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%locked_agent AS MATERIALIZED%')"
                 ).fetch_one(&pool).await.expect("inspect PostgreSQL lock wait");
                 if waiting { break; }
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -3387,10 +3387,6 @@ mod tests {
         // claim and renewal; these tests concern durable DB state, not provider
         // cancellation.
 
-        let mut suspend_first_request = request.clone();
-        suspend_first_request.idempotency_key = format!("idem-agent-suspend-before-claim-{suffix}");
-        let suspend_first_execution = repo.create_intent(&principal, &suspend_first_request).await
-            .expect("create pending intent for suspension-before-claim test");
         // Suspension wins before claim obtains FOR SHARE: the waiting claim
         // must re-check the updated agent row and leave the intent pending.
         let mut suspended_claim_request = request.clone();
