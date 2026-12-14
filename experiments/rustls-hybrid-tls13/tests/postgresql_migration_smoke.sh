@@ -569,8 +569,9 @@ echo "PostgreSQL migrations 0001-0007, immutable verifier profile lifecycle and 
 # Durable orchestration audit: database-assigned ordering, tenant isolation,
 # per-stream idempotency, monotonic timestamps, and immutable event rows.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-GRANT SELECT, INSERT, UPDATE ON aegis_authority.orchestration_audit_streams TO aegis_tenant_test;
-GRANT SELECT, INSERT ON aegis_authority.orchestration_audit_events TO aegis_tenant_test;
+GRANT SELECT ON aegis_authority.orchestration_audit_streams TO aegis_tenant_test;
+GRANT SELECT ON aegis_authority.orchestration_audit_events TO aegis_tenant_test;
+GRANT EXECUTE ON FUNCTION aegis_authority.append_orchestration_audit_event(uuid, text, text, text, timestamptz, text, text, text, text) TO aegis_tenant_test;
 SQL
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
