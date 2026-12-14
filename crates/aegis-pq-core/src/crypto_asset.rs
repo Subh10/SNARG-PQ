@@ -374,7 +374,13 @@ impl CryptoInventory {
             if let Some(p)=&a.parameter_set{props.push(serde_json::json!({"name":"aegis:parameter-set","value":p}));}
             props.extend(a.evidence_ids.iter().map(|id|serde_json::json!({"name":"aegis:evidence-id","value":id})));
             let mut c=serde_json::json!({"type":"library","bom-ref":a.asset_id,"name":a.name,"properties":props});
-            if let Some(v)=&a.version{c["version"]=serde_json::json!(v);}if let Some(p)=&a.purl{c["purl"]=serde_json::json!(p);}c
+            if let Some(v) = &a.version {
+                c["version"] = serde_json::json!(v);
+            }
+            if let Some(p) = &a.purl {
+                c["purl"] = serde_json::json!(p);
+            }
+            c
         }).collect();
         let dependencies: Vec<serde_json::Value> = self
             .assets
