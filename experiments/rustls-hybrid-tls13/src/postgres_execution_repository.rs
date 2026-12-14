@@ -3133,6 +3133,68 @@ mod tests {
             .execute(&mut *restore_worker_tx).await.expect("restore worker invocation binding");
         restore_worker_tx.commit().await.expect("commit restored worker binding");
 
+        // Claim must lock the active worker binding before locking/updating the
+        // intent. Hold a concurrent revocation open and prove the claim waits,
+        // then re-evaluates the binding after the revocation commits.
+        let mut race_request = request.clone();
+        race_request.idempotency_key = format!("idem-claim-revocation-race-{suffix}");
+        let race_execution = repo.create_intent(&principal, &race_request).await
+            .expect("create claim/revocation race intent");
+        let mut race_revoke = pool.begin().await.expect("begin claim/revocation race");
+        set_tenant(&mut race_revoke, &tenant).await.expect("set claim/revocation tenant");
+        sqlx::query(
+            "UPDATE aegis_authority.agent_invocation_bindings
+             SET revoked_at=clock_timestamp()
+             WHERE tenant_id=$1 AND agent_id=$2 AND principal_type='service'
+               AND subject_id=$3 AND environment='test' AND revoked_at IS NULL"
+        ).bind(&tenant).bind(&agent).bind(&worker_principal.subject_id)
+         .execute(&mut *race_revoke).await.expect("stage worker-binding revocation");
+
+        let claim_pool = pool.clone();
+        let claim_principal = worker_principal.clone();
+        let claim_task = tokio::spawn(async move {
+            PostgresExecutionRepository::new(claim_pool)
+                .claim_one(&claim_principal, 30).await
+        });
+        let claim_waiting = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (
+                        SELECT 1 FROM pg_stat_activity
+                        WHERE wait_event_type='Lock'
+                          AND query LIKE '%agent_invocation_bindings%'
+                          AND query LIKE '%FOR SHARE OF b%'
+                    )"
+                ).fetch_one(&pool).await.expect("inspect claim lock wait");
+                if waiting { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await;
+        assert!(claim_waiting.is_ok(),
+            "worker claim must wait for an in-flight invocation-binding revocation");
+        race_revoke.commit().await.expect("commit worker-binding revocation");
+        assert!(claim_task.await.expect("join claim task")
+            .expect("claim after revocation").is_none(),
+            "claim must revalidate and reject the binding after revocation commits");
+
+        let mut restore_after_race = pool.begin().await.expect("restore worker binding after race");
+        set_tenant(&mut restore_after_race, &tenant).await.expect("set post-race restoration tenant");
+        sqlx::query(
+            "INSERT INTO aegis_authority.agent_invocation_bindings
+             (tenant_id,agent_id,binding_id,principal_type,subject_id,environment,not_before,expires_at,created_by)
+             VALUES ($1,$2,$3,'service',$4,'test',$5,$6,'test-admin')"
+        ).bind(&tenant).bind(&agent).bind(format!("worker-binding-post-race-{suffix}"))
+         .bind(&worker_principal.subject_id).bind(Utc::now()-Duration::minutes(1))
+         .bind(Utc::now()+Duration::hours(1))
+         .execute(&mut *restore_after_race).await.expect("restore worker binding after race");
+        restore_after_race.commit().await.expect("commit post-race worker binding");
+        assert_eq!(race_execution.execution_id,
+            sqlx::query_scalar::<_, Uuid>(
+                "SELECT execution_id FROM aegis_authority.tool_execution_intents
+                 WHERE tenant_id=$1 AND execution_id=$2 AND status='pending'"
+            ).bind(&tenant).bind(race_execution.execution_id)
+             .fetch_one(&pool).await.expect("race intent remains pending"));
+
         let other_worker = VerifiedExecutionPrincipal::from_verified_context(
             tenant.clone(), "service".into(), "service:other-worker".into(),
         ).expect("other worker principal");
