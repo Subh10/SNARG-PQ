@@ -111,14 +111,18 @@ impl OrchestrationAuditLog {
         if self.events.len() >= MAX_ORCHESTRATION_AUDIT_EVENTS {
             return Err(OrchestrationAuditLogError::CapacityExceeded);
         }
-        if self.events.iter().any(|prior| {
-            prior.event.idempotency_key == event.idempotency_key
-        }) {
+        if self
+            .events
+            .iter()
+            .any(|prior| prior.event.idempotency_key == event.idempotency_key)
+        {
             return Err(OrchestrationAuditLogError::DuplicateIdempotencyKey);
         }
-        if self.events.last().is_some_and(|prior| {
-            recorded_at_unix <= prior.recorded_at_unix
-        }) {
+        if self
+            .events
+            .last()
+            .is_some_and(|prior| recorded_at_unix <= prior.recorded_at_unix)
+        {
             return Err(OrchestrationAuditLogError::NonMonotonicTimestamp);
         }
 
@@ -172,8 +176,9 @@ mod tests {
             OrchestrationAuditKind::ApprovalRequested
             | OrchestrationAuditKind::ApprovalGranted
             | OrchestrationAuditKind::ApprovalRejected => Some("step-1".into()),
-            OrchestrationAuditKind::WorkflowPlanned
-            | OrchestrationAuditKind::DryRunCompleted => None,
+            OrchestrationAuditKind::WorkflowPlanned | OrchestrationAuditKind::DryRunCompleted => {
+                None
+            },
         };
         OrchestrationAuditEvent {
             workflow_id: "workflow-audit-1".into(),
