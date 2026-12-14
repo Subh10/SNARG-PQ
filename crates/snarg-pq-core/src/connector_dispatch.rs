@@ -5,9 +5,9 @@
 //! A future runtime must revalidate tenant identity, approval state, grants,
 //! revocation state, and idempotency inside its durable transaction boundary.
 
+use crate::approval_lifecycle::ApprovalLifecycleState;
 use crate::connector_authorization::{ConnectorAuthorizationError, authorize_approved_step};
 use crate::security_orchestration::SecurityWorkflow;
-use crate::approval_lifecycle::ApprovalLifecycleState;
 
 /// Version of the connector dispatch intent contract.
 pub const CONNECTOR_DISPATCH_VERSION: &str = "1.0.0";
