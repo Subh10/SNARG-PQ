@@ -538,4 +538,317 @@ async fn competing_workers_cannot_claim_the_same_execution_twice() {
 
     // Preserve append-only lease history in the disposable CI database.
     pool.close().await;
+
+
+#[tokio::test]
+async fn claim_and_binding_revocation_obey_commit_order() {
+    let Some(pool) = test_pool().await else { return };
+
+    // If revocation commits first, a later claim must not reserve the intent.
+    let revoked_first = fixture(&pool).await;
+    let mut expire = pool.begin().await.expect("begin first lease expiry");
+    sqlx::query("SELECT set_config('aegis.tenant_id', $1, true)")
+        .bind(&revoked_first.tenant)
+        .execute(&mut *expire)
+        .await
+        .expect("set first expiry tenant");
+    sqlx::query(
+        "UPDATE aegis_authority.tool_execution_intents
+         SET lease_expires_at=clock_timestamp()-interval '1 second'
+         WHERE tenant_id=$1 AND execution_id=$2 AND status='leased'",
+    )
+    .bind(&revoked_first.tenant)
+    .bind(revoked_first.execution)
+    .execute(&mut *expire)
+    .await
+    .expect("expire first lease");
+    expire.commit().await.expect("commit first expiry");
+
+    let mut revoke = pool.begin().await.expect("begin first binding revocation");
+    sqlx::query("SELECT set_config('aegis.tenant_id', $1, true)")
+        .bind(&revoked_first.tenant)
+        .execute(&mut *revoke)
+        .await
+        .expect("set first revocation tenant");
+    sqlx::query(
+        "UPDATE aegis_authority.agent_invocation_bindings
+         SET revoked_at=clock_timestamp()
+         WHERE tenant_id=$1 AND agent_id=$2 AND binding_id=$3 AND revoked_at IS NULL",
+    )
+    .bind(&revoked_first.tenant)
+    .bind(&revoked_first.agent)
+    .bind(&revoked_first.binding)
+    .execute(&mut *revoke)
+    .await
+    .expect("revoke first binding");
+    revoke.commit().await.expect("commit first binding revocation");
+
+    let repository = PostgresExecutionRepository::new(pool.clone());
+    assert!(
+        repository.claim_one(&revoked_first.principal, 60).await
+            .expect("claim after committed revocation")
+            .is_none(),
+        "a binding revoked before claim must not authorize a new lease"
+    );
+
+    // If claim starts while revocation is uncommitted, either it serializes
+    // first (and the subsequent renewal is denied) or waits for revocation
+    // and returns no claim. A lease is a reservation, never dispatch authority.
+    let claim_first = fixture(&pool).await;
+    let mut expire = pool.begin().await.expect("begin second lease expiry");
+    sqlx::query("SELECT set_config('aegis.tenant_id', $1, true)")
+        .bind(&claim_first.tenant)
+        .execute(&mut *expire)
+        .await
+        .expect("set second expiry tenant");
+    sqlx::query(
+        "UPDATE aegis_authority.tool_execution_intents
+         SET lease_expires_at=clock_timestamp()-interval '1 second'
+         WHERE tenant_id=$1 AND execution_id=$2 AND status='leased'",
+    )
+    .bind(&claim_first.tenant)
+    .bind(claim_first.execution)
+    .execute(&mut *expire)
+    .await
+    .expect("expire second lease");
+    expire.commit().await.expect("commit second expiry");
+
+    let mut revoke = pool.begin().await.expect("begin concurrent binding revocation");
+    sqlx::query("SELECT set_config('aegis.tenant_id', $1, true)")
+        .bind(&claim_first.tenant)
+        .execute(&mut *revoke)
+        .await
+        .expect("set concurrent revocation tenant");
+    sqlx::query(
+        "UPDATE aegis_authority.agent_invocation_bindings
+         SET revoked_at=clock_timestamp()
+         WHERE tenant_id=$1 AND agent_id=$2 AND binding_id=$3 AND revoked_at IS NULL",
+    )
+    .bind(&claim_first.tenant)
+    .bind(&claim_first.agent)
+    .bind(&claim_first.binding)
+    .execute(&mut *revoke)
+    .await
+    .expect("stage concurrent binding revocation");
+
+    let repository_for_claim = PostgresExecutionRepository::new(pool.clone());
+    let principal = claim_first.principal.clone();
+    let claim_task = tokio::spawn(async move {
+        repository_for_claim.claim_one(&principal, 60).await
+    });
+
+    let blocked_on_binding = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        async {
+            loop {
+                if claim_task.is_finished() {
+                    break false;
+                }
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (
+                       SELECT 1 FROM pg_stat_activity
+                       WHERE wait_event_type='Lock'
+                         AND query LIKE '%agent_invocation_bindings%'
+                     )",
+                )
+                .fetch_one(&pool)
+                .await
+                .expect("inspect claim/revocation lock wait");
+                if waiting {
+                    break true;
+                }
+                tokio::task::yield_now().await;
+            }
+        },
+    )
+    .await
+    .expect("claim must either finish or expose its authority-row lock wait");
+
+    if blocked_on_binding {
+        revoke.commit().await.expect("commit revocation before blocked claim");
+        assert!(
+            claim_task.await.expect("join blocked claim")
+                .expect("claim query after revocation")
+                .is_none(),
+            "claim waiting behind committed revocation must be denied"
+        );
+    } else {
+        let claimed = claim_task.await.expect("join claim that serialized first")
+            .expect("claim query before revocation commit")
+            .expect("claim may reserve before revocation commits");
+        revoke.commit().await.expect("commit revocation after claim");
+        assert!(
+            !PostgresExecutionRepository::new(pool.clone())
+                .renew_lease(&claim_first.principal, &claimed, 60)
+                .await
+                .expect("revalidate claim after binding revocation"),
+            "a lease claimed before revocation must not renew after revocation commits"
+        );
+    }
+
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn concurrent_renewals_serialize_without_lost_updates() {
+    let Some(pool) = test_pool().await else { return };
+    let fixture = fixture(&pool).await;
+
+    // Hold the intent row so both production renewal calls reach and queue on
+    // the same final compare-and-swap update before either can commit.
+    let mut hold = pool.begin().await.expect("begin renewal serialization lock");
+    sqlx::query("SELECT set_config('aegis.tenant_id', $1, true)")
+        .bind(&fixture.tenant)
+        .execute(&mut *hold)
+        .await
+        .expect("set renewal lock tenant");
+    sqlx::query(
+        "SELECT execution_id FROM aegis_authority.tool_execution_intents
+         WHERE tenant_id=$1 AND execution_id=$2 FOR UPDATE",
+    )
+    .bind(&fixture.tenant)
+    .bind(fixture.execution)
+    .fetch_one(&mut *hold)
+    .await
+    .expect("hold execution intent row");
+
+    let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(3));
+    let first_repo = PostgresExecutionRepository::new(pool.clone());
+    let second_repo = PostgresExecutionRepository::new(pool.clone());
+    let first_principal = fixture.principal.clone();
+    let second_principal = fixture.principal.clone();
+    let first_claim = fixture.claim.clone();
+    let second_claim = fixture.claim.clone();
+    let first_barrier = barrier.clone();
+    let second_barrier = barrier.clone();
+    let first = tokio::spawn(async move {
+        first_barrier.wait().await;
+        first_repo.renew_lease(&first_principal, &first_claim, 60).await
+    });
+    let second = tokio::spawn(async move {
+        second_barrier.wait().await;
+        second_repo.renew_lease(&second_principal, &second_claim, 60).await
+    });
+    barrier.wait().await;
+
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*)::bigint FROM pg_stat_activity
+                 WHERE wait_event_type='Lock'
+                   AND query LIKE '%UPDATE aegis_authority.tool_execution_intents%'
+                   AND query LIKE '%lease_expires_at%'",
+            )
+            .fetch_one(&pool)
+            .await
+            .expect("inspect concurrent renewal lock waits");
+            if waiting >= 2 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("both renewals must queue on the execution-intent row");
+
+    hold.commit().await.expect("release renewal serialization lock");
+    assert!(
+        first.await.expect("join first renewal").expect("first renewal SQL"),
+        "first renewal should succeed for the current owner and token"
+    );
+    assert!(
+        second.await.expect("join second renewal").expect("second renewal SQL"),
+        "second renewal should serialize and succeed for the same current owner and token"
+    );
+
+    let mut verify = pool.begin().await.expect("begin concurrent renewal verification");
+    sqlx::query("SELECT set_config('aegis.tenant_id', $1, true)")
+        .bind(&fixture.tenant)
+        .execute(&mut *verify)
+        .await
+        .expect("set renewal verification tenant");
+    let (status, token, live, renewed_events): (String, i64, bool, i64) =
+        sqlx::query_as(
+            "SELECT i.status,i.fencing_token,
+                    i.lease_expires_at > clock_timestamp(),
+                    (SELECT count(*) FROM aegis_authority.tool_execution_lease_events e
+                     WHERE e.tenant_id=i.tenant_id AND e.execution_id=i.execution_id
+                       AND e.event_type='renewed')
+             FROM aegis_authority.tool_execution_intents i
+             WHERE i.tenant_id=$1 AND i.execution_id=$2",
+        )
+        .bind(&fixture.tenant)
+        .bind(fixture.execution)
+        .fetch_one(&mut *verify)
+        .await
+        .expect("read concurrent renewal state");
+    verify.commit().await.expect("commit renewal verification");
+
+    assert_eq!(status, "leased");
+    assert_eq!(token, fixture.claim.fencing_token);
+    assert!(live, "the serialized renewals must leave a live lease");
+    assert_eq!(renewed_events, 2, "both successful renewals must be audited");
+
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn revoked_grant_blocks_lease_renewal_and_expired_reclaim() {
+    let Some(pool) = test_pool().await else { return };
+    let fixture = fixture(&pool).await;
+
+    let mut revoke = pool.begin().await.expect("begin tool-grant revocation");
+    sqlx::query("SELECT set_config('aegis.tenant_id', $1, true)")
+        .bind(&fixture.tenant)
+        .execute(&mut *revoke)
+        .await
+        .expect("set grant revocation tenant");
+    sqlx::query(
+        "UPDATE aegis_authority.tool_grants
+         SET revoked_at=clock_timestamp(), grant_version=grant_version+1
+         WHERE tenant_id=$1 AND agent_id=$2 AND grant_id=$3 AND revoked_at IS NULL",
+    )
+    .bind(&fixture.tenant)
+    .bind(&fixture.agent)
+    .bind(&fixture.grant)
+    .execute(&mut *revoke)
+    .await
+    .expect("revoke fixture grant");
+    revoke.commit().await.expect("commit grant revocation");
+
+    let repository = PostgresExecutionRepository::new(pool.clone());
+    assert!(
+        !repository.renew_lease(&fixture.principal, &fixture.claim, 60)
+            .await.expect("renewal after grant revocation"),
+        "a revoked or version-mismatched grant must not keep a lease alive"
+    );
+
+    let mut expire = pool.begin().await.expect("begin revoked-grant lease expiry");
+    sqlx::query("SELECT set_config('aegis.tenant_id', $1, true)")
+        .bind(&fixture.tenant)
+        .execute(&mut *expire)
+        .await
+        .expect("set revoked-grant expiry tenant");
+    sqlx::query(
+        "UPDATE aegis_authority.tool_execution_intents
+         SET lease_expires_at=clock_timestamp()-interval '1 second'
+         WHERE tenant_id=$1 AND execution_id=$2 AND status='leased'",
+    )
+    .bind(&fixture.tenant)
+    .bind(fixture.execution)
+    .execute(&mut *expire)
+    .await
+    .expect("expire revoked-grant lease");
+    expire.commit().await.expect("commit revoked-grant lease expiry");
+
+    assert!(
+        repository.claim_one(&fixture.principal, 60).await
+            .expect("claim after grant revocation")
+            .is_none(),
+        "a revoked grant must not be eligible for lease reclaim"
+    );
+
+    pool.close().await;
+}
+
 }
