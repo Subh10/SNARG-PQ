@@ -851,6 +851,21 @@ then
   exit 1
 fi
 
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.record_connector_approval_decision(
+ 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
+ 'human:forged-reviewer', 'approved', 'forged actor test', 'approval-decision-forged'
+);
+COMMIT;
+SQL
+then
+  echo "ERROR: approval accepted a caller-supplied actor different from the authenticated database principal" >&2
+  exit 1
+fi
+
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx recorded
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
@@ -959,6 +974,18 @@ SELECT
  has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_outbox', 'TRUNCATE');
 SQL
 
+
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT * FROM aegis_authority.claim_connector_dispatch_outbox('tenant-a', 'forged-worker', 30);
+COMMIT;
+SQL
+then
+  echo "ERROR: outbox accepted a caller-supplied worker identity different from the authenticated database principal" >&2
+  exit 1
+fi
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
