@@ -1,8 +1,8 @@
-# AEGIS-PQ Integrate Fuzzing: Independent Review Brief
+# SNARG-PQ Integrate Fuzzing: Independent Review Brief
 
 ## Review request
 
-Please independently review the bounded fuzzing harnesses and GitHub Actions automation for the experimental, opt-in AEGIS-PQ Integrate primitive APIs. The requested review is limited to fuzz harness quality, test coverage, workflow safety, reproducibility, and interpretation of results.
+Please independently review the bounded fuzzing harnesses and GitHub Actions automation for the experimental, opt-in SNARG-PQ Integrate primitive APIs. The requested review is limited to fuzz harness quality, test coverage, workflow safety, reproducibility, and interpretation of results.
 
 This is a request for critical findings, not an assertion that the work has been reviewed, approved, audited, or found secure.
 
@@ -10,7 +10,7 @@ This is a request for critical findings, not an assertion that the work has been
 
 The review set is stacked on the Integrate work:
 
-- PR #21 — bounded API fuzzing: https://github.com/Subh10/Subh10-aegis-pq/pull/21
+- PR #21 — bounded API fuzzing: https://github.com/Subh10/SNARG-PQ/pull/21
 - PR #22 — ML-KEM decapsulation ciphertext-content fuzzing: https://github.com/Subh10/Subh10-aegis-pq/pull/22
 - PR #23 — scheduled extended fuzz campaigns: https://github.com/Subh10/Subh10-aegis-pq/pull/23
 - PR #25 — fuzz input partitioning and target-specific bounds: https://github.com/Subh10/Subh10-aegis-pq/pull/25

@@ -1,4 +1,4 @@
-# AEGIS-PQ Integrate: AEAD API design
+# SNARG-PQ Integrate: AEAD API design
 
 Status: design-only; RustCrypto AES-GCM-SIV candidate under review; no AEAD implementation is included in this branch
 Parent: HKDF integration PR #3, head `cc140f494da33aa3a1dfc4bd9212300225a0ac81`
@@ -7,7 +7,7 @@ Candidate construction: AES-256-GCM-SIV (RFC 8452), 256-bit key, 96-bit nonce, 1
 
 ## Goal
 
-Add a small, opt-in authenticated-encryption boundary that consumes the 32-byte key derived by AEGIS-PQ's ML-KEM-768 + HKDF-SHA-256 path. Use an established library implementation; do not implement AES, POLYVAL, GCM-SIV, nonce generation, or tag verification ourselves.
+Add a small, opt-in authenticated-encryption boundary that consumes the 32-byte key derived by SNARG-PQ's ML-KEM-768 + HKDF-SHA-256 path. Use an established library implementation; do not implement AES, POLYVAL, GCM-SIV, nonce generation, or tag verification ourselves.
 
 This is an AEAD primitive wrapper, not a complete secure messaging protocol. ML-KEM does not authenticate the peer or the encapsulation sender. AEAD authenticates ciphertext under a key and supplied AAD; it does not independently establish identity, prevent replay, or define a key exchange protocol.
 
@@ -58,7 +58,7 @@ pub fn open(
 - The key remains the existing `MlKem768DerivedKey` wrapper. Borrow it through the existing scoped API and construct the RustCrypto `Aes256GcmSiv` key wrapper locally for each operation.
 - Generate a fresh 96-bit nonce from the operating-system CSPRNG for each seal operation; serialize it with the ciphertext and reconstruct the fixed-size nonce on open.
 - The authentication tag is appended to the ciphertext as required by the backend API; the first version uses the backend's full 128-bit tag.
-- The fixed AEGIS-PQ AEAD domain separator is prepended to caller AAD. Caller AAD must be an unambiguously encoded protocol context; it should bind relevant protocol version, algorithm suite, sender/recipient roles or identities, and message metadata. These are protocol design responsibilities, not inferred by the library.
+- The fixed legacy AEAD protocol domain separator is prepended to caller AAD. Caller AAD must be an unambiguously encoded protocol context; it should bind relevant protocol version, algorithm suite, sender/recipient roles or identities, and message metadata. These are protocol design responsibilities, not inferred by the library.
 
 This API shape is a proposal only. Confirm ownership, error semantics, nonce conversion, and zeroization behavior against the exact 1.18.1 source before writing code.
 
@@ -140,10 +140,10 @@ Exact release tags inspected:
 - `RustCrypto/AEADs`, tag `aes-gcm-siv-v0.12.1`: the crate declares Rust 1.85. Its `Cipher::new` derives per-record MAC/encryption keys and, with the crate's `zeroize` feature, explicitly zeroizes the temporary `mac_key`, `enc_key`, and AES block buffers after constructing the per-record cipher.
 - `RustCrypto/block-ciphers`, tag `aes-v0.9.1`: the crate declares Rust 1.85. Its software, autodetected, x86, and ARM backends implement drop-time zeroization of the AES expanded-key state when the `zeroize` feature is enabled.
 - `RustCrypto/universal-hashes`, tag `polyval-v0.7.1`: the crate declares Rust 1.85. `Polyval` implements `Drop` and clears its state when `zeroize` is enabled; both software and intrinsics state backends implement `Zeroize`.
-- `aes-gcm-siv 0.12.1` has an implicit optional-dependency feature named `zeroize` that clears its own per-record intermediates. Its manifest does not forward that feature to `aes/zeroize` or `polyval/zeroize`; the AEGIS-PQ feature must therefore enable those exact direct dependencies with their zeroize features as well.
-- The outer `AesGcmSiv` type derives `Clone`; the AEGIS-PQ wrapper must not expose `Clone` or otherwise permit key duplication. Its retained key-generating AES object is dropped as a member, and each per-record cipher owns AES and POLYVAL members whose drops clear their internal state under the enabled features.
+- `aes-gcm-siv 0.12.1` has an implicit optional-dependency feature named `zeroize` that clears its own per-record intermediates. Its manifest does not forward that feature to `aes/zeroize` or `polyval/zeroize`; the SNARG-PQ feature must therefore enable those exact direct dependencies with their zeroize features as well.
+- The outer `AesGcmSiv` type derives `Clone`; the SNARG-PQ wrapper must not expose `Clone` or otherwise permit key duplication. Its retained key-generating AES object is dropped as a member, and each per-record cipher owns AES and POLYVAL members whose drops clear their internal state under the enabled features.
 
-This establishes explicit cleanup paths for the reviewed Rust-owned key schedules and POLYVAL state in the pinned dependency versions. It does not establish that every compiler register, stack copy, crash dump, or caller-created copy is erased. The AEGIS-PQ API must not claim absolute zeroization or production security.
+This establishes explicit cleanup paths for the reviewed Rust-owned key schedules and POLYVAL state in the pinned dependency versions. It does not establish that every compiler register, stack copy, crash dump, or caller-created copy is erased. The SNARG-PQ API must not claim absolute zeroization or production security.
 
 ## Proposed exact dependency experiment
 

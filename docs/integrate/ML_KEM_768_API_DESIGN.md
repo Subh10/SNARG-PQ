@@ -1,4 +1,4 @@
-# AEGIS-PQ Integrate: ML-KEM-768 API design
+# SNARG-PQ Integrate: ML-KEM-768 API design
 
 Status: feature-gated API under review  
 Feature gate: `ml-kem-api` (opt-in; default features remain empty)  
@@ -11,9 +11,9 @@ Provide a deliberately scoped ML-KEM-768 library boundary without implying produ
 ## Current implementation
 
 - Key generation, encapsulation, and decapsulation are exposed through a thin API.
-- The private decapsulation key is held in an AEGIS-PQ newtype with a private field. The wrapper intentionally provides no `Debug`, `Clone`, or public byte-conversion implementation.
+- The private decapsulation key is held in an SNARG-PQ newtype with a private field. The wrapper intentionally provides no `Debug`, `Clone`, or public byte-conversion implementation.
 - The public key and ciphertext remain backend types.
-- The shared secret is held in `zeroize::Zeroizing<SharedKey>` behind a non-`Copy`, non-`Clone` AEGIS-PQ wrapper. Its `with_bytes` closure lends a byte slice for scoped use; callers can still deliberately copy it, so this is a guardrail rather than a guarantee against every copy.
+- The shared secret is held in `zeroize::Zeroizing<SharedKey>` behind a non-`Copy`, non-`Clone` SNARG-PQ wrapper. Its `with_bytes` closure lends a byte slice for scoped use; callers can still deliberately copy it, so this is a guardrail rather than a guarantee against every copy.
 - The wrapper narrows accidental API exposure; it does **not** prove complete zeroization, prevent memory disclosure, or secure application storage and lifecycle.
 
 ## Security boundaries and non-goals
@@ -27,8 +27,8 @@ Provide a deliberately scoped ML-KEM-768 library boundary without implying produ
 
 ## Secret handling review requirements
 
-1. The pinned crate's 0.3.4 source has a feature-gated `Drop` implementation for `DecapsulationKey` that zeroizes the PKE decryption key, seed material when present, and implicit-rejection value. The backend type also derives `Clone`; the AEGIS-PQ private-key wrapper intentionally does not expose that trait. Copies made inside the backend or before wrapping remain outside this wrapper guarantee.
-2. `SharedKey` is a 32-byte `hybrid_array::Array` that implements both `Zeroize` and `Copy`. AEGIS-PQ wraps it in `zeroize::Zeroizing` and exposes only scoped borrowing through `with_bytes`. This reduces accidental copies but cannot prevent a caller from deliberately copying borrowed bytes.
+1. The pinned crate's 0.3.4 source has a feature-gated `Drop` implementation for `DecapsulationKey` that zeroizes the PKE decryption key, seed material when present, and implicit-rejection value. The backend type also derives `Clone`; the SNARG-PQ private-key wrapper intentionally does not expose that trait. Copies made inside the backend or before wrapping remain outside this wrapper guarantee.
+2. `SharedKey` is a 32-byte `hybrid_array::Array` that implements both `Zeroize` and `Copy`. SNARG-PQ wraps it in `zeroize::Zeroizing` and exposes only scoped borrowing through `with_bytes`. This reduces accidental copies but cannot prevent a caller from deliberately copying borrowed bytes.
 3. Any future KDF integration must be reviewed for its own input handling and intermediate copies. Prefer an API that consumes the shared-secret wrapper and minimizes copies.
 4. Document application responsibilities for key storage, rotation, process memory, crash dumps, and logging.
 5. Do not claim that wrappers or zeroization eliminate all memory-remanence risks or make the API production-safe.
@@ -38,7 +38,7 @@ Provide a deliberately scoped ML-KEM-768 library boundary without implying produ
 The opt-in ml-kem-kdf feature adds HKDF-SHA-256 through the RustCrypto hkdf 0.12.4 and sha2 0.10.8 crates. It derives exactly 32 bytes of generic key material from the shared-secret wrapper.
 
 - The caller supplies the protocol salt and a non-empty protocol context.
-- A fixed AEGIS-PQ / ML-KEM-768 / HKDF-SHA-256 versioned domain separator is prepended to the context.
+- A fixed legacy / ML-KEM-768 / HKDF-SHA-256 versioned domain separator is prepended to the context.
 - Caller context is bounded to 1,024 bytes.
 - The derived key is held in a zeroizing, non-Copy, non-Clone wrapper and exposed only through scoped borrowing.
 - CI tests the opt-in feature on stable and Rust 1.87, including Clippy on stable.

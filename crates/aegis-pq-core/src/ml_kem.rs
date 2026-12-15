@@ -14,7 +14,7 @@ use ml_kem::{
 /// ML-KEM-768 ciphertext produced during encapsulation.
 pub type MlKem768Ciphertext = ml_kem::ml_kem_768::Ciphertext;
 
-/// ML-KEM-768 private key held behind an AEGIS-PQ API boundary.
+/// ML-KEM-768 private key held behind the SNARG-PQ API boundary.
 ///
 /// This wrapper intentionally does not implement `Debug`, `Clone`, or public
 /// byte-conversion traits. It does not by itself guarantee secure storage,

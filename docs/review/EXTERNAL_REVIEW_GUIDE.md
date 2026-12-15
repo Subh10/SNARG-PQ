@@ -1,8 +1,8 @@
-# AEGIS-PQ Discover — external technical review guide
+# SNARG-PQ Discover — external technical review guide
 
 ## Purpose
 
-This guide is for an independent Rust, cryptography, or application-security engineer reviewing the current AEGIS-PQ Discover source-reference scanner. The goal is to identify correctness gaps, unsafe assumptions, and missing adversarial tests—not to endorse the product or certify cryptographic security.
+This guide is for an independent Rust, cryptography, or application-security engineer reviewing the current SNARG-PQ Discover source-reference scanner. The goal is to identify correctness gaps, unsafe assumptions, and missing adversarial tests—not to endorse the product or certify cryptographic security.
 
 ## Review scope
 
@@ -32,8 +32,8 @@ The count changed from the earlier 47-positive report after review found that on
 
 Reproduction and full per-file output:
 
-- [PR #14 source benchmark workflow run](https://github.com/Subh10/Subh10-aegis-pq/actions/runs/48069322371)
-- [Current benchmark artifact](https://github.com/Subh10/Subh10-aegis-pq/actions/runs/48069322371/artifacts/16171382038)
+- [PR #14 source benchmark workflow run](https://github.com/Subh10/SNARG-PQ/actions/runs/48069322371)
+- [Current benchmark artifact](https://github.com/Subh10/SNARG-PQ/actions/runs/48069322371/artifacts/16171382038)
 - [Pinned corpus manifest](../benchmarks/source-scanner/manifest.json)
 
 These are regression measurements on a deliberately selected sample, not estimates of ecosystem-wide accuracy. Labels were manually reviewed for this project and have not been independently audited.
@@ -54,7 +54,7 @@ The same PR workflow runs 14 positive and 16 negative synthetic Rust snippets th
 
 The specificity denominator is only the 16 explicitly listed synthetic negative snippets. These controls exercise the supported crate-root identifiers and selected lexical traps such as comments, nested block comments, ordinary/raw/byte strings, lookalike identifiers, nested module paths, doc attributes, and unrelated Rust code. They are deterministic regression fixtures, not a representative sample of Rust projects and not an estimate of real-world specificity.
 
-The two JSON results are uploaded together in the [PR #14 benchmark artifact](https://github.com/Subh10/Subh10-aegis-pq/actions/runs/48069322371/artifacts/16171382038). The [PR #14 validation run](https://github.com/Subh10/Subh10-aegis-pq/actions/runs/48069322371) completed successfully, including the synthetic controls and upstream corpus.
+The two JSON results are uploaded together in the [PR #14 benchmark artifact](https://github.com/Subh10/SNARG-PQ/actions/runs/48069322371/artifacts/16171382038). The [PR #14 validation run](https://github.com/Subh10/SNARG-PQ/actions/runs/48069322371) completed successfully, including the synthetic controls and upstream corpus.
 
 ### Interpretation limits
 

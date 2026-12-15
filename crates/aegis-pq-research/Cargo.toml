@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Isolated experimental research workspace for AEGIS-PQ"
+description = "Isolated experimental research workspace for SNARG-PQ"
 
 [lib]
 path = "src/lib.rs"

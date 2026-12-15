@@ -175,7 +175,7 @@ fn scan_rust_sources(root: &std::path::Path) -> Result<Vec<InventoryFinding>, St
 
 fn print_help() {
     println!(
-        "AEGIS-PQ Discover — local Cargo evidence inventory
+        "SNARG-PQ Discover — local Cargo evidence inventory
 
 USAGE:
     aegis-pq-discover scan <workspace-directory>

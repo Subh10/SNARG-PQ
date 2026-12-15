@@ -1,14 +1,17 @@
-# AEGIS-PQ Repository Audit
+# SNARG-PQ Repository Audit — Historical Baseline
+
+> **Historical snapshot:** This document records the repository and product state inspected on 2026-12-04. Its early-stage conclusions and roadmap recommendations are not the current strategic product objective. Use the live default branch and current product specification for present status. The strategic objective is now a unified platform with the combined utility of SandboxAQ, Corma and Torq for sovereign institutions and large enterprises.
+
 
 **Audit snapshot:** 2026-12-04  
-**Repository:** `Subh10/Subh10-aegis-pq`  
+**Repository:** `Subh10/SNARG-PQ`  
 **Branch inspected:** `main`  
 **Inspected tree commit:** `641edb35a3ddc42d2e5d88eabfcefe41ba1ccb8d`  
 **Purpose:** Establish the existing implementation baseline before enterprise-platform changes.
 
 ## 1. Executive assessment
 
-AEGIS-PQ is a working early-stage open-source developer tool with a Rust workspace, a composite GitHub Action backed by a Python Cargo dependency inventory scanner, an opt-in ML-KEM-768 evaluation integration, pinned NIST FIPS 203 test fixtures, and a separate OpenSSL interoperability harness.
+SNARG-PQ at the time of this audit was a working early-stage open-source developer tool with a Rust workspace, a composite GitHub Action backed by a Python Cargo dependency inventory scanner, an opt-in ML-KEM-768 evaluation integration, pinned NIST FIPS 203 test fixtures, and a separate OpenSSL interoperability harness.
 
 It is **not yet an enterprise cryptographic intelligence SaaS platform**. The Rust Trust and Research crates are scaffolds. There is no API server, database, web application, organization or tenant model, identity provider integration, persistent scan service, billing system, certificate inventory connector, or enterprise deployment package.
 
@@ -173,7 +176,7 @@ This is GitHub Actions evidence for that commit, not a substitute for future tes
 
 ## 6. Product recommendation: smallest commercially valuable MVP
 
-Build **AEGIS-PQ Discover — Rust Cryptographic Inventory & Evidence**, not the full five-pillar platform.
+The historical recommendation was to build the Rust cryptographic inventory wedge first. The current SNARG-PQ product direction has since expanded to active telemetry and agentic threat defense, AI-assisted AppSec, security governance and guarded response, integrated with cryptographic/PQC intelligence.
 
 Initial target customer: a software security / product security team responsible for multiple Rust repositories and needing a repeatable, reviewable cryptographic dependency inventory.
 

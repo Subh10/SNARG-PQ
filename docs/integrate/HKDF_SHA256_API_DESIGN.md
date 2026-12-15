@@ -1,4 +1,4 @@
-# AEGIS-PQ Integrate: HKDF-SHA-256 API design
+# SNARG-PQ Integrate: HKDF-SHA-256 API design
 
 Status: implementation in draft PR #2; pending CI and review  
 Parent baseline: ML-KEM-768 API foundation on `feat/aegis-pq-integrate-ml-kem-foundation`  
@@ -85,7 +85,7 @@ The published `hmac 0.13.0` source was inspected in addition to its feature meta
 - `hkdf 0.13.0` exposes `SimpleHkdf` as an alternative alias, but it is only an alternate HMAC implementation, not a zeroization solution. Its HKDF expansion still clones HMAC state and holds intermediate digest outputs in `prev`; the source does not explicitly zeroize those outputs.
 - Therefore neither `Hkdf<Sha256>` nor `SimpleHkdf<Sha256>` currently meets a strict claim that all PRK/HMAC/HKDF intermediates are erased. A zeroizing wrapper around only the final derived output cannot close this gap.
 
-**Updated decision:** do not implement the proposed HKDF API on the assumption that enabling `hmac/zeroize` or switching to `SimpleHkdf` solves intermediate-secret lifecycle. Keep this increment blocked while evaluating an established alternative whose exact released source demonstrates the required cleanup semantics. If no suitable implementation is found, explicitly narrow the AEGIS-PQ guarantee and obtain a security review before exposing the API; do not write a custom HKDF.
+**Updated decision:** do not implement the proposed HKDF API on the assumption that enabling `hmac/zeroize` or switching to `SimpleHkdf` solves intermediate-secret lifecycle. Keep this increment blocked while evaluating an established alternative whose exact released source demonstrates the required cleanup semantics. If no suitable implementation is found, explicitly narrow the SNARG-PQ guarantee and obtain a security review before exposing the API; do not write a custom HKDF.
 
 ## Alternative candidate review: AWS-LC via `aws-lc-rs`
 
@@ -108,8 +108,8 @@ The prior candidate assessment is now backed by the exact AWS-LC source revision
 - At that exact AWS-LC commit, `crypto/fipsmodule/hkdf/hkdf.c` cleanses the stack PRK buffer on the one-shot `HKDF` path, including the shared error exit; `HKDF_expand` cleanses its `previous` block, cleans up the HMAC context, and zeroizes the output buffer on failure.
 - At the same commit, `crypto/fipsmodule/hmac/hmac.c` implements `HMAC_CTX_cleanup` with `OPENSSL_cleanse` over the complete flat context; it also cleanses HMAC key/pad working arrays and the intermediate inner digest buffer.
 - The published Rust wrapper's normal `Salt::extract` mode owns a copy of input keying material in `ZeroizeBoxSlice`, whose `Drop` calls `zeroize`. `Prk` clones share that owner through `Arc`, so the stored input is zeroized when the last shared owner is dropped. This mode calls the one-shot AWS-LC `HKDF` path during `Okm::fill`; it does not store a raw PRK in the Rust wrapper.
-- `Prk` is `Clone`, but in the normal extract mode the clone shares the zeroizing IKM owner; avoid cloning it in AEGIS-PQ regardless. Do not use `Prk::new_less_safe`, which stores caller-supplied PRK bytes in an internal array and is outside the proposed API path.
-- Salt and `info` are public context inputs. The Rust wrapper stores the salt in an `Arc<[u8]>` and borrows/concatenates `info`; these do not require secret zeroization under the intended API contract. The derived output is written into the caller's buffer, so AEGIS-PQ must own that buffer in a `Zeroizing` wrapper and expose only a scoped borrow.
+- `Prk` is `Clone`, but in the normal extract mode the clone shares the zeroizing IKM owner; avoid cloning it in SNARG-PQ regardless. Do not use `Prk::new_less_safe`, which stores caller-supplied PRK bytes in an internal array and is outside the proposed API path.
+- Salt and `info` are public context inputs. The Rust wrapper stores the salt in an `Arc<[u8]>` and borrows/concatenates `info`; these do not require secret zeroization under the intended API contract. The derived output is written into the caller's buffer, so SNARG-PQ must own that buffer in a `Zeroizing` wrapper and expose only a scoped borrow.
 
 **Updated assessment:** this exact-source review resolves the previously identified HKDF/HMAC intermediate concerns for the normal one-shot `Salt::extract` + `Prk::expand` path at the pinned AWS-LC revision. This is evidence of explicit cleanup in the reviewed Rust and C paths, not a guarantee against compiler-created copies, registers, crash dumps, memory remanence, or all platform/runtime behavior. It is also not a security audit or FIPS validation. `aws-lc-rs 1.18.1` is now approved for a minimal opt-in compatibility/behavior experiment, not yet for production integration.
 
@@ -119,7 +119,7 @@ The prior candidate assessment is now backed by the exact AWS-LC source revision
 - Use only `Salt::new(HKDF_SHA256, salt).extract(shared_secret)` followed by `Prk::expand(info, output_length).fill(output)`; never use `Prk::new_less_safe` or a separate exported PRK.
 - Do not clone the `Prk`; keep it local to one derivation.
 - Fill an output buffer owned by `zeroize::Zeroizing`, and expose its bytes only through the existing closure-scoped API pattern.
-- Enforce the RFC 5869 SHA-256 output bound of 8160 bytes and a non-empty, unambiguously encoded `info` context at the AEGIS-PQ API boundary.
+- Enforce the RFC 5869 SHA-256 output bound of 8160 bytes and a non-empty, unambiguously encoded `info` context at the SNARG-PQ API boundary.
 - Run RFC 5869 vectors, ML-KEM-to-HKDF integration tests, feature-isolation checks, and the full Rust 1.87 CI matrix before considering merge.
 
 ## Review gates
