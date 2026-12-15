@@ -5,8 +5,6 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0015_snarg_tenant_principal_lifecycle.sql"
 
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$MIGRATION"
-
 # Exercise the exact non-owner capability granted to the identity broker.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 SET ROLE snarg_identity_lifecycle;
