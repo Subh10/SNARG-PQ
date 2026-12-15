@@ -26,9 +26,11 @@ fn is_acceptable_rs256_signing_key(jwk: &Jwk) -> bool {
             None | Some(PublicKeyUse::Signature)
         )
         && matches!(&jwk.common.key_algorithm, None | Some(KeyAlgorithm::RS256))
-        && jwk.common.key_operations.as_ref().is_none_or(|operations| {
-            operations.contains(&KeyOperations::Verify)
-        })
+        && jwk
+            .common
+            .key_operations
+            .as_ref()
+            .is_none_or(|operations| operations.contains(&KeyOperations::Verify))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -228,9 +230,7 @@ mod tests {
     }
 
     fn jwk_with_metadata(metadata: &str) -> Jwk {
-        let json = format!(
-            r#"{{"kty":"RSA","kid":"test-key","n":"AQAB","e":"AQAB"{metadata}}}"#
-        );
+        let json = format!(r#"{{"kty":"RSA","kid":"test-key","n":"AQAB","e":"AQAB"{metadata}}}"#);
         serde_json::from_str::<Jwk>(&json).expect("test JWK parses")
     }
 
