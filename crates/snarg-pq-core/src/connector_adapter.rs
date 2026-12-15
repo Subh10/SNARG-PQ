@@ -78,15 +78,15 @@ impl ResolvedConnectorPayload {
         let canonical_request_digest_hex = canonical_request_digest_hex.into();
         let content_type = content_type.into();
         validate_digest(&canonical_request_digest_hex)?;
-        let actual_digest = hex::encode(Sha256::digest(&body));
-        if actual_digest != canonical_request_digest_hex.to_ascii_lowercase() {
-            return Err(ConnectorContractError::PayloadDigestMismatch);
+        if body.is_empty() || body.len() > MAX_CONNECTOR_PAYLOAD_BYTES {
+            return Err(ConnectorContractError::PayloadSizeExceeded);
         }
         if content_type.trim().is_empty() || content_type.len() > 128 {
             return Err(ConnectorContractError::InvalidContentType);
         }
-        if body.is_empty() || body.len() > MAX_CONNECTOR_PAYLOAD_BYTES {
-            return Err(ConnectorContractError::PayloadSizeExceeded);
+        let actual_digest = hex::encode(Sha256::digest(&body));
+        if actual_digest != canonical_request_digest_hex.to_ascii_lowercase() {
+            return Err(ConnectorContractError::PayloadDigestMismatch);
         }
         Ok(Self {
             canonical_request_digest_hex: canonical_request_digest_hex.to_ascii_lowercase(),
