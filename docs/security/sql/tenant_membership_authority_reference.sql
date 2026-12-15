@@ -80,7 +80,7 @@ CREATE UNIQUE INDEX role_version_global_unique ON snarg_identity.role_definition
 CREATE UNIQUE INDEX role_version_tenant_unique ON snarg_identity.role_definitions (tenant_id, role_key, policy_version) WHERE tenant_id IS NOT NULL;
 
 CREATE FUNCTION snarg_identity.reject_membership_authority_change()
-RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $
+RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 BEGIN
   IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
      OR NEW.principal_id IS DISTINCT FROM OLD.principal_id THEN
@@ -88,20 +88,20 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
-$;
+$$;
 CREATE TRIGGER membership_authority_immutable
   BEFORE UPDATE OF tenant_id, principal_id ON snarg_identity.memberships
   FOR EACH ROW EXECUTE FUNCTION snarg_identity.reject_membership_authority_change();
 
 CREATE FUNCTION snarg_identity.reject_principal_kind_change()
-RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $
+RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 BEGIN
   IF NEW.principal_kind IS DISTINCT FROM OLD.principal_kind THEN
     RAISE EXCEPTION 'principal kind is immutable; provision a new principal';
   END IF;
   RETURN NEW;
 END;
-$;
+$$;
 CREATE TRIGGER principal_kind_immutable
   BEFORE UPDATE OF principal_kind ON snarg_identity.principals
   FOR EACH ROW EXECUTE FUNCTION snarg_identity.reject_principal_kind_change();
@@ -116,7 +116,7 @@ CREATE TABLE snarg_identity.membership_roles (
 );
 
 CREATE FUNCTION snarg_identity.enforce_membership_role_tenant()
-RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, snarg_identity AS $
+RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, snarg_identity AS $$
 DECLARE
   membership_tenant uuid;
   role_tenant uuid;
@@ -143,21 +143,21 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
-$;
+$$;
 CREATE TRIGGER membership_role_tenant_guard
   BEFORE INSERT OR UPDATE
   ON snarg_identity.membership_roles FOR EACH ROW
   EXECUTE FUNCTION snarg_identity.enforce_membership_role_tenant();
 
 CREATE FUNCTION snarg_identity.reject_role_scope_change()
-RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $
+RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
 BEGIN
   IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id THEN
     RAISE EXCEPTION 'role tenant scope is immutable; create a new role version';
   END IF;
   RETURN NEW;
 END;
-$;
+$$;
 CREATE TRIGGER role_scope_immutable
   BEFORE UPDATE OF tenant_id ON snarg_identity.role_definitions
   FOR EACH ROW EXECUTE FUNCTION snarg_identity.reject_role_scope_change();
