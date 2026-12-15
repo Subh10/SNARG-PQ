@@ -580,7 +580,8 @@ mod tests {
     #[tokio::test]
     async fn unknown_kid_forces_one_refresh_then_is_throttled() {
         let (_, old_jwks) = test_material();
-        let (_, new_jwks) = test_material();
+        let (rotated_key, new_jwks_raw) = test_material();
+        let new_jwks = new_jwks_raw.replace("\"kid\":\"test-key\"", "\"kid\":\"rotated-key\"");
         let old_response = http_response("200 OK", "Content-Type: application/json\r\n", old_jwks.as_bytes());
         let new_response = http_response("200 OK", "Content-Type: application/json\r\n", new_jwks.as_bytes());
         let (url, requests) = spawn_http_responses(vec![old_response, new_response]);
@@ -588,8 +589,8 @@ mod tests {
         verifier.jwks_url = reqwest::Url::parse(&url).unwrap();
         let initial = verifier.jwks_for_kid("test-key").await.unwrap();
         assert_eq!(initial, old_jwks.as_bytes());
-        let refreshed = verifier.jwks_for_kid("rotated-key").await.unwrap();
-        assert_eq!(refreshed, new_jwks.as_bytes());
+        let rotated_token = signed_test_token(&rotated_key, "rotated-key", |_| {});
+        verifier.verify(&rotated_token, Some("nonce-abc"), 1_700_000_100).await.unwrap();
         let throttled = verifier.jwks_for_kid("another-unknown-key").await.unwrap();
         assert_eq!(throttled, new_jwks.as_bytes());
         assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 2);
