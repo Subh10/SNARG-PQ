@@ -79,6 +79,33 @@ CREATE TABLE snarg_identity.role_definitions (
 CREATE UNIQUE INDEX role_version_global_unique ON snarg_identity.role_definitions (role_key, policy_version) WHERE tenant_id IS NULL;
 CREATE UNIQUE INDEX role_version_tenant_unique ON snarg_identity.role_definitions (tenant_id, role_key, policy_version) WHERE tenant_id IS NOT NULL;
 
+CREATE FUNCTION snarg_identity.reject_membership_authority_change()
+RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $
+BEGIN
+  IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+     OR NEW.principal_id IS DISTINCT FROM OLD.principal_id THEN
+    RAISE EXCEPTION 'membership tenant and principal are immutable; revoke and provision a new membership';
+  END IF;
+  RETURN NEW;
+END;
+$;
+CREATE TRIGGER membership_authority_immutable
+  BEFORE UPDATE OF tenant_id, principal_id ON snarg_identity.memberships
+  FOR EACH ROW EXECUTE FUNCTION snarg_identity.reject_membership_authority_change();
+
+CREATE FUNCTION snarg_identity.reject_principal_kind_change()
+RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $
+BEGIN
+  IF NEW.principal_kind IS DISTINCT FROM OLD.principal_kind THEN
+    RAISE EXCEPTION 'principal kind is immutable; provision a new principal';
+  END IF;
+  RETURN NEW;
+END;
+$;
+CREATE TRIGGER principal_kind_immutable
+  BEFORE UPDATE OF principal_kind ON snarg_identity.principals
+  FOR EACH ROW EXECUTE FUNCTION snarg_identity.reject_principal_kind_change();
+
 CREATE TABLE snarg_identity.membership_roles (
   membership_id uuid NOT NULL REFERENCES snarg_identity.memberships(membership_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
   role_id uuid NOT NULL REFERENCES snarg_identity.role_definitions(role_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
@@ -118,7 +145,7 @@ BEGIN
 END;
 $;
 CREATE TRIGGER membership_role_tenant_guard
-  BEFORE INSERT OR UPDATE OF membership_id, role_id
+  BEFORE INSERT OR UPDATE
   ON snarg_identity.membership_roles FOR EACH ROW
   EXECUTE FUNCTION snarg_identity.enforce_membership_role_tenant();
 
@@ -184,7 +211,8 @@ COMMIT;
 
 -- Integrity guards in this reference schema enforce principal/credential-class
 -- agreement, tenant-scoped role assignment, immutable role tenant scope, and audit
--- UPDATE/DELETE/TRUNCATE rejection. These are not substitutes for controlled writes.
+-- UPDATE/DELETE/TRUNCATE rejection. Tenant/principal membership bindings and principal
+-- credential classes are immutable. These are not substitutes for controlled writes.
 -- Before executable migration: assign dedicated NOLOGIN ownership; grant only
 -- control-plane writes and broker reads/audit writes; implement concurrency-safe,
 -- audited lifecycle procedures and atomic audit writes; define provisioning semantics,
