@@ -678,12 +678,12 @@ mod tests {
         let (_, jwks) = test_material();
         let good = http_response(
             "200 OK",
-            "Content-Type: application/json\\r\\n",
+            "Content-Type: application/json\r\n",
             jwks.as_bytes(),
         );
         let unavailable = http_response(
             "503 Service Unavailable",
-            "Content-Length: 0\\r\\n",
+            "Content-Length: 0\r\n",
             b"",
         );
         let (url, requests) = spawn_http_responses(vec![good, unavailable]);
