@@ -48,9 +48,6 @@ impl PostgresIdentityAuthority {
             .map_err(|_| PostgresAuthorityConnectError::TlsConfiguration)?;
         builder.set_verify(SslVerifyMode::PEER);
         let tls = MakeTlsConnector::new(builder.build());
-        // `prefer` can silently fall back to plaintext when the server rejects
-        // SSL. Require TLS so the peer-verifying connector is never bypassed.
-        config.ssl_mode(SslMode::Require);
         let (client, connection) = config
             .connect(tls)
             .await
