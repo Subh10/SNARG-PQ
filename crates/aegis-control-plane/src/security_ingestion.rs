@@ -94,10 +94,17 @@ pub fn normalize_record(
         return Err(IngestionError::InvalidRecord);
     }
 
+    // Preserve source-owned metadata before handing the record to an
+    // implementation: normalized output must remain linked to the exact
+    // decoded source record, not merely to the configured connector.
+    let source_record_id = record.source_record_id.clone();
+    let observed_at_unix_ms = record.observed_at_unix_ms;
     let normalized = connector.normalize(record, tenant_id, ingested_at_unix_ms)?;
     normalized.event.validate().map_err(|_| IngestionError::InvalidRecord)?;
     if normalized.event.tenant_id != tenant_id
         || normalized.event.source != connector.descriptor().connector_id
+        || normalized.event.source_event_id != source_record_id
+        || normalized.event.observed_at_unix_ms != observed_at_unix_ms
         || normalized.event.ingested_at_unix_ms != ingested_at_unix_ms
     {
         return Err(IngestionError::ConnectorSourceMismatch);
@@ -106,6 +113,7 @@ pub fn normalize_record(
         item.validate().map_err(|_| IngestionError::InvalidRecord)?;
         if item.tenant_id != tenant_id
             || item.source != connector.descriptor().connector_id
+            || item.source_record_id != source_record_id
             || item.event_id != normalized.event.event_id
         {
             return Err(IngestionError::ConnectorSourceMismatch);
@@ -393,6 +401,81 @@ mod tests {
         assert_eq!(
             normalize_record(
                 &test_connector(true),
+                record,
+                "tenant-a",
+                1_800_000_000_100,
+            ),
+            Err(IngestionError::ConnectorSourceMismatch)
+        );
+    }
+
+    #[test]
+    fn rejects_connector_that_rewrites_source_record_provenance() {
+        struct RewritingConnector(TestConnector);
+
+        impl SecurityEventConnector for RewritingConnector {
+            fn descriptor(&self) -> &ConnectorDescriptor {
+                self.0.descriptor()
+            }
+
+            fn normalize(
+                &self,
+                record: RawSecurityRecord,
+                tenant_id: &str,
+                ingested_at_unix_ms: i64,
+            ) -> Result<NormalizedSecurityRecord, IngestionError> {
+                let mut normalized = self.0.normalize(record, tenant_id, ingested_at_unix_ms)?;
+                normalized.event.source_event_id = "forged-source-record".into();
+                normalized.evidence[0].source_record_id = "forged-source-record".into();
+                Ok(normalized)
+            }
+        }
+
+        let record = RawSecurityRecord {
+            source_record_id: "source-1".into(),
+            observed_at_unix_ms: 1_800_000_000_000,
+            payload: serde_json::json!({"process": "example"}),
+        };
+        assert_eq!(
+            normalize_record(
+                &RewritingConnector(test_connector(false)),
+                record,
+                "tenant-a",
+                1_800_000_000_100,
+            ),
+            Err(IngestionError::ConnectorSourceMismatch)
+        );
+    }
+
+    #[test]
+    fn rejects_connector_that_rewrites_source_observation_time() {
+        struct RewritingConnector(TestConnector);
+
+        impl SecurityEventConnector for RewritingConnector {
+            fn descriptor(&self) -> &ConnectorDescriptor {
+                self.0.descriptor()
+            }
+
+            fn normalize(
+                &self,
+                record: RawSecurityRecord,
+                tenant_id: &str,
+                ingested_at_unix_ms: i64,
+            ) -> Result<NormalizedSecurityRecord, IngestionError> {
+                let mut normalized = self.0.normalize(record, tenant_id, ingested_at_unix_ms)?;
+                normalized.event.observed_at_unix_ms += 1;
+                Ok(normalized)
+            }
+        }
+
+        let record = RawSecurityRecord {
+            source_record_id: "source-1".into(),
+            observed_at_unix_ms: 1_800_000_000_000,
+            payload: serde_json::json!({"process": "example"}),
+        };
+        assert_eq!(
+            normalize_record(
+                &RewritingConnector(test_connector(false)),
                 record,
                 "tenant-a",
                 1_800_000_000_100,
