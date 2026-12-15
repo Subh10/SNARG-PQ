@@ -465,5 +465,6 @@ BEGIN
   RETURN COALESCE(v_snapshot, jsonb_build_object('found', false));
 END;
 $authorization_snapshot$;
+GRANT EXECUTE ON FUNCTION snarg_identity.get_authorization_snapshot(uuid,uuid) TO snarg_identity_lifecycle;
 
 COMMIT;
