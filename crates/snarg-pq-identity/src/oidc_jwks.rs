@@ -10,7 +10,7 @@ use crate::federation::{
 };
 use jsonwebtoken::{
     Algorithm, DecodingKey, Validation, decode, decode_header,
-    jwk::{AlgorithmParameters, JwkSet},
+    jwk::{AlgorithmParameters, JwkSet, KeyAlgorithm, PublicKeyUse},
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -119,7 +119,7 @@ impl OidcJwksVerifier {
             .filter(|v| !v.is_empty())
             .ok_or(OidcVerificationError::MissingKeyId)?;
 
-        let response = self
+        let mut response = self
             .client
             .get(self.jwks_url.clone())
             .send()
@@ -134,17 +134,34 @@ impl OidcJwksVerifier {
         {
             return Err(OidcVerificationError::InvalidJwks);
         }
-        let bytes = response
-            .bytes()
+
+        // Enforce the limit while receiving chunks, not after buffering the
+        // complete response. This also covers responses without Content-Length.
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
             .await
-            .map_err(|_| OidcVerificationError::JwksFetchFailed)?;
-        if bytes.len() > MAX_JWKS_BYTES {
-            return Err(OidcVerificationError::InvalidJwks);
+            .map_err(|_| OidcVerificationError::JwksFetchFailed)?
+        {
+            if bytes.len().saturating_add(chunk.len()) > MAX_JWKS_BYTES {
+                return Err(OidcVerificationError::InvalidJwks);
+            }
+            bytes.extend_from_slice(&chunk);
         }
+
         let jwks: JwkSet =
             serde_json::from_slice(&bytes).map_err(|_| OidcVerificationError::InvalidJwks)?;
         let jwk = jwks.find(kid).ok_or(OidcVerificationError::KeyNotFound)?;
-        if !matches!(&jwk.algorithm, AlgorithmParameters::RSA(_)) {
+        if !matches!(&jwk.algorithm, AlgorithmParameters::RSA(_))
+            || !matches!(
+                &jwk.common.public_key_use,
+                None | Some(PublicKeyUse::Signature)
+            )
+            || !matches!(
+                &jwk.common.key_algorithm,
+                None | Some(KeyAlgorithm::RS256)
+            )
+        {
             return Err(OidcVerificationError::InvalidJwks);
         }
         let key = DecodingKey::from_jwk(jwk).map_err(|_| OidcVerificationError::InvalidJwks)?;
