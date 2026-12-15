@@ -1,8 +1,11 @@
 # SNARG-PQ — Product Specification
 
-**Status:** Proposed MVP scope, derived from the repository audit  
-**Product vision:** Enterprise Cryptographic Intelligence & Post-Quantum Migration Platform  
-**Initial product wedge:** Evidence-based cryptographic inventory for Rust repositories
+**Status:** Strategic product objective with phased implementation; released capability status is stated separately below.  
+**Product objective:** Build a unified platform with the combined strategic utility of SandboxAQ, Corma and Torq, designed from the ground up for sovereign institutions and large enterprises.  
+**Strategic pillars:** Active telemetry and agentic-threat defense; AI-assisted application security; enterprise asset/security governance; approval-controlled security automation; cryptographic intelligence and post-quantum readiness.  
+**Currently released wedge:** Evidence-based Rust cryptographic dependency inventory Action and Discover CLI.
+
+The named products are strategic reference points for categories of utility, not a representation of affiliation, endorsement, copied implementation, or current feature parity. SNARG-PQ's differentiation is the integration of these capabilities with cryptographic/PQC intelligence and sovereignty-first architecture.
 
 ## 1. Problem and target user
 
