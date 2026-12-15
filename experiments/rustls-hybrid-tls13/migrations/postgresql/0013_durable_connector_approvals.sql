@@ -88,6 +88,7 @@ BEGIN
         RAISE EXCEPTION 'tenant context mismatch';
     END IF;
     IF p_decided_by IS NULL OR length(p_decided_by) NOT BETWEEN 1 AND 200
+       OR p_decided_by <> session_user
        OR p_decision NOT IN ('approved', 'rejected')
        OR p_reason IS NULL OR length(p_reason) NOT BETWEEN 1 AND 500
        OR p_decision_idempotency_key IS NULL OR length(p_decision_idempotency_key) NOT BETWEEN 1 AND 200
@@ -100,6 +101,7 @@ BEGIN
      WHERE tenant_id=p_tenant_id AND workflow_id=p_workflow_id
        AND workflow_version=p_workflow_version AND step_id=p_step_id FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'connector approval request not found'; END IF;
+    IF p_decided_by <> session_user THEN RAISE EXCEPTION 'approver identity must match authenticated database principal'; END IF;
     IF v_request.requested_by = p_decided_by THEN RAISE EXCEPTION 'requester cannot approve own request'; END IF;
     IF v_request.decision IS NOT NULL THEN
       IF v_request.decision = p_decision AND v_request.decided_by = p_decided_by
@@ -139,6 +141,7 @@ BEGIN
        AND workflow_version=p_workflow_version AND step_id=p_step_id;
     IF NOT FOUND OR v_approval.decision <> 'approved'
        OR v_approval.decided_by <> p_approved_by
+       OR p_approved_by <> session_user
        OR v_approval.decision_idempotency_key <> p_approval_idempotency_key
     THEN RAISE EXCEPTION 'matching durable approval required'; END IF;
 
