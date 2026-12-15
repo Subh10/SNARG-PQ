@@ -37,7 +37,7 @@ Do not mass-edit migrations until a small end-to-end prototype demonstrates the 
 
 Evaluate at least:
 - a signed assertion with a database-verifiable HMAC using a protected key and narrowly scoped verifier; and
-- an asymmetric verification approach only if a supported, maintained PostgreSQL mechanism exists without exposing private signing material to the database.
+- an asymmetric verification approach. `pgsodium` is the first concrete candidate to test because it exposes libsodium's detached public-key signature verification API; the broker private key can remain outside PostgreSQL. It is not yet an approved dependency and its availability/deprecation posture must be checked against every target managed PostgreSQL provider.
 
 Important PostgreSQL 16 finding: stock `pgcrypto` provides `hmac()` but does not provide asymmetric signature verification; its PGP implementation explicitly does not support signing. Therefore, do not assume `pgcrypto` can verify a broker's public-key signature. See `docs/security/POSTGRES_IDENTITY_VERIFIER_SPIKE_FINDINGS.md` for the capability assessment and candidate designs.
 
