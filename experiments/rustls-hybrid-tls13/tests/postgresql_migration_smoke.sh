@@ -1031,3 +1031,53 @@ ROLLBACK;
 SQL
 
 echo "Durable connector dispatch outbox and fenced worker lease checks passed."
+
+# Two independent PostgreSQL sessions contend for one pending outbox row.
+# The first transaction holds the row lock; SKIP LOCKED must prevent the
+# second worker from claiming the same execution concurrently.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.enqueue_approved_connector_dispatch(
+ 'tenant-a', 'outbox-exec-race', 'workflow-approval-a', '1.0.0',
+ 'step-approve', 'ticket_draft', 'human:reviewer-a', 'approval-decision-key-1',
+ 'outbox-dispatch-race-key', decode(repeat('57', 32), 'hex')
+);
+COMMIT;
+SQL
+
+race_first="$(mktemp)"
+race_second="$(mktemp)"
+trap 'rm -f "$race_first" "$race_second"' EXIT
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' >"$race_first" &
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT execution_id
+  FROM aegis_authority.claim_connector_dispatch_outbox('tenant-a', 'worker-race-a', 30);
+SELECT pg_sleep(3);
+COMMIT;
+SQL
+first_pid=$!
+sleep 0.5
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' >"$race_second" &
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT execution_id
+  FROM aegis_authority.claim_connector_dispatch_outbox('tenant-a', 'worker-race-b', 30);
+COMMIT;
+SQL
+second_pid=$!
+wait "$first_pid"
+wait "$second_pid"
+grep -qx 'outbox-exec-race' "$race_first"
+if [[ -s "$race_second" ]]; then
+  echo "ERROR: competing worker claimed a row already locked by the first worker" >&2
+  cat "$race_second" >&2
+  exit 1
+fi
+rm -f "$race_first" "$race_second"
+trap - EXIT
+echo "Concurrent connector outbox claim contention check passed."
