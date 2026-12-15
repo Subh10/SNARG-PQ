@@ -1,13 +1,15 @@
-# Architecture
+# SNARG-PQ Architecture
 
 ## Goals
 
-AEGIS-PQ is a Rust-first platform for adopting standardized post-quantum cryptography (PQC) in applications and enterprise trust systems. The architecture separates stable application-facing APIs, enterprise integrations, and experimental research.
+SNARG-PQ is an evidence-first defensive security platform spanning active telemetry, agentic threat detection and response, AI-assisted application security, enterprise security governance, and cryptographic/post-quantum posture. The architecture separates production-intended service boundaries from experimental research and requires each capability to pass explicit security and operational release gates.
+
+The target operating loop is continuous observation, event normalization, behavioral correlation, evidence-linked investigation, policy decision, guarded response and durable audit. This is a target architecture; the currently released repository does not yet implement the complete loop.
 
 ## Workspace boundaries
 
-- `aegis-pq-core`: stable abstractions and, in future milestones, carefully selected integrations with reviewed cryptographic implementations.
-- `aegis-pq-trust`: certificate lifecycle, identity, PKI, and HSM/KMS integration boundaries.
+- `aegis-pq-core`: cryptographic inventory, evidence and carefully scoped algorithm-evaluation foundations; do not infer production cryptographic API status from the crate name.
+- `aegis-pq-trust`: trust, workload identity and future PKI/HSM/KMS integration boundaries; production provider integrations require separate validation.
 - `aegis-pq-research`: experiments, benchmarks, and reproducible research. It is not a production dependency.
 
 ## Algorithm policy
@@ -36,7 +38,7 @@ Before any production release: threat-model review, dependency audit, interopera
 
 ## Current implementation baseline
 
-The current repository has a composite GitHub Action backed by a Python standard-library scanner, a three-crate Rust workspace, and an opt-in ML-KEM evaluation module. The Trust and Research crates remain scaffolds. There is no SaaS API, persistence layer, tenant model, frontend, authentication, billing, or deployment stack.
+The released main-branch baseline includes a composite GitHub Action backed by a Python standard-library scanner, a read-only Rust Discover CLI, a three-crate Rust workspace and an opt-in ML-KEM evaluation module. The Trust and Research crates remain limited foundations. Broader platform work—including tenant control-plane, security-event, orchestration and provider-governance tracks—must be assessed at their exact open-PR heads and is not automatically part of main or a production deployment.
 
 The Marketplace Action and its v0.1.0 interface are compatibility surfaces. Do not silently change the published release behavior or output schema.
 
