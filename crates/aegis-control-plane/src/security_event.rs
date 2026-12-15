@@ -210,7 +210,10 @@ mod tests {
     fn rejects_unsupported_event_schema_version() {
         let mut value = event();
         value.schema_version = 99;
-        assert_eq!(value.validate(), Err(ContractError::UnsupportedSchemaVersion));
+        assert_eq!(
+            value.validate(),
+            Err(ContractError::UnsupportedSchemaVersion)
+        );
     }
 
     #[test]
