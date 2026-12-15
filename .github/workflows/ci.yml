@@ -208,6 +208,35 @@ jobs:
         env:
           BROKER_DATABASE_URL: postgresql://snarg_identity_broker_login:ci_only_snarg_identity_broker@localhost:5432/aegis_test
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_identity_broker_login.sh
+      - name: Configure trusted TLS for async identity adapter runtime test
+        run: |
+          set -euo pipefail
+          workdir="$(mktemp -d)"
+          openssl genrsa -out "$workdir/ca.key" 2048
+          openssl req -x509 -new -nodes -key "$workdir/ca.key" -sha256 -days 2 -subj "/CN=SNARG-PQ CI Test CA" -out "$workdir/ca.crt"
+          openssl genrsa -out "$workdir/server.key" 2048
+          openssl req -new -key "$workdir/server.key" -subj "/CN=localhost" -out "$workdir/server.csr"
+          printf "subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n" > "$workdir/server.ext"
+          openssl x509 -req -in "$workdir/server.csr" -CA "$workdir/ca.crt" -CAkey "$workdir/ca.key" -CAcreateserial -out "$workdir/server.crt" -days 2 -sha256 -extfile "$workdir/server.ext"
+          sudo install -m 0644 "$workdir/ca.crt" /usr/local/share/ca-certificates/snarg-pq-ci-test-ca.crt
+          sudo update-ca-certificates
+          container_id="$(docker ps --filter ancestor=postgres:16 --format '{{.ID}}' | head -n1)"
+          test -n "$container_id"
+          docker cp "$workdir/server.crt" "$container_id:/var/lib/postgresql/server.crt"
+          docker cp "$workdir/server.key" "$container_id:/var/lib/postgresql/server.key"
+          docker exec -u root "$container_id" chown postgres:postgres /var/lib/postgresql/server.crt /var/lib/postgresql/server.key
+          docker exec -u root "$container_id" chmod 600 /var/lib/postgresql/server.key
+          psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+          ALTER SYSTEM SET ssl = 'on';
+          ALTER SYSTEM SET ssl_cert_file = '/var/lib/postgresql/server.crt';
+          ALTER SYSTEM SET ssl_key_file = '/var/lib/postgresql/server.key';
+          SQL
+          docker exec "$container_id" pg_ctl -D /var/lib/postgresql/data reload
+          sleep 2
+      - name: Exercise async PostgreSQL identity adapter over verified TLS
+        env:
+          BROKER_DATABASE_URL: postgresql://snarg_identity_broker_login:ci_only_snarg_identity_broker@localhost:5432/aegis_test
+        run: cargo test -p snarg-pq-identity --test postgres_authority -- --nocapture
       - name: Apply verifier-profile version reservation migration
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0008_verifier_profile_version_reservations.sql
       - name: Create isolated verifier allocator database
