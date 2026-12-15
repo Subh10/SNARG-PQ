@@ -237,7 +237,7 @@ impl IdentityAuthority for PostgresIdentityAuthority {
         let client = self.client.lock().await;
         let row = client
             .query_one(
-                "SELECT snarg_identity.get_authorization_snapshot($1::uuid, $2::uuid)",
+                "SELECT snarg_identity.get_authorization_snapshot($1::text::uuid, $2::text::uuid)",
                 &[&tenant_id, &principal_id],
             )
             .await
