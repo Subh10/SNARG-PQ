@@ -60,12 +60,34 @@ def establish(conn, signing_key, tenant):
     challenge = cur.fetchone()
     assertion = make_assertion(cur, challenge, tenant)
     signature = signing_key.sign(assertion).signature
+
+    # A second backend must not be able to consume a challenge bound to this
+    # backend/transaction, even when it receives a valid signed assertion.
+    other_role = "snarg_runtime_b" if tenant == "tenant-a" else "snarg_runtime_a"
+    other = connect(other_role)
+    other.autocommit = False
+    other_cur = other.cursor()
+    other_cur.execute(
+        "SELECT snarg_identity.verify_assertion(%s,%s)",
+        (Binary(assertion), Binary(signature)),
+    )
+    assert other_cur.fetchone()[0] is False, "cross-backend assertion replay was accepted"
+    other.rollback()
+    other.close()
+
     cur.execute(
         "SELECT snarg_identity.verify_assertion(%s,%s)",
         (Binary(assertion), Binary(signature)),
     )
     if cur.fetchone()[0] is not True:
         raise AssertionError(f"valid {tenant} assertion rejected")
+
+    # Challenge consumption is single-use within the transaction as well.
+    cur.execute(
+        "SELECT snarg_identity.verify_assertion(%s,%s)",
+        (Binary(assertion), Binary(signature)),
+    )
+    assert cur.fetchone()[0] is False, "same-transaction duplicate assertion was accepted"
     return cur, assertion, signature
 
 
@@ -103,6 +125,17 @@ def main():
     assert cur_b.fetchall() == [("tenant-b", "b-1")], "legacy GUC changed verified tenant"
     b.commit()
     b.close()
+
+    # A verified binding is transaction-scoped and disappears on rollback.
+    d = connect("snarg_runtime_a")
+    cur_d, _, _ = establish(d, signing_key, "tenant-a")
+    cur_d.execute("SELECT count(*) FROM snarg_identity.tenant_records")
+    assert cur_d.fetchone()[0] == 1, "verified tenant binding was not active"
+    d.rollback()
+    cur_d = d.cursor()
+    cur_d.execute("SELECT count(*) FROM snarg_identity.tenant_records")
+    assert cur_d.fetchone()[0] == 0, "tenant binding survived transaction rollback"
+    d.close()
 
     # Signature tampering must fail closed in a fresh transaction.
     c = connect("snarg_runtime_a")
