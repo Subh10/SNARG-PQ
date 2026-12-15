@@ -14,10 +14,13 @@ use jsonwebtoken::{
 };
 use serde::Deserialize;
 use serde_json::Value;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
+use tokio::{sync::Mutex, time::Instant};
 
 const MAX_JWKS_BYTES: usize = 1_048_576;
 const MAX_TOKEN_BYTES: usize = 65_536;
+const DEFAULT_JWKS_CACHE_TTL: Duration = Duration::from_secs(300);
+const UNKNOWN_KID_REFRESH_COOLDOWN: Duration = Duration::from_secs(30);
 
 fn is_acceptable_rs256_signing_key(jwk: &Jwk) -> bool {
     matches!(&jwk.algorithm, AlgorithmParameters::RSA(_))
@@ -54,6 +57,16 @@ pub struct OidcJwksVerifier {
     policy: OidcTrustPolicy,
     jwks_url: reqwest::Url,
     client: reqwest::Client,
+    cache: Arc<Mutex<JwksCache>>,
+    cache_ttl: Duration,
+    unknown_kid_refresh_cooldown: Duration,
+}
+
+#[derive(Default)]
+struct JwksCache {
+    bytes: Option<Vec<u8>>,
+    expires_at: Option<Instant>,
+    last_unknown_kid_refresh: Option<Instant>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -102,6 +115,9 @@ impl OidcJwksVerifier {
             policy,
             jwks_url: url,
             client,
+            cache: Arc::new(Mutex::new(JwksCache::default())),
+            cache_ttl: DEFAULT_JWKS_CACHE_TTL,
+            unknown_kid_refresh_cooldown: UNKNOWN_KID_REFRESH_COOLDOWN,
         })
     }
 
@@ -109,9 +125,10 @@ impl OidcJwksVerifier {
     /// stricter SNARG-PQ issuer/audience/age/nonce policy.
     ///
     /// The JWKS URL is fixed at construction; token header key-location hints
-    /// are never consulted. JWKS are fetched per verification for this first
-    /// implementation; bounded caching and rotation policy require a separately
-    /// reviewed design.
+    /// are never consulted. JWKS documents are cached for a bounded five-minute
+    /// TTL. Unknown `kid` values trigger at most one forced refresh every 30
+    /// seconds per verifier. Expired-cache refresh failures fail closed; stale
+    /// signing keys are never used as an outage fallback.
     pub async fn verify(
         &self,
         compact_jwt: &str,
@@ -131,6 +148,51 @@ impl OidcJwksVerifier {
             return Err(OidcVerificationError::MissingKeyId);
         }
 
+        let kid = header.kid.as_deref().expect("kid checked above");
+        let bytes = self.jwks_for_kid(kid).await?;
+        self.verify_compact_jwt_with_jwks(compact_jwt, expected_nonce, now_unix, &bytes)
+    }
+
+    async fn jwks_for_kid(&self, kid: &str) -> Result<Vec<u8>, OidcVerificationError> {
+        // Serialize refreshes per verifier instance. Holding this async lock
+        // across the bounded request coalesces concurrent misses.
+        let mut cache = self.cache.lock().await;
+        let now = Instant::now();
+        let cache_is_fresh = cache.expires_at.is_some_and(|expires_at| expires_at > now);
+
+        if cache_is_fresh {
+            let bytes = cache.bytes.as_ref().ok_or(OidcVerificationError::InvalidJwks)?;
+            let jwks: JwkSet =
+                serde_json::from_slice(bytes).map_err(|_| OidcVerificationError::InvalidJwks)?;
+            if jwks.find(kid).is_some() {
+                return Ok(bytes.clone());
+            }
+            let refresh_is_throttled = cache.last_unknown_kid_refresh.is_some_and(|last| {
+                now.duration_since(last) < self.unknown_kid_refresh_cooldown
+            });
+            if refresh_is_throttled {
+                return Ok(bytes.clone());
+            }
+            let bytes = self.fetch_jwks().await?;
+            let _: JwkSet =
+                serde_json::from_slice(&bytes).map_err(|_| OidcVerificationError::InvalidJwks)?;
+            cache.bytes = Some(bytes.clone());
+            cache.expires_at = Some(Instant::now() + self.cache_ttl);
+            cache.last_unknown_kid_refresh = Some(Instant::now());
+            return Ok(bytes);
+        }
+
+        // Cold or expired cache: never use stale keys if refresh fails.
+        let bytes = self.fetch_jwks().await?;
+        let _: JwkSet =
+            serde_json::from_slice(&bytes).map_err(|_| OidcVerificationError::InvalidJwks)?;
+        cache.bytes = Some(bytes.clone());
+        cache.expires_at = Some(Instant::now() + self.cache_ttl);
+        cache.last_unknown_kid_refresh = None;
+        Ok(bytes)
+    }
+
+    async fn fetch_jwks(&self) -> Result<Vec<u8>, OidcVerificationError> {
         let mut response = self
             .client
             .get(self.jwks_url.clone())
@@ -146,9 +208,7 @@ impl OidcJwksVerifier {
         {
             return Err(OidcVerificationError::InvalidJwks);
         }
-
-        // Enforce the limit while receiving chunks, not after buffering the
-        // complete response. This also covers responses without Content-Length.
+        // Enforce the limit while streaming, including absent Content-Length.
         let mut bytes = Vec::new();
         while let Some(chunk) = response
             .chunk()
@@ -160,9 +220,9 @@ impl OidcJwksVerifier {
             }
             bytes.extend_from_slice(&chunk);
         }
-
-        self.verify_compact_jwt_with_jwks(compact_jwt, expected_nonce, now_unix, &bytes)
+        Ok(bytes)
     }
+
     fn verify_compact_jwt_with_jwks(
         &self,
         compact_jwt: &str,
