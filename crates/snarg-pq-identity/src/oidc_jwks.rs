@@ -477,10 +477,8 @@ mod tests {
     }
 
     fn http_response(status: &str, headers: &str, body: &[u8]) -> Vec<u8> {
-        let mut response = format!(
-            "HTTP/1.1 {status}\r\n{headers}Connection: close\r\n\r\n"
-        )
-        .into_bytes();
+        let mut response =
+            format!("HTTP/1.1 {status}\r\n{headers}Connection: close\r\n\r\n").into_bytes();
         response.extend_from_slice(body);
         response
     }
@@ -499,7 +497,9 @@ mod tests {
         let (key, _) = test_material();
         let token = signed_test_token(&key, "test-key", |_| {});
         assert!(matches!(
-            verifier.verify(&token, Some("nonce-abc"), 1_700_000_100).await,
+            verifier
+                .verify(&token, Some("nonce-abc"), 1_700_000_100)
+                .await,
             Err(OidcVerificationError::JwksFetchFailed)
         ));
     }
@@ -516,7 +516,9 @@ mod tests {
         let (key, _) = test_material();
         let token = signed_test_token(&key, "test-key", |_| {});
         assert!(matches!(
-            verifier.verify(&token, Some("nonce-abc"), 1_700_000_100).await,
+            verifier
+                .verify(&token, Some("nonce-abc"), 1_700_000_100)
+                .await,
             Err(OidcVerificationError::JwksFetchFailed)
         ));
     }
@@ -531,7 +533,9 @@ mod tests {
         let (key, _) = test_material();
         let token = signed_test_token(&key, "test-key", |_| {});
         assert!(matches!(
-            verifier.verify(&token, Some("nonce-abc"), 1_700_000_100).await,
+            verifier
+                .verify(&token, Some("nonce-abc"), 1_700_000_100)
+                .await,
             Err(OidcVerificationError::InvalidJwks)
         ));
     }
