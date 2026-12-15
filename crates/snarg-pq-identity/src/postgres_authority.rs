@@ -185,6 +185,10 @@ impl IdentityAuthority for PostgresIdentityAuthority {
         if !row.found {
             return Ok(None);
         }
+        let identity_id = row.identity_id.ok_or(AuthorityError::InvalidResponse)?;
+        if identity_id.is_empty() {
+            return Err(AuthorityError::InvalidResponse);
+        }
         let principal_id = row.principal_id.ok_or(AuthorityError::InvalidResponse)?;
         let credential_class = parse_state(
             row.credential_class
@@ -278,6 +282,10 @@ impl IdentityAuthority for PostgresIdentityAuthority {
                 ("revoked", MembershipState::Revoked),
             ],
         )?;
+        let membership_id = membership.id.ok_or(AuthorityError::InvalidResponse)?;
+        if membership_id.is_empty() {
+            return Err(AuthorityError::InvalidResponse);
+        }
         let valid_from_unix = conservative_epoch_seconds(&membership.valid_from, true)?;
         let valid_until_unix = membership
             .valid_until
@@ -288,7 +296,11 @@ impl IdentityAuthority for PostgresIdentityAuthority {
             .into_iter()
             .map(|role| {
                 let state = parse_state(&role.state, &[("active", true), ("retired", false)])?;
-                if role.id.is_empty() || role.operations.iter().any(|op| op.trim().is_empty()) {
+                let role_key = role.key.ok_or(AuthorityError::InvalidResponse)?;
+                if role.id.is_empty()
+                    || role_key.trim().is_empty()
+                    || role.operations.iter().any(|op| op.trim().is_empty())
+                {
                     return Err(AuthorityError::InvalidResponse);
                 }
                 Ok(AuthorityRole {
