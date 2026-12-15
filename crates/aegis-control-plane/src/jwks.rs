@@ -38,7 +38,12 @@ impl JwksManager {
         request_timeout: Duration,
     ) -> Result<Self, JwksError> {
         let endpoint = reqwest::Url::parse(endpoint).map_err(|_| JwksError::InvalidEndpoint)?;
-        if endpoint.scheme() != "https"
+        let loopback_http_test_endpoint = cfg!(test)
+            && endpoint.scheme() == "http"
+            && endpoint
+                .host_str()
+                .is_some_and(|host| host == "127.0.0.1" || host == "localhost");
+        if (endpoint.scheme() != "https" && !loopback_http_test_endpoint)
             || endpoint.host_str().is_none()
             || !endpoint.username().is_empty()
             || endpoint.password().is_some()
@@ -235,5 +240,113 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    fn mock_endpoint(responses: Vec<(u16, String)>) -> (String, std::thread::JoinHandle<()>) {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let worker = std::thread::spawn(move || {
+            for (status, body) in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = [0_u8; 2048];
+                let _ = stream.read(&mut request);
+                let reason = if status == 200 {
+                    "OK"
+                } else {
+                    "Service Unavailable"
+                };
+                let response = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream.write_all(response.as_bytes()).unwrap();
+                stream.flush().unwrap();
+            }
+        });
+        (format!("http://{address}/jwks"), worker)
+    }
+
+    fn manager_for_test(endpoint: &str, ttl: Duration) -> JwksManager {
+        JwksManager::new(
+            endpoint,
+            "https://issuer.example",
+            "client",
+            ttl,
+            Duration::from_secs(2),
+        )
+        .unwrap()
+    }
+
+    const OLD_KEYS: &str =
+        r#"{ "keys": [{ "kty": "RSA", "kid": "old-key", "n": "AQAB", "e": "AQAB" }] }"#;
+    const NEW_KEYS: &str =
+        r#"{ "keys": [{ "kty": "RSA", "kid": "new-key", "n": "AQAB", "e": "AQAB" }] }"#;
+
+    #[tokio::test]
+    async fn refresh_replaces_cached_snapshot_after_success() {
+        let (endpoint, worker) =
+            mock_endpoint(vec![(200, OLD_KEYS.to_owned()), (200, NEW_KEYS.to_owned())]);
+        let manager = manager_for_test(&endpoint, Duration::from_secs(30));
+        manager.verifier(false).await.unwrap();
+        manager.verifier(true).await.unwrap();
+        let cache = manager.cache.lock().await;
+        let snapshot = cache.as_ref().unwrap();
+        assert!(snapshot.json.contains("new-key"));
+        assert!(!snapshot.json.contains("old-key"));
+        worker.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_refresh_keeps_only_a_still_valid_snapshot() {
+        let (endpoint, worker) =
+            mock_endpoint(vec![(200, OLD_KEYS.to_owned()), (503, String::new())]);
+        let manager = manager_for_test(&endpoint, Duration::from_secs(30));
+        manager.verifier(false).await.unwrap();
+        assert!(manager.verifier(true).await.is_ok());
+        assert!(
+            manager
+                .cache
+                .lock()
+                .await
+                .as_ref()
+                .unwrap()
+                .json
+                .contains("old-key")
+        );
+        worker.join().unwrap();
+
+        let (endpoint, worker) =
+            mock_endpoint(vec![(200, OLD_KEYS.to_owned()), (503, String::new())]);
+        let manager = manager_for_test(&endpoint, Duration::from_millis(1));
+        manager.verifier(false).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(matches!(
+            manager.verifier(true).await,
+            Err(JwksError::Transport | JwksError::InvalidResponse)
+        ));
+        worker.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn rejects_malformed_and_oversized_jwks_responses() {
+        let (endpoint, worker) = mock_endpoint(vec![(200, "not-json".to_owned())]);
+        let manager = manager_for_test(&endpoint, Duration::from_secs(30));
+        assert!(matches!(
+            manager.fetch_jwks().await,
+            Err(JwksError::InvalidJwks)
+        ));
+        worker.join().unwrap();
+
+        let (endpoint, worker) = mock_endpoint(vec![(200, "x".repeat(MAX_JWKS_BYTES + 1))]);
+        let manager = manager_for_test(&endpoint, Duration::from_secs(30));
+        assert!(matches!(
+            manager.fetch_jwks().await,
+            Err(JwksError::InvalidResponse)
+        ));
+        worker.join().unwrap();
     }
 }
