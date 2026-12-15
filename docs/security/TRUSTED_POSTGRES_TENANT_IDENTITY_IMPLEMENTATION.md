@@ -36,10 +36,12 @@ The database must verify the assertion inside a narrowly privileged trust bounda
 Do not mass-edit migrations until a small end-to-end prototype demonstrates the trust boundary on the supported PostgreSQL version.
 
 Evaluate at least:
-- a signed assertion with a database-verifiable MAC using a protected key and narrowly scoped verifier; and
-- an asymmetric verification approach if a supported, maintained PostgreSQL mechanism is available without exposing private signing material to the database.
+- a signed assertion with a database-verifiable HMAC using a protected key and narrowly scoped verifier; and
+- an asymmetric verification approach only if a supported, maintained PostgreSQL mechanism exists without exposing private signing material to the database.
 
-The spike must document the exact cryptographic primitive, canonical byte encoding, key custody, rotation, issuer/audience policy, expiry/skew, nonce lifecycle, backend/transaction binding, extension/version requirements, error handling, and operational failure mode. Do not assume an extension is installed or safe merely because it exists. No plaintext key, private key, or unverified JWT may be placed in a caller-readable table or custom setting.
+Important PostgreSQL 16 finding: stock `pgcrypto` provides `hmac()` but does not provide asymmetric signature verification; its PGP implementation explicitly does not support signing. Therefore, do not assume `pgcrypto` can verify a broker's public-key signature. See `docs/security/POSTGRES_IDENTITY_VERIFIER_SPIKE_FINDINGS.md` for the capability assessment and candidate designs.
+
+The HMAC candidate changes key custody: the broker and database verifier must share the secret. A protected database key table and narrow verifier may isolate it from ordinary runtime SQL roles, but not from database administrators/superusers. The verifier must not become a generic MAC oracle. The spike must document the exact cryptographic primitive, canonical byte encoding, key custody, rotation, issuer/audience policy, expiry/skew, nonce lifecycle, backend/transaction binding, extension/version requirements, error handling, and operational failure mode. Do not assume an extension is installed or safe merely because it exists. No plaintext key, private key, or unverified JWT may be placed in a caller-readable table or custom setting.
 
 If the chosen database verification mechanism cannot provide robust transaction/session binding and replay protection, stop and redesign the broker/database interface rather than weakening the invariant.
 
