@@ -692,7 +692,7 @@ mod tests {
         ));
         // A second unknown kid during the cooldown must not trigger another
         // network request; the old JWKS remains fresh but cannot authorize it.
-        assert!(matches!(verifier.jwks_for_kid("new-key-b").await, Ok(_)));
+        assert!(verifier.jwks_for_kid("new-key-b").await.is_ok());
         assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
