@@ -6,7 +6,7 @@
 //! additionally configure a private CA when the database uses a private PKI.
 
 use std::collections::BTreeSet;
-use std::sync::Mutex;
+use tokio::sync::Mutex;
 
 use chrono::{DateTime, FixedOffset};
 use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
@@ -16,7 +16,7 @@ use postgres_openssl::MakeTlsConnector;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::broker::{
+use async_trait::async_trait;\n\nuse crate::broker::{
     AuthorityError, AuthorityRole, AuthorizationSnapshot, FederatedPrincipal, IdentityAuthority,
 };
 use crate::{MembershipState, PrincipalKind, PrincipalState, TenantState};
@@ -39,7 +39,7 @@ impl PostgresIdentityAuthority {
     /// The supplied Config must identify the broker LOGIN that is a member of
     /// `snarg_identity_broker`. Do not use a superuser, table owner, or
     /// BYPASSRLS role. Configure a private trust root on the host when needed.
-    pub fn connect(config: &mut Config) -> Result<Self, PostgresAuthorityConnectError> {
+    pub async fn connect(config: &mut Config) -> Result<Self, PostgresAuthorityConnectError> {
         let mut builder = SslConnector::builder(SslMethod::tls_client())
             .map_err(|_| PostgresAuthorityConnectError::TlsConfiguration)?;
         builder
