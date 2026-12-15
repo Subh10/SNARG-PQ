@@ -31,6 +31,13 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 
 The executable contract scripts are `../tests/postgresql_migration_smoke.sh`, `../tests/postgresql_verifier_profile_allocation.sh`, `../tests/postgresql_model_policy_smoke.sh`, and `../tests/postgresql_certificate_identity_contract.sh`. The CI workflow is `../../../../.github/workflows/ci.yml`.
 
+
+15. `0015_snarg_tenant_principal_lifecycle.sql` — SNARG-PQ-owned tenant, principal, federated identity, membership, role assignment and append-only lifecycle audit records; dedicated NOLOGIN owner and lifecycle capability role; SECURITY DEFINER provisioning and optimistic-version transition procedures.
+
+Migration 0015 is exercised by `../tests/postgresql_identity_lifecycle_contract.sh` in the PostgreSQL 16 CI job. It is an additive authority foundation, not a broker or production identity service. Deployment must create a dedicated authenticated broker LOGIN and grant it membership in `snarg_identity_lifecycle`; the broker must authenticate the actor, enforce tenant membership and role/operation policy, and only then invoke these procedures. The role itself has procedure EXECUTE rights, not direct authority-table DML.
+
+The initial lifecycle contract covers tenant/principal provisioning and transitions, immutable issuer+subject linking, membership provisioning and versioned transitions, global role assignment, transaction-atomic audit writes, and fail-closed stale-version handling. It does not yet include principal/federated-identity suspension procedures, role revocation, tenant-scoped role provisioning, broker authentication, KMS/HSM signing, conversion of existing RLS policies, or concurrent stress/soak testing. Do not claim production tenant isolation from this migration alone.
+
 ## Tables
 
 - `agents`: tenant-scoped identity, lifecycle, environment and optimistic row version.
