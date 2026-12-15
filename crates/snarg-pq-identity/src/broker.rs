@@ -5,6 +5,8 @@
 //! not accept caller-supplied subject/actor claims, sign database assertions,
 //! or replace a database transaction-bound challenge verifier.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use crate::{
     Membership, MembershipState, Principal, PrincipalKind, PrincipalState, Role, RoleScope,
     RoleState, Tenant, TenantState, authorize, AuthorizationDecision, AuthorizationRequest,
@@ -86,7 +88,6 @@ pub struct BrokerAuthorizationRequest<'a> {
     /// Requested tenant, not proof of membership.
     pub tenant_id: &'a str,
     pub operation: &'a str,
-    pub now_unix: i64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -119,6 +120,21 @@ pub fn authorize_oidc_request(
     identity: &VerifiedOidcIdentity,
     request: &BrokerAuthorizationRequest<'_>,
     authority: &impl IdentityAuthority,
+) -> Result<AuthorizedPrincipal, BrokerError> {
+    let now_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| BrokerError::AuthorityResponseInvalid)?
+        .as_secs();
+    let now_unix = i64::try_from(now_unix)
+        .map_err(|_| BrokerError::AuthorityResponseInvalid)?;
+    authorize_oidc_request_at(identity, request, authority, now_unix)
+}
+
+fn authorize_oidc_request_at(
+    identity: &VerifiedOidcIdentity,
+    request: &BrokerAuthorizationRequest<'_>,
+    authority: &impl IdentityAuthority,
+    now_unix: i64,
 ) -> Result<AuthorizedPrincipal, BrokerError> {
     if request.tenant_id.trim().is_empty() || request.operation.trim().is_empty() {
         return Err(BrokerError::InvalidRequest);
@@ -180,7 +196,7 @@ pub fn authorize_oidc_request(
             tenant_id: request.tenant_id,
             principal_id: &federated.principal_id,
             operation: request.operation,
-            now_unix: request.now_unix,
+            now_unix,
         },
     );
     if decision != AuthorizationDecision::Allow {
@@ -270,12 +286,12 @@ mod tests {
     }
 
     fn request() -> BrokerAuthorizationRequest<'static> {
-        BrokerAuthorizationRequest { tenant_id: "tenant-a", operation: "security.read", now_unix: 150 }
+        BrokerAuthorizationRequest { tenant_id: "tenant-a", operation: "security.read" }
     }
 
     #[test]
     fn authorizes_active_membership_and_granted_operation() {
-        let result = authorize_oidc_request(&identity(), &request(), &authority()).unwrap();
+        let result = authorize_oidc_request_at(&identity(), &request(), &authority(), 150).unwrap();
         assert_eq!(result.tenant_id, "tenant-a");
         assert_eq!(result.principal_id, "principal-1");
         assert_eq!(result.membership_version, 4);
@@ -285,7 +301,7 @@ mod tests {
     fn denies_unknown_federated_identity() {
         let mut store = authority();
         store.federated = None;
-        assert_eq!(authorize_oidc_request(&identity(), &request(), &store),
+        assert_eq!(authorize_oidc_request_at(&identity(), &request(), &store, 150),
             Err(BrokerError::UnknownFederatedIdentity));
     }
 
@@ -310,7 +326,7 @@ mod tests {
         let store = authority();
         let mut req = request();
         req.tenant_id = "tenant-b";
-        assert_eq!(authorize_oidc_request(&identity(), &req, &store),
+        assert_eq!(authorize_oidc_request_at(&identity(), &req, &store, 150),
             Err(BrokerError::TenantMembershipDenied));
     }
 
@@ -318,10 +334,10 @@ mod tests {
     fn denies_expired_membership_and_ungranted_operation() {
         let store = authority();
         let mut req = request();
-        req.now_unix = 200;
+        assert_eq!(authorize_oidc_request_at(&identity(), &req, &store, 200),
+            Err(BrokerError::TenantMembershipDenied));
         assert_eq!(authorize_oidc_request(&identity(), &req, &store),
             Err(BrokerError::TenantMembershipDenied));
-        req.now_unix = 150;
         req.operation = "security.respond";
         assert_eq!(authorize_oidc_request(&identity(), &req, &store),
             Err(BrokerError::TenantMembershipDenied));
@@ -351,7 +367,7 @@ mod tests {
     fn rejects_empty_tenant_and_operation() {
         let mut req = request();
         req.tenant_id = " ";
-        assert_eq!(authorize_oidc_request(&identity(), &req, &authority()),
+        assert_eq!(authorize_oidc_request_at(&identity(), &req, &authority(), 150),
             Err(BrokerError::InvalidRequest));
         req.tenant_id = "tenant-a";
         req.operation = "";
