@@ -35,19 +35,21 @@ def provision(signing_key):
             )
 
 
-def make_assertion(cur, challenge, tenant):
+def make_assertion(cur, challenge, tenant, *, issued_at=None, expires_at=None, audience="snarg-pq-postgresql"):
     nonce, pid, xid = challenge
     now = int(time.time())
+    issued_at = now if issued_at is None else issued_at
+    expires_at = now + 60 if expires_at is None else expires_at
     # Let PostgreSQL serialize JSONB; the broker signs these exact canonical bytes.
     cur.execute(
         """SELECT jsonb_build_object(
-             'version','1','audience','snarg-pq-postgresql',
+             'version','1','audience',%s,
              'tenant_id',%s,'subject_id',%s,'actor_type','human',
              'issuer','ci-broker','key_id','ci-key',
              'issued_at',%s,'expires_at',%s,'backend_pid',%s,
              'transaction_id',%s,'nonce',%s
            )::text""",
-        (tenant, f"ci-user-{tenant}", str(now), str(now + 60),
+        (tenant, f"ci-user-{tenant}", audience, str(issued_at), str(expires_at),
          str(pid), str(xid), nonce),
     )
     return cur.fetchone()[0].encode("utf-8")
@@ -208,6 +210,44 @@ def main():
     assert revoked_cur.fetchone()[0] is False, "revoked signing key was accepted"
     revoked.rollback()
     revoked.close()
+
+    # A correctly signed but expired assertion must be rejected.
+    expired = connect("snarg_runtime_a")
+    expired.autocommit = False
+    expired_cur = expired.cursor()
+    expired_cur.execute("SELECT * FROM snarg_identity.issue_challenge()")
+    expired_challenge = expired_cur.fetchone()
+    now = int(time.time())
+    expired_assertion = make_assertion(
+        expired_cur, expired_challenge, "tenant-a",
+        issued_at=now - 120, expires_at=now - 1,
+    )
+    expired_signature = signing_key.sign(expired_assertion).signature
+    expired_cur.execute(
+        "SELECT snarg_identity.verify_assertion(%s,%s)",
+        (Binary(expired_assertion), Binary(expired_signature)),
+    )
+    assert expired_cur.fetchone()[0] is False, "expired signed assertion was accepted"
+    expired.rollback()
+    expired.close()
+
+    # A correctly signed assertion for another audience must be rejected.
+    wrong_audience = connect("snarg_runtime_a")
+    wrong_audience.autocommit = False
+    wrong_cur = wrong_audience.cursor()
+    wrong_cur.execute("SELECT * FROM snarg_identity.issue_challenge()")
+    wrong_challenge = wrong_cur.fetchone()
+    wrong_assertion = make_assertion(
+        wrong_cur, wrong_challenge, "tenant-a", audience="another-service"
+    )
+    wrong_signature = signing_key.sign(wrong_assertion).signature
+    wrong_cur.execute(
+        "SELECT snarg_identity.verify_assertion(%s,%s)",
+        (Binary(wrong_assertion), Binary(wrong_signature)),
+    )
+    assert wrong_cur.fetchone()[0] is False, "wrong-audience assertion was accepted"
+    wrong_audience.rollback()
+    wrong_audience.close()
 
     # Signature tampering must fail closed in a fresh transaction.
     c = connect("snarg_runtime_a")
