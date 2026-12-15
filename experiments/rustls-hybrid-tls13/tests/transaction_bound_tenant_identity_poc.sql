@@ -1,6 +1,8 @@
 -- Experimental transaction-bound tenant identity verifier.
--- This first PoC intentionally omits broker authentication, key rotation,
--- challenge cleanup, pooler integration, and comprehensive adversarial tests.
+-- This first PoC intentionally omits production broker authentication,
+-- production key custody/rotation, challenge cleanup, and comprehensive
+-- deployment coverage. The separate Python harness exercises one PgBouncer
+-- transaction-pooling configuration; it is not a production pooler guarantee.
 -- This is a disposable PostgreSQL 16 PoC, NOT a production migration.
 -- A separate test harness must create LOGIN runtime roles and provision only
 -- public keys. The broker private key must remain outside PostgreSQL.
