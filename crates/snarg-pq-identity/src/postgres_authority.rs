@@ -26,6 +26,7 @@ pub struct PostgresIdentityAuthority {
 }
 
 #[derive(Debug)]
+#[derive(Debug)]
 pub enum PostgresAuthorityConnectError {
     TlsConfiguration,
     Connection(PostgresError),
@@ -50,18 +51,14 @@ impl PostgresIdentityAuthority {
         Ok(Self { client })
     }
 
-    /// Construct from an already-established client. The caller is responsible
-    /// for ensuring that this client used peer-verified TLS and the restricted
-    /// broker LOGIN described above. Prefer `connect` where possible.
-    pub fn from_verified_client(client: Client) -> Self {
-        Self { client }
-    }
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PrincipalRow {
     found: bool,
+    #[serde(default)]
+    identity_id: Option<String>,
     #[serde(default)]
     principal_id: Option<String>,
     #[serde(default)]
@@ -104,6 +101,8 @@ struct SnapshotPrincipalRow {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MembershipRow {
+    #[serde(default)]
+    id: Option<String>,
     state: String,
     version: u64,
     valid_from: String,
@@ -114,6 +113,8 @@ struct MembershipRow {
 #[serde(deny_unknown_fields)]
 struct RoleRow {
     id: String,
+    #[serde(default)]
+    key: Option<String>,
     state: String,
     scope_matches: bool,
     operations: Vec<String>,
