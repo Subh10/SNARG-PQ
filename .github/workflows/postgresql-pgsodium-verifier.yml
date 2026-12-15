@@ -34,7 +34,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential curl git pkg-config postgresql-16 \
-            postgresql-server-dev-16
+            postgresql-server-dev-16 pgbouncer
 
       - name: Build checksum-pinned libsodium 1.0.22
         run: |
@@ -83,6 +83,43 @@ jobs:
           sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
             --dbname=snarg_pgsodium_smoke \
             --file=experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.sql
+
+      - name: Configure PgBouncer transaction pooling
+        run: |
+          # Disposable CI-only credentials. PgBouncer listens on loopback only.
+          sudo install -o postgres -g postgres -m 0600 /dev/null /tmp/pgbouncer-users.txt
+          printf '"snarg_runtime_a" "snarg-poc-only"\n"snarg_runtime_b" "snarg-poc-only"\n' | \
+            sudo tee /tmp/pgbouncer-users.txt >/dev/null
+          sudo chown postgres:postgres /tmp/pgbouncer-users.txt
+          sudo chmod 0600 /tmp/pgbouncer-users.txt
+          sudo tee /tmp/pgbouncer.ini >/dev/null <<'EOF'
+          [databases]
+          snarg_pgsodium_smoke = host=127.0.0.1 port=5432 dbname=snarg_pgsodium_smoke
+
+          [pgbouncer]
+          listen_addr = 127.0.0.1
+          listen_port = 6432
+          unix_socket_dir = /tmp
+          auth_type = plain
+          auth_file = /tmp/pgbouncer-users.txt
+          pool_mode = transaction
+          max_client_conn = 50
+          default_pool_size = 1
+          reserve_pool_size = 0
+          server_reset_query = DISCARD ALL
+          ignore_startup_parameters = extra_float_digits
+          pidfile = /tmp/pgbouncer.pid
+          logfile = /tmp/pgbouncer.log
+          admin_users = postgres
+          EOF
+          sudo chown postgres:postgres /tmp/pgbouncer.ini
+          sudo -u postgres pgbouncer -d /tmp/pgbouncer.ini
+          for attempt in $(seq 1 30); do
+            if pg_isready -h 127.0.0.1 -p 6432; then break; fi
+            sleep 1
+          done
+          pg_isready -h 127.0.0.1 -p 6432
+          pgbouncer --version
 
       - name: Install isolated Python smoke-test dependencies
         run: |
