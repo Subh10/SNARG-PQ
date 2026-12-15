@@ -161,7 +161,10 @@ impl OidcJwksVerifier {
         let cache_is_fresh = cache.expires_at.is_some_and(|expires_at| expires_at > now);
 
         if cache_is_fresh {
-            let bytes = cache.bytes.as_ref().ok_or(OidcVerificationError::InvalidJwks)?;
+            let bytes = cache
+                .bytes
+                .as_ref()
+                .ok_or(OidcVerificationError::InvalidJwks)?;
             let jwks: JwkSet =
                 serde_json::from_slice(bytes).map_err(|_| OidcVerificationError::InvalidJwks)?;
             if jwks.find(kid).is_some() {
@@ -479,25 +482,25 @@ mod tests {
 
     #[test]
     fn accepts_rsa_rs256_key_with_verify_operation() {
-        let jwk = jwk_with_metadata(r#","use":"sig","alg":"RS256","key_ops":["verify"]"#);
+        let jwk = jwk_with_metadata(r#",\"use\":\"sig\",\"alg\":\"RS256\",\"key_ops\":[\"verify\"]"#);
         assert!(is_acceptable_rs256_signing_key(&jwk));
     }
 
     #[test]
     fn rejects_key_ops_without_verify() {
-        let jwk = jwk_with_metadata(r#","key_ops":["sign"]"#);
+        let jwk = jwk_with_metadata(r#",\"key_ops\":[\"sign\"]"#);
         assert!(!is_acceptable_rs256_signing_key(&jwk));
     }
 
     #[test]
     fn rejects_key_ops_for_encryption() {
-        let jwk = jwk_with_metadata(r#","use":"enc","key_ops":["encrypt"]"#);
+        let jwk = jwk_with_metadata(r#",\"use\":\"enc\",\"key_ops\":[\"encrypt\"]"#);
         assert!(!is_acceptable_rs256_signing_key(&jwk));
     }
 
     #[test]
     fn rejects_key_algorithm_conflicting_with_rs256() {
-        let jwk = jwk_with_metadata(r#","alg":"RS512""#);
+        let jwk = jwk_with_metadata(r#",\"alg\":\"RS512\""#);
         assert!(!is_acceptable_rs256_signing_key(&jwk));
     }
 
