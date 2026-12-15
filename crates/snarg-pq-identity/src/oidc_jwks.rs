@@ -15,7 +15,7 @@ use jsonwebtoken::{
 };
 use serde::Deserialize;
 use serde_json::Value;
-use std::{sync::Arc, time::Duration};
+use std::{sync::Arc, time::{Duration, SystemTime, UNIX_EPOCH}};
 use tokio::{sync::Mutex, time::Instant};
 
 const MAX_JWKS_BYTES: usize = 1_048_576;
@@ -50,6 +50,7 @@ pub enum OidcVerificationError {
     SignatureOrRegisteredClaimInvalid,
     InvalidAudience,
     InvalidIssuedAt,
+    ClockUnavailable,
     Claims(FederationError),
 }
 
@@ -160,8 +161,13 @@ impl OidcJwksVerifier {
         &self,
         compact_jwt: &str,
         expected_nonce: Option<&str>,
-        now_unix: i64,
     ) -> Result<VerifiedOidcIdentity, OidcVerificationError> {
+        let now_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| OidcVerificationError::ClockUnavailable)?
+            .as_secs();
+        let now_unix = i64::try_from(now_unix)
+            .map_err(|_| OidcVerificationError::ClockUnavailable)?;
         let claims = self.verify(compact_jwt, expected_nonce, now_unix).await?;
         Ok(VerifiedOidcIdentity::from_verified_claims(claims.issuer, claims.subject))
     }
