@@ -541,11 +541,12 @@ mod tests {
         verifier.jwks_url = reqwest::Url::parse(&url).unwrap();
         let (key, _) = test_material();
         let token = signed_test_token(&key, "test-key", |_| {});
-        assert!(matches!(
-            verifier
-                .verify(&token, Some("nonce-abc"), 1_700_000_100)
-                .await,
-            Err(OidcVerificationError::InvalidJwks)
-        ));
+        let result = verifier
+            .verify(&token, Some("nonce-abc"), 1_700_000_100)
+            .await;
+        assert!(
+            matches!(result, Err(OidcVerificationError::InvalidJwks)),
+            "unexpected oversized JWKS result: {result:?}"
+        );
     }
 }
