@@ -7,7 +7,7 @@ MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/001
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$MIGRATION"
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0012_saas_application_inventory.sql"
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0013_tenant_isolated_security_event_store.sql"
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0015_tenant_isolated_security_event_store.sql"
 
 # Seed fixtures as the migration/test owner. The runtime role is deliberately
 # not a table owner and receives no BYPASSRLS capability.
@@ -135,7 +135,6 @@ $$;
 SQL
 
 
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 -- Security event/evidence persistence is tenant-scoped and append-only.
 SELECT set_config('aegis.tenant_id', 'tenant-a', false);
