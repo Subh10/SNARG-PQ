@@ -5,6 +5,7 @@
 //! header URLs. JWKS are fetched from operator-configured HTTPS endpoints.
 //! SPIFFE/SVID certificate verification is a separate implementation track.
 
+use crate::broker::VerifiedOidcIdentity;
 use crate::federation::{
     FederationError, OidcClaims, OidcTrustPolicy, validate_oidc_claims_after_signature_verification,
 };
@@ -151,6 +152,18 @@ impl OidcJwksVerifier {
         let kid = header.kid.as_deref().expect("kid checked above");
         let bytes = self.jwks_for_kid(kid).await?;
         self.verify_compact_jwt_with_jwks(compact_jwt, expected_nonce, now_unix, &bytes)
+    }
+
+    /// Verify an OIDC token and return an identity value that can only be
+    /// constructed inside this crate after signature and issuer-policy checks.
+    pub async fn verify_identity(
+        &self,
+        compact_jwt: &str,
+        expected_nonce: Option<&str>,
+        now_unix: i64,
+    ) -> Result<VerifiedOidcIdentity, OidcVerificationError> {
+        let claims = self.verify(compact_jwt, expected_nonce, now_unix).await?;
+        Ok(VerifiedOidcIdentity::from_verified_claims(claims.issuer, claims.subject))
     }
 
     async fn jwks_for_kid(&self, kid: &str) -> Result<Vec<u8>, OidcVerificationError> {
