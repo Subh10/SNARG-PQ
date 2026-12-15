@@ -29,6 +29,12 @@ The identity broker is the only service allowed to convert an authenticated prin
 - IdP, membership-store, policy-engine, KMS/HSM, clock, or audit dependency failure causes broker issuance to fail closed. High-risk operations require online authority checks.
 - Break-glass support is a separate strongly authenticated, time-limited, dual-controlled and audited workflow, never a wildcard role or RLS bypass.
 
+## Federated principal resolution boundary
+
+The PostgreSQL lifecycle migration exposes a restricted `resolve_federated_principal(issuer, subject)` function to the lifecycle capability role. It returns only the immutable identity ID, principal ID, credential class, federated-identity state, and principal state; an unknown or malformed tuple returns `found=false`. PUBLIC has no EXECUTE grant, and the function runs as the restricted schema owner.
+
+This lookup is strictly downstream of credential verification. The broker must first validate the OIDC token or workload-identity credential against configured trust material (issuer, signature algorithm/key, audience, time claims, token type and workload trust domain). Only then may it use the verified issuer+subject tuple for principal resolution. The lookup does not authenticate the caller, prove tenant membership, authorize an operation, or issue a database assertion. Suspended/revoked identity or principal states must be denied by the broker. The database function must never be exposed as an unauthenticated public endpoint.
+
 ## Authorization model
 
 The initial model is RBAC with explicit operation scopes and resource constraints. Role names map to versioned SNARG-PQ policy bundles; they are not SQL privileges. The broker authorizes a normalized operation tuple (service, resource type, operation, side-effect class) against active membership roles and policy version. Tenant custom policy may narrow permissions but cannot widen mandatory platform safety constraints.
