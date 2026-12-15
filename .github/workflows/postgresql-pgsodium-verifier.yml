@@ -6,6 +6,7 @@ on:
       - ".github/workflows/postgresql-pgsodium-verifier.yml"
       - "experiments/rustls-hybrid-tls13/tests/pgsodium_signature_smoke.sql"
       - "experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.sql"
+      - "experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.py"
       - "docs/security/**"
   push:
     branches:
