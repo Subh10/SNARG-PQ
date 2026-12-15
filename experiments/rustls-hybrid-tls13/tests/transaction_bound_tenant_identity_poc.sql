@@ -185,7 +185,7 @@ $$;
 CREATE FUNCTION snarg_identity.current_tenant_id()
 RETURNS text
 LANGUAGE sql
-STABLE
+VOLATILE
 SECURITY DEFINER
 SET search_path = pg_catalog, snarg_identity
 AS $$
