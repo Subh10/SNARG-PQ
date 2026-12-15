@@ -27,12 +27,13 @@ CREATE TABLE snarg_identity.principals (
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   revoked_at timestamptz,
-  CHECK ((lifecycle_state = 'revoked') = (revoked_at IS NOT NULL))
+  CHECK ((lifecycle_state = 'revoked') = (revoked_at IS NOT NULL)),
+  UNIQUE (principal_id, principal_kind)
 );
 
 CREATE TABLE snarg_identity.federated_identities (
   identity_id uuid PRIMARY KEY,
-  principal_id uuid NOT NULL REFERENCES snarg_identity.principals(principal_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+  principal_id uuid NOT NULL,
   identity_kind text NOT NULL CHECK (identity_kind IN ('oidc','spiffe','mtls_subject')),
   issuer text NOT NULL CHECK (length(btrim(issuer)) BETWEEN 1 AND 2048),
   subject text NOT NULL CHECK (length(btrim(subject)) BETWEEN 1 AND 2048),
@@ -41,6 +42,9 @@ CREATE TABLE snarg_identity.federated_identities (
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   revoked_at timestamptz,
   UNIQUE (identity_kind, issuer, subject),
+  FOREIGN KEY (principal_id, credential_class)
+    REFERENCES snarg_identity.principals(principal_id, principal_kind)
+    ON UPDATE RESTRICT ON DELETE RESTRICT,
   CHECK ((lifecycle_state = 'revoked') = (revoked_at IS NOT NULL))
 );
 CREATE INDEX federated_identity_principal_lookup ON snarg_identity.federated_identities (principal_id, lifecycle_state);
@@ -84,6 +88,53 @@ CREATE TABLE snarg_identity.membership_roles (
   PRIMARY KEY (membership_id, role_id)
 );
 
+CREATE FUNCTION snarg_identity.enforce_membership_role_tenant()
+RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, snarg_identity AS $
+DECLARE
+  membership_tenant uuid;
+  role_tenant uuid;
+BEGIN
+  SELECT tenant_id INTO membership_tenant
+    FROM snarg_identity.memberships
+    WHERE membership_id = NEW.membership_id
+    FOR KEY SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'membership does not exist' USING ERRCODE = '23503';
+  END IF;
+
+  SELECT tenant_id INTO role_tenant
+    FROM snarg_identity.role_definitions
+    WHERE role_id = NEW.role_id
+    FOR KEY SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'role does not exist' USING ERRCODE = '23503';
+  END IF;
+
+  IF role_tenant IS NOT NULL AND role_tenant <> membership_tenant THEN
+    RAISE EXCEPTION 'tenant-scoped role cannot be assigned across tenants'
+      USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END;
+$;
+CREATE TRIGGER membership_role_tenant_guard
+  BEFORE INSERT OR UPDATE OF membership_id, role_id
+  ON snarg_identity.membership_roles FOR EACH ROW
+  EXECUTE FUNCTION snarg_identity.enforce_membership_role_tenant();
+
+CREATE FUNCTION snarg_identity.reject_role_scope_change()
+RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $
+BEGIN
+  IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id THEN
+    RAISE EXCEPTION 'role tenant scope is immutable; create a new role version';
+  END IF;
+  RETURN NEW;
+END;
+$;
+CREATE TRIGGER role_scope_immutable
+  BEFORE UPDATE OF tenant_id ON snarg_identity.role_definitions
+  FOR EACH ROW EXECUTE FUNCTION snarg_identity.reject_role_scope_change();
+
 CREATE TABLE snarg_identity.provisioning_sources (
   source_id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL REFERENCES snarg_identity.tenants(tenant_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
@@ -121,6 +172,9 @@ $$;
 CREATE TRIGGER lifecycle_audit_immutable BEFORE UPDATE OR DELETE
   ON snarg_identity.lifecycle_audit FOR EACH ROW
   EXECUTE FUNCTION snarg_identity.reject_lifecycle_audit_mutation();
+CREATE TRIGGER lifecycle_audit_no_truncate BEFORE TRUNCATE
+  ON snarg_identity.lifecycle_audit FOR EACH STATEMENT
+  EXECUTE FUNCTION snarg_identity.reject_lifecycle_audit_mutation();
 
 REVOKE ALL ON SCHEMA snarg_identity FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA snarg_identity FROM PUBLIC;
@@ -128,7 +182,10 @@ REVOKE ALL ON ALL SEQUENCES IN SCHEMA snarg_identity FROM PUBLIC;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA snarg_identity FROM PUBLIC;
 COMMIT;
 
+-- Integrity guards in this reference schema enforce principal/credential-class
+-- agreement, tenant-scoped role assignment, immutable role tenant scope, and audit
+-- UPDATE/DELETE/TRUNCATE rejection. These are not substitutes for controlled writes.
 -- Before executable migration: assign dedicated NOLOGIN ownership; grant only
--- control-plane writes and broker reads/audit writes; enforce tenant/role compatibility;
--- add concurrency-safe lifecycle procedures, audit atomicity, provisioning semantics,
+-- control-plane writes and broker reads/audit writes; implement concurrency-safe,
+-- audited lifecycle procedures and atomic audit writes; define provisioning semantics,
 -- break-glass, legal hold, retention, and emergency revocation behavior.
