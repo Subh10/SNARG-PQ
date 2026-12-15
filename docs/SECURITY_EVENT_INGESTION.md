@@ -12,7 +12,7 @@ The trait is deliberately transport-neutral. It does not implement vendor API cl
 
 ## Ingestion invariants
 
-- The tenant session, not a connector payload or request field, is the authorization boundary.
+- The tenant session, not a connector payload or request field, is the authorization boundary. The connector descriptor is validated and every normalized event/evidence source must match the configured connector identity.
 - Event and evidence records must pass their schema validators.
 - A batch contains 1–100 events and at most 200 evidence references.
 - Duplicate event IDs or evidence IDs within a batch are rejected.
@@ -35,4 +35,4 @@ Do not expose a tenant selector as proof of authorization. Do not trust a source
 
 ## Not delivered
 
-This PR does not provide a listening HTTP endpoint, deployed service, live vendor integrations, webhook signature verification, connector credential vault, background queue, retry/dead-letter system, raw evidence object storage, source authenticity guarantees, or production readiness. The connector trait is an extension point, not a working integration catalog.
+This PR does not provide a listening HTTP endpoint, deployed service, live vendor integrations, webhook signature verification, connector credential vault, background queue, retry/dead-letter system, raw evidence object storage, source authenticity guarantees, or production readiness. The event-store migration is numbered 0015 so it can follow the platform's orchestration approval and outbox migrations 0013–0014 without version collision. The connector trait is an extension point, not a working integration catalog.
