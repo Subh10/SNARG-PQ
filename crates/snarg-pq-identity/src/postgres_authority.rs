@@ -24,7 +24,7 @@ use crate::broker::{
 };
 use crate::{MembershipState, PrincipalKind, PrincipalState, TenantState};
 
-const SERVER_STATEMENT_TIMEOUT: &str = "SET statement_timeout = '4s'";
+const BROKER_SESSION_SETUP: &str = "SET ROLE snarg_identity_broker; SET statement_timeout = '4s'";
 const CLIENT_QUERY_DEADLINE: Duration = Duration::from_secs(5);
 
 /// A database-backed identity authority using the least-privilege
@@ -88,7 +88,7 @@ impl PostgresIdentityAuthority {
                 let _ = health_tx.send(false);
             });
             client
-                .batch_execute(&format!("SET ROLE snarg_identity_broker; {SERVER_STATEMENT_TIMEOUT}"))
+                .batch_execute(BROKER_SESSION_SETUP)
                 .await
                 .map_err(PostgresAuthorityConnectError::Connection)?;
             clients.push(Mutex::new(client));
