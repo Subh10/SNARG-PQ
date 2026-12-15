@@ -1,0 +1,48 @@
+[package]
+name = "snarg-pq-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Developer-facing foundations for the SNARG-PQ platform"
+
+[lib]
+path = "src/lib.rs"
+
+[[example]]
+name = "ml_kem_aead"
+path = "examples/ml_kem_aead.rs"
+required-features = ["ml-kem-aead"]
+
+[lints]
+workspace = true
+
+[features]
+default = []
+ml-kem-api = ["dep:ml-kem", "dep:zeroize"]
+ml-kem-eval = ["ml-kem-api"]
+ml-kem-kdf = ["ml-kem-api", "dep:aws-lc-rs"]
+ml-kem-aead = ["ml-kem-kdf", "dep:aes-gcm-siv", "dep:aes", "dep:polyval"]
+# Enables zeroizing, non-serializable provider credential handling.
+ai-provider-secrets = ["dep:zeroize"]
+# Deterministic encapsulation exists only for official vector tests.
+# Never enable this feature in production builds.
+ml-kem-nist-vectors = ["ml-kem-eval", "ml-kem/hazmat"]
+
+[dependencies]
+sha2 = "0.10"
+hex = "0.4"
+toml = "0.8.23"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ml-kem = { version = "=0.3.4", default-features = false, features = ["getrandom", "zeroize"], optional = true }
+zeroize = { version = "1", optional = true }
+aws-lc-rs = { version = "=1.18.1", default-features = false, features = ["aws-lc-sys", "alloc"], optional = true }
+aes-gcm-siv = { version = "=0.12.1", default-features = false, features = ["aes", "alloc", "getrandom", "zeroize"], optional = true }
+# Pin and enable zeroization for the transitive AES and POLYVAL state used by aes-gcm-siv.
+aes = { version = "=0.9.1", default-features = false, features = ["zeroize"], optional = true }
+polyval = { version = "=0.7.1", default-features = false, features = ["zeroize"], optional = true }
+
+[dev-dependencies]
+sha3 = "0.10"

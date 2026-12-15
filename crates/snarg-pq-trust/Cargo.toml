@@ -1,0 +1,14 @@
+[package]
+name = "snarg-pq-trust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Enterprise trust and PKI integration foundations for SNARG-PQ"
+
+[lib]
+path = "src/lib.rs"
+
+[lints]
+workspace = true

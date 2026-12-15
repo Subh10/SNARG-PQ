@@ -1,4 +1,4 @@
-//! Deterministic input-layout helpers shared by AEGIS-PQ fuzz targets.
+//! Deterministic input-layout helpers shared by SNARG-PQ fuzz targets.
 
 pub const MAX_AEAD_INPUT: usize = 1_048_576;
 pub const NONCE_LEN: usize = 12;
