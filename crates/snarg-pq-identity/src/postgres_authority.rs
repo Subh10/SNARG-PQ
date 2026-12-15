@@ -46,8 +46,14 @@ impl PostgresIdentityAuthority {
             .map_err(|_| PostgresAuthorityConnectError::TlsConfiguration)?;
         builder.set_verify(SslVerifyMode::PEER);
         let tls = MakeTlsConnector::new(builder.build());
-        let client = config
+        let mut client = config
             .connect(tls)
+            .map_err(PostgresAuthorityConnectError::Connection)?;
+        // Migration 0015 makes this capability role NOINHERIT. Explicitly
+        // assume it on this dedicated connection; fail closed if the broker
+        // LOGIN has not been granted membership.
+        client
+            .batch_execute("SET ROLE snarg_identity_lifecycle")
             .map_err(PostgresAuthorityConnectError::Connection)?;
         Ok(Self { client })
     }
