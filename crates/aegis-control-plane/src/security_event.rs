@@ -61,6 +61,7 @@ pub enum ContractError {
     InvalidIdentifier(&'static str),
     InvalidTimestamp(&'static str),
     PayloadTooLarge,
+    InvalidAttributes,
     InvalidDigest,
 }
 
@@ -69,7 +70,7 @@ impl fmt::Display for ContractError {
         match self {
             Self::UnsupportedSchemaVersion => {
                 f.write_str("unsupported security contract schema version")
-            },
+            }
             Self::InvalidIdentifier(field) => write!(
                 f,
                 "{field} must be non-empty, bounded, and contain no control characters"
@@ -79,7 +80,10 @@ impl fmt::Display for ContractError {
                 "{field} must be a positive Unix timestamp in milliseconds"
             ),
             Self::PayloadTooLarge => f.write_str("event attributes exceed the 1 MiB limit"),
-            Self::InvalidDigest => f.write_str("evidence digest must be 64 lowercase hexadecimal characters"),
+            Self::InvalidAttributes => f.write_str("event attributes must be a JSON object"),
+            Self::InvalidDigest => {
+                f.write_str("evidence digest must be 64 lowercase hexadecimal characters")
+            }
         }
     }
 }
@@ -107,19 +111,18 @@ impl SecurityEvent {
             MAX_IDENTIFIER_BYTES,
         )?;
         validate_identifier(&self.event_type, "event_type", MAX_EVENT_TYPE_BYTES)?;
-        validate_identifier(
-            &self.source_version,
-            "source_version",
-            MAX_IDENTIFIER_BYTES,
-        )?;
+        validate_identifier(&self.source_version, "source_version", MAX_IDENTIFIER_BYTES)?;
         if self.observed_at_unix_ms <= 0 {
             return Err(ContractError::InvalidTimestamp("observed_at_unix_ms"));
         }
         if self.ingested_at_unix_ms <= 0 {
             return Err(ContractError::InvalidTimestamp("ingested_at_unix_ms"));
         }
+        if !self.attributes.is_object() {
+            return Err(ContractError::InvalidAttributes);
+        }
         let payload = serde_json::to_vec(&self.attributes)
-            .map_err(|_| ContractError::InvalidIdentifier("attributes"))?;
+            .map_err(|_| ContractError::InvalidAttributes)?;
         if payload.len() > MAX_PAYLOAD_BYTES {
             return Err(ContractError::PayloadTooLarge);
         }
@@ -235,6 +238,13 @@ mod tests {
         let mut value = event();
         value.attributes = serde_json::json!({"large": "x".repeat(MAX_PAYLOAD_BYTES)});
         assert_eq!(value.validate(), Err(ContractError::PayloadTooLarge));
+    }
+
+    #[test]
+    fn rejects_non_object_event_attributes() {
+        let mut value = event();
+        value.attributes = serde_json::json!(["not", "an", "object"]);
+        assert_eq!(value.validate(), Err(ContractError::InvalidAttributes));
     }
 
     #[test]
