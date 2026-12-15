@@ -522,20 +522,21 @@ mod tests {
         assert!(OidcJwksVerifier::new(policy(), "https://issuer.example/jwks").is_ok());
     }
 
-    fn spawn_http_response(response: Vec<u8>) -> String {
+    fn spawn_http_responses(responses: Vec<Vec<u8>>) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
         use std::{
             io::{Read, Write},
             net::TcpListener,
+            sync::{Arc, atomic::{AtomicUsize, Ordering}},
             thread,
         };
 
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
         let address = listener.local_addr().expect("read test server address");
+        let request_count = Arc::new(AtomicUsize::new(0));
+        let server_count = Arc::clone(&request_count);
         thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                // Consume the request before closing the socket. Closing with
-                // unread request bytes can produce a TCP reset and truncate
-                // large chunked responses, obscuring the size-limit behavior.
+            for response in responses {
+                let Ok((mut stream, _)) = listener.accept() else { break };
                 let mut request = Vec::new();
                 let mut byte = [0_u8; 1];
                 while !request.ends_with(b"\r\n\r\n") {
@@ -544,11 +545,16 @@ mod tests {
                         Ok(_) => request.push(byte[0]),
                     }
                 }
+                server_count.fetch_add(1, Ordering::SeqCst);
                 let _ = stream.write_all(&response);
                 let _ = stream.flush();
             }
         });
-        format!("http://{address}/jwks")
+        (format!("http://{address}/jwks"), request_count)
+    }
+
+    fn spawn_http_response(response: Vec<u8>) -> String {
+        spawn_http_responses(vec![response]).0
     }
 
     fn http_response(status: &str, headers: &str, body: &[u8]) -> Vec<u8> {
@@ -556,6 +562,71 @@ mod tests {
             format!("HTTP/1.1 {status}\r\n{headers}Connection: close\r\n\r\n").into_bytes();
         response.extend_from_slice(body);
         response
+    }
+
+    #[tokio::test]
+    async fn reuses_cached_jwks_for_known_key_ids() {
+        let (key, jwks) = test_material();
+        let response = http_response("200 OK", "Content-Type: application/json\r\n", jwks.as_bytes());
+        let (url, requests) = spawn_http_responses(vec![response]);
+        let mut verifier = test_verifier();
+        verifier.jwks_url = reqwest::Url::parse(&url).unwrap();
+        let token = signed_test_token(&key, "test-key", |_| {});
+        verifier.verify(&token, Some("nonce-abc"), 1_700_000_100).await.unwrap();
+        verifier.verify(&token, Some("nonce-abc"), 1_700_000_100).await.unwrap();
+        assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn unknown_kid_forces_one_refresh_then_is_throttled() {
+        let (_, old_jwks) = test_material();
+        let (_, new_jwks) = test_material();
+        let old_response = http_response("200 OK", "Content-Type: application/json\r\n", old_jwks.as_bytes());
+        let new_response = http_response("200 OK", "Content-Type: application/json\r\n", new_jwks.as_bytes());
+        let (url, requests) = spawn_http_responses(vec![old_response, new_response]);
+        let mut verifier = test_verifier();
+        verifier.jwks_url = reqwest::Url::parse(&url).unwrap();
+        let initial = verifier.jwks_for_kid("test-key").await.unwrap();
+        assert_eq!(initial, old_jwks.as_bytes());
+        let refreshed = verifier.jwks_for_kid("rotated-key").await.unwrap();
+        assert_eq!(refreshed, new_jwks.as_bytes());
+        let throttled = verifier.jwks_for_kid("another-unknown-key").await.unwrap();
+        assert_eq!(throttled, new_jwks.as_bytes());
+        assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn concurrent_cold_cache_requests_share_one_fetch() {
+        let (_, jwks) = test_material();
+        let response = http_response("200 OK", "Content-Type: application/json\r\n", jwks.as_bytes());
+        let (url, requests) = spawn_http_responses(vec![response]);
+        let mut verifier = test_verifier();
+        verifier.jwks_url = reqwest::Url::parse(&url).unwrap();
+        let (a, b, c) = tokio::join!(
+            verifier.jwks_for_kid("test-key"),
+            verifier.jwks_for_kid("test-key"),
+            verifier.jwks_for_kid("test-key")
+        );
+        assert!(a.is_ok() && b.is_ok() && c.is_ok());
+        assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn expired_cache_fails_closed_when_refresh_fails() {
+        let (_, jwks) = test_material();
+        let good = http_response("200 OK", "Content-Type: application/json\r\n", jwks.as_bytes());
+        let unavailable = http_response("503 Service Unavailable", "Content-Length: 0\r\n", b"");
+        let (url, requests) = spawn_http_responses(vec![good, unavailable]);
+        let mut verifier = test_verifier();
+        verifier.jwks_url = reqwest::Url::parse(&url).unwrap();
+        verifier.cache_ttl = Duration::from_millis(1);
+        verifier.jwks_for_kid("test-key").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(matches!(
+            verifier.jwks_for_kid("test-key").await,
+            Err(OidcVerificationError::JwksFetchFailed)
+        ));
+        assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
