@@ -256,8 +256,8 @@ mod tests {
     impl IdentityAuthority for MockAuthority {
         fn resolve_federated_principal(
             &self,
-        issuer: &str,
-        subject: &str,
+            issuer: &str,
+            subject: &str,
         ) -> Result<Option<FederatedPrincipal>, AuthorityError> {
             if self.fail {
                 return Err(AuthorityError::Unavailable);
@@ -270,8 +270,8 @@ mod tests {
 
         fn authorization_snapshot(
             &self,
-        tenant_id: &str,
-        principal_id: &str,
+            tenant_id: &str,
+            principal_id: &str,
         ) -> Result<Option<AuthorizationSnapshot>, AuthorityError> {
             if self.fail {
                 return Err(AuthorityError::Unavailable);
