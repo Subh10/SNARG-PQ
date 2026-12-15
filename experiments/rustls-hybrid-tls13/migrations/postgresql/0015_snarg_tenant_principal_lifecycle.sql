@@ -1,8 +1,9 @@
 -- SNARG-PQ trusted tenant/principal authority lifecycle.
 -- PostgreSQL 14+. Additive migration; does not retrofit existing RLS policies.
 -- A separately authenticated broker must authorize each lifecycle request before
--- invoking these SECURITY DEFINER functions. The broker LOGIN is granted membership
--- in snarg_identity_lifecycle by deployment automation; it is not created here.
+-- invoking lifecycle SECURITY DEFINER functions. The lifecycle LOGIN is granted
+-- membership in snarg_identity_lifecycle; the read-only broker LOGIN uses the
+-- separate snarg_identity_broker role. Neither LOGIN is created here.
 
 BEGIN;
 
