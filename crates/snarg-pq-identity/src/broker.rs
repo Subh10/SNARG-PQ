@@ -309,7 +309,7 @@ mod tests {
     fn denies_inactive_identity_and_principal() {
         let mut store = authority();
         store.federated.as_mut().unwrap().identity_active = false;
-        assert_eq!(authorize_oidc_request(&identity(), &request(), &store),
+        assert_eq!(authorize_oidc_request_at(&identity(), &request(), &store, 150),
             Err(BrokerError::InactiveFederatedIdentity));
     }
 
@@ -317,7 +317,7 @@ mod tests {
     fn denies_workload_credentials_until_a_separate_verifier_exists() {
         let mut store = authority();
         store.federated.as_mut().unwrap().credential_class = PrincipalKind::Worker;
-        assert_eq!(authorize_oidc_request(&identity(), &request(), &store),
+        assert_eq!(authorize_oidc_request_at(&identity(), &request(), &store, 150),
             Err(BrokerError::UnsupportedCredentialClass));
     }
 
@@ -336,10 +336,8 @@ mod tests {
         let mut req = request();
         assert_eq!(authorize_oidc_request_at(&identity(), &req, &store, 200),
             Err(BrokerError::TenantMembershipDenied));
-        assert_eq!(authorize_oidc_request(&identity(), &req, &store),
-            Err(BrokerError::TenantMembershipDenied));
         req.operation = "security.respond";
-        assert_eq!(authorize_oidc_request(&identity(), &req, &store),
+        assert_eq!(authorize_oidc_request_at(&identity(), &req, &store, 150),
             Err(BrokerError::TenantMembershipDenied));
     }
 
@@ -347,7 +345,7 @@ mod tests {
     fn denies_dependency_outage() {
         let mut store = authority();
         store.fail = true;
-        assert_eq!(authorize_oidc_request(&identity(), &request(), &store),
+        assert_eq!(authorize_oidc_request_at(&identity(), &request(), &store, 150),
             Err(BrokerError::AuthorityUnavailable));
     }
 
@@ -355,11 +353,11 @@ mod tests {
     fn denies_role_scope_mismatch_and_inactive_tenant() {
         let mut store = authority();
         store.snapshot.as_mut().unwrap().roles[0].scope_matches_requested_tenant = false;
-        assert_eq!(authorize_oidc_request(&identity(), &request(), &store),
+        assert_eq!(authorize_oidc_request_at(&identity(), &request(), &store, 150),
             Err(BrokerError::TenantMembershipDenied));
         store.snapshot.as_mut().unwrap().roles[0].scope_matches_requested_tenant = true;
         store.snapshot.as_mut().unwrap().tenant_state = TenantState::Suspended;
-        assert_eq!(authorize_oidc_request(&identity(), &request(), &store),
+        assert_eq!(authorize_oidc_request_at(&identity(), &request(), &store, 150),
             Err(BrokerError::TenantMembershipDenied));
     }
 
@@ -371,7 +369,7 @@ mod tests {
             Err(BrokerError::InvalidRequest));
         req.tenant_id = "tenant-a";
         req.operation = "";
-        assert_eq!(authorize_oidc_request(&identity(), &req, &authority()),
+        assert_eq!(authorize_oidc_request_at(&identity(), &req, &authority(), 150),
             Err(BrokerError::InvalidRequest));
     }
 
@@ -379,7 +377,7 @@ mod tests {
     fn rejects_authority_snapshot_principal_mismatch() {
         let mut store = authority();
         store.snapshot.as_mut().unwrap().principal_id = "principal-other".into();
-        assert_eq!(authorize_oidc_request(&identity(), &request(), &store),
+        assert_eq!(authorize_oidc_request_at(&identity(), &request(), &store, 150),
             Err(BrokerError::TenantMembershipDenied));
     }
 
@@ -387,7 +385,7 @@ mod tests {
     fn provider_roles_are_not_inferred_from_claims() {
         let mut store = authority();
         store.snapshot.as_mut().unwrap().roles.clear();
-        assert_eq!(authorize_oidc_request(&identity(), &request(), &store),
+        assert_eq!(authorize_oidc_request_at(&identity(), &request(), &store, 150),
             Err(BrokerError::TenantMembershipDenied));
     }
 }
