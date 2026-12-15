@@ -15,7 +15,7 @@ use postgres_openssl::MakeTlsConnector;
 use serde::Deserialize;
 use serde_json::Value;
 
-use async_trait::async_trait;\n\nuse async_trait::async_trait;
+use async_trait::async_trait;
 
 use crate::broker::{
     AuthorityError, AuthorityRole, AuthorizationSnapshot, FederatedPrincipal, IdentityAuthority,
