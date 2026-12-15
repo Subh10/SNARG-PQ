@@ -1,0 +1,188 @@
+//! Concrete OIDC JWT signature verification against a fixed, issuer-bound JWKS URL.
+//!
+//! This verifier intentionally supports RS256 only. It does not perform OIDC
+//! discovery, follow redirects, accept caller-provided keys, or trust token
+//! header URLs. JWKS are fetched from operator-configured HTTPS endpoints.
+//! SPIFFE/SVID certificate verification is a separate implementation track.
+
+use crate::federation::{
+    validate_oidc_claims_after_signature_verification, FederationError, OidcClaims,
+    OidcTrustPolicy,
+};
+use jsonwebtoken::{
+    decode, decode_header,
+    jwk::{AlgorithmParameters, JwkSet},
+    Algorithm, DecodingKey, Validation,
+};
+use serde::Deserialize;
+use serde_json::Value;
+use std::time::Duration;
+
+const MAX_JWKS_BYTES: usize = 1_048_576;
+const MAX_TOKEN_BYTES: usize = 65_536;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum OidcVerificationError {
+    InvalidConfiguration,
+    TokenTooLarge,
+    MalformedToken,
+    UnsupportedAlgorithm,
+    MissingKeyId,
+    KeyNotFound,
+    InvalidJwks,
+    JwksFetchFailed,
+    SignatureOrRegisteredClaimInvalid,
+    InvalidAudience,
+    InvalidIssuedAt,
+    Claims(FederationError),
+}
+
+#[derive(Clone, Debug)]
+pub struct OidcJwksVerifier {
+    policy: OidcTrustPolicy,
+    jwks_url: reqwest::Url,
+    client: reqwest::Client,
+}
+
+#[derive(Debug, Deserialize)]
+struct VerifiedJwtClaims {
+    iss: String,
+    sub: String,
+    aud: Value,
+    exp: i64,
+    iat: Option<i64>,
+    nbf: Option<i64>,
+    nonce: Option<String>,
+    azp: Option<String>,
+}
+
+impl OidcJwksVerifier {
+    /// Build a verifier using an operator-configured HTTPS JWKS endpoint.
+    /// Redirects are disabled to prevent endpoint redirection/SSRF surprises.
+    pub fn new(
+        policy: OidcTrustPolicy,
+        jwks_url: &str,
+    ) -> Result<Self, OidcVerificationError> {
+        if policy.issuer.trim().is_empty()
+            || policy.audience.trim().is_empty()
+            || policy.allowed_clock_skew_seconds < 0
+            || policy.maximum_token_age_seconds <= 0
+        {
+            return Err(OidcVerificationError::InvalidConfiguration);
+        }
+
+        let url = reqwest::Url::parse(jwks_url)
+            .map_err(|_| OidcVerificationError::InvalidConfiguration)?;
+        if url.scheme() != "https"
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(OidcVerificationError::InvalidConfiguration);
+        }
+
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(5))
+            .connect_timeout(Duration::from_secs(3))
+            .build()
+            .map_err(|_| OidcVerificationError::InvalidConfiguration)?;
+
+        Ok(Self {
+            policy,
+            jwks_url: url,
+            client,
+        })
+    }
+
+    /// Verify a compact JWT signature and registered claims, then apply the
+    /// stricter SNARG-PQ issuer/audience/age/nonce policy.
+    ///
+    /// The JWKS URL is fixed at construction; token header key-location hints
+    /// are never consulted. JWKS are fetched per verification for this first
+    /// implementation; bounded caching and rotation policy require a separately
+    /// reviewed design.
+    pub async fn verify(
+        &self,
+        compact_jwt: &str,
+        expected_nonce: Option<&str>,
+        now_unix: i64,
+    ) -> Result<OidcClaims, OidcVerificationError> {
+        if compact_jwt.len() > MAX_TOKEN_BYTES {
+            return Err(OidcVerificationError::TokenTooLarge);
+        }
+
+        let header = decode_header(compact_jwt)
+            .map_err(|_| OidcVerificationError::MalformedToken)?;
+        if header.alg != Algorithm::RS256 {
+            return Err(OidcVerificationError::UnsupportedAlgorithm);
+        }
+        let kid = header.kid.as_deref().filter(|v| !v.is_empty())
+            .ok_or(OidcVerificationError::MissingKeyId)?;
+
+        let response = self.client.get(self.jwks_url.clone()).send().await
+            .map_err(|_| OidcVerificationError::JwksFetchFailed)?;
+        if !response.status().is_success() {
+            return Err(OidcVerificationError::JwksFetchFailed);
+        }
+        if response.content_length().is_some_and(|n| n > MAX_JWKS_BYTES as u64) {
+            return Err(OidcVerificationError::InvalidJwks);
+        }
+        let bytes = response.bytes().await
+            .map_err(|_| OidcVerificationError::JwksFetchFailed)?;
+        if bytes.len() > MAX_JWKS_BYTES {
+            return Err(OidcVerificationError::InvalidJwks);
+        }
+        let jwks: JwkSet = serde_json::from_slice(&bytes)
+            .map_err(|_| OidcVerificationError::InvalidJwks)?;
+        let jwk = jwks.find(kid).ok_or(OidcVerificationError::KeyNotFound)?;
+        if !matches!(jwk.algorithm, AlgorithmParameters::RSA(_)) {
+            return Err(OidcVerificationError::InvalidJwks);
+        }
+        let key = DecodingKey::from_jwk(jwk)
+            .map_err(|_| OidcVerificationError::InvalidJwks)?;
+
+        let mut validation = Validation::new(Algorithm::RS256);
+        validation.algorithms = vec![Algorithm::RS256];
+        validation.validate_exp = true;
+        validation.validate_nbf = true;
+        validation.validate_aud = false;
+        validation.validate_iss = false;
+        validation.leeway = self.policy.allowed_clock_skew_seconds as u64;
+        validation.required_spec_claims = ["exp".to_owned()].into_iter().collect();
+
+        let decoded = decode::<VerifiedJwtClaims>(compact_jwt, &key, &validation)
+            .map_err(|_| OidcVerificationError::SignatureOrRegisteredClaimInvalid)?;
+        let claims = decoded.claims;
+        let issued_at = claims.iat.ok_or(OidcVerificationError::InvalidIssuedAt)?;
+        let audiences = match claims.aud {
+            Value::String(aud) => vec![aud],
+            Value::Array(values) => values.into_iter()
+                .map(|v| v.as_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()
+                .ok_or(OidcVerificationError::InvalidAudience)?,
+            _ => return Err(OidcVerificationError::InvalidAudience),
+        };
+
+        let validated = OidcClaims {
+            issuer: claims.iss,
+            subject: claims.sub,
+            audiences,
+            authorized_party: claims.azp,
+            issued_at,
+            not_before: claims.nbf,
+            expires_at: claims.exp,
+            nonce: claims.nonce,
+        };
+        validate_oidc_claims_after_signature_verification(
+            &validated,
+            &self.policy,
+            expected_nonce,
+            now_unix,
+        )
+        .map_err(OidcVerificationError::Claims)?;
+
+        Ok(validated)
+    }
+}
