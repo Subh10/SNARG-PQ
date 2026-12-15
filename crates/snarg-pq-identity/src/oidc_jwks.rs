@@ -193,8 +193,11 @@ impl OidcJwksVerifier {
 
         let mut validation = Validation::new(Algorithm::RS256);
         validation.algorithms = vec![Algorithm::RS256];
-        validation.validate_exp = true;
-        validation.validate_nbf = true;
+        // Verify the signature and required claim shape here. Time-based
+        // checks are applied immediately below through the explicit now_unix
+        // value so verification is deterministic and uses one clock source.
+        validation.validate_exp = false;
+        validation.validate_nbf = false;
         validation.validate_aud = false;
         validation.leeway = self.policy.allowed_clock_skew_seconds as u64;
         validation.required_spec_claims = ["exp".to_owned()].into_iter().collect();
