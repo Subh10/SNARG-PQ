@@ -1,4 +1,4 @@
-//! AEGIS-PQ Trust: enterprise trust and PKI integration foundations.
+//! SNARG-PQ Trust: enterprise trust and PKI integration foundations.
 //!
 //! No certificate issuance, validation, key storage, or HSM operations are
 //! implemented in this initial scaffold.
