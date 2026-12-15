@@ -1,4 +1,4 @@
-# AEGIS-PQ Integrate: independent protocol review package
+# SNARG-PQ Integrate: independent protocol review package
 
 **Status:** reviewer briefing; not a security assessment or approval.  
 **Review target:** API-first, synchronous request/response application-layer protection across TLS-terminating intermediaries.  
@@ -8,7 +8,7 @@
 
 We are seeking an independent review by a qualified cryptographic protocol/security engineer. The requested review should challenge the threat model and architecture, identify unsafe assumptions, and recommend an established protocol construction where appropriate.
 
-This is not a request to endorse AEGIS-PQ, certify an implementation, or audit a production deployment. Please decline or narrow the scope if the required expertise or evidence is unavailable.
+This is not a request to endorse SNARG-PQ, certify an implementation, or audit a production deployment. Please decline or narrow the scope if the required expertise or evidence is unavailable.
 
 ## 2. Exact scope
 
@@ -50,7 +50,7 @@ Please address each question with a rationale and references to established stan
 - Are any trust boundaries or attacker capabilities missing?
 
 ### B. Key establishment and authentication
-- Should AEGIS-PQ adopt an established authenticated key-establishment protocol or a standardized hybrid construction rather than design a new handshake?
+- Should SNARG-PQ adopt an established authenticated key-establishment protocol or a standardized hybrid construction rather than design a new handshake?
 - How should the service's ML-KEM recipient key be authenticated and bound to service, tenant and environment identity?
 - How should client/workload authentication be bound to the session?
 - What is the defensible role, if any, for ML-DSA or hybrid signatures? Do not assume that combining algorithms ad hoc creates a secure hybrid.
@@ -108,7 +108,7 @@ Do not mark a gate complete merely because a review request was sent or a review
 
 ## 8. Repository entry points
 
-- Repository: https://github.com/Subh10/Subh10-aegis-pq
+- Repository: https://github.com/Subh10/SNARG-PQ
 - Consolidated threat model: https://github.com/Subh10/Subh10-aegis-pq/blob/main/docs/protocol/API_THREAT_MODEL_AND_REVIEW_CHECKLIST.md
 - Protocol design requirements: https://github.com/Subh10/Subh10-aegis-pq/blob/main/docs/protocol/PROTOCOL_V1_DESIGN_REQUIREMENTS.md
 
