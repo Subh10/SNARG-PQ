@@ -485,9 +485,9 @@ mod pool_acquisition_tests {
     async fn skips_busy_slot_and_acquires_another_healthy_slot() {
         let (first, first_health) = healthy_slot();
         let (second, second_health) = healthy_slot();
-        let _held = first.lock().await;
         let clients = vec![first, second];
         let health = vec![first_health, second_health];
+        let _held = clients[0].lock().await;
         let next = AtomicUsize::new(0);
 
         let guard = acquire_healthy_slot(&clients, &health, &next, Duration::from_millis(50))
@@ -498,13 +498,12 @@ mod pool_acquisition_tests {
 
     #[tokio::test]
     async fn skips_unhealthy_slot_even_when_it_is_unlocked() {
-        let (unhealthy, unhealthy_health) = healthy_slot();
+        let (unhealthy, _) = healthy_slot();
         let (healthy, healthy_health) = healthy_slot();
-        unhealthy_health.borrow_and_update();
-        let (health_tx, health_rx) = watch::channel(false);
+        let (health_tx, unhealthy_health) = watch::channel(false);
         drop(health_tx);
         let clients = vec![unhealthy, healthy];
-        let health = vec![health_rx, healthy_health];
+        let health = vec![unhealthy_health, healthy_health];
         let next = AtomicUsize::new(0);
 
         let guard = acquire_healthy_slot(&clients, &health, &next, Duration::from_millis(50))
@@ -517,14 +516,15 @@ mod pool_acquisition_tests {
     async fn returns_unavailable_when_all_healthy_slots_are_busy() {
         let (first, first_health) = healthy_slot();
         let (second, second_health) = healthy_slot();
-        let _first_held = first.lock().await;
-        let _second_held = second.lock().await;
         let clients = vec![first, second];
         let health = vec![first_health, second_health];
+        let _first_held = clients[0].lock().await;
+        let _second_held = clients[1].lock().await;
         let next = AtomicUsize::new(0);
         let started = tokio::time::Instant::now();
 
-        let result = acquire_healthy_slot(&clients, &health, &next, Duration::from_millis(30)).await;
+        let result =
+            acquire_healthy_slot(&clients, &health, &next, Duration::from_millis(30)).await;
 
         assert!(result.is_err());
         assert!(started.elapsed() >= Duration::from_millis(30));
