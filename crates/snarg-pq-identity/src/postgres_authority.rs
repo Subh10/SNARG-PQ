@@ -24,6 +24,9 @@ use crate::broker::{
 };
 use crate::{MembershipState, PrincipalKind, PrincipalState, TenantState};
 
+const BROKER_SESSION_SETUP: &str = "SET ROLE snarg_identity_broker; SET statement_timeout = '4s'";
+const CLIENT_QUERY_DEADLINE: Duration = Duration::from_secs(5);
+
 /// A database-backed identity authority using the least-privilege
 /// `snarg_identity_broker` capability role.
 pub struct PostgresIdentityAuthority {
@@ -85,7 +88,7 @@ impl PostgresIdentityAuthority {
                 let _ = health_tx.send(false);
             });
             client
-                .batch_execute("SET ROLE snarg_identity_broker")
+                .batch_execute(BROKER_SESSION_SETUP)
                 .await
                 .map_err(PostgresAuthorityConnectError::Connection)?;
             clients.push(Mutex::new(client));
@@ -226,7 +229,7 @@ impl IdentityAuthority for PostgresIdentityAuthority {
     ) -> Result<Option<FederatedPrincipal>, AuthorityError> {
         let client = self.acquire_client().await?;
         let row = tokio::time::timeout(
-            Duration::from_secs(5),
+            CLIENT_QUERY_DEADLINE,
             client.query_one(
                 "SELECT snarg_identity.resolve_federated_principal($1, $2)",
                 &[&issuer, &subject],
@@ -285,7 +288,7 @@ impl IdentityAuthority for PostgresIdentityAuthority {
     ) -> Result<Option<AuthorizationSnapshot>, AuthorityError> {
         let client = self.acquire_client().await?;
         let row = tokio::time::timeout(
-            Duration::from_secs(5),
+            CLIENT_QUERY_DEADLINE,
             client.query_one(
                 "SELECT snarg_identity.get_authorization_snapshot($1::text::uuid, $2::text::uuid)",
                 &[&tenant_id, &principal_id],

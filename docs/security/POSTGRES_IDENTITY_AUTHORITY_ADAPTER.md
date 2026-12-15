@@ -52,11 +52,15 @@ operational gate.
   deny a sub-second boundary interval, but cannot grant earlier than the
   configured start or later than the expiry.
 
-Both authority reads currently have a five-second client-side timeout. This
-bounds how long the caller waits, but does not by itself prove that PostgreSQL
-has stopped executing the statement when the client-side future is cancelled.
-A server-side `statement_timeout` and cancellation behavior still require
-explicit implementation and runtime verification.
+Both authority reads have a five-second client-side deadline, while each
+PostgreSQL connection enforces a four-second server-side `statement_timeout`.
+The server deadline is intentionally shorter so PostgreSQL should cancel the
+statement before the client abandons its future. The live PostgreSQL integration
+test runs a deliberately long `pg_sleep`, requires SQLSTATE `query_canceled`,
+and then verifies that the same connection can execute another query. This
+proves server-side statement cancellation in the tested PostgreSQL 16 setup;
+it does not establish cancellation behavior for every query plan, database
+provider, proxy, or deployment configuration.
 
 ## Remaining production gates
 
@@ -66,8 +70,9 @@ This adapter is not a deployable identity broker. Still required:
    pool saturation, connection loss during an in-flight query, cancellation,
    and recovery. Do not automatically retry authorization against stale
    snapshots.
-2. A verified server-side statement deadline, plus tests that distinguish
-   server cancellation from merely timing out the client future.
+2. Validate the four-second server deadline and cancellation behavior against
+   each supported PostgreSQL provider/proxy configuration; the CI test currently
+   proves the contract on PostgreSQL 16.
 3. Pool metrics, connection lifecycle/soak testing, and bounded recovery
    behavior that never replays an authorization decision implicitly.
 4. A deployment-owned secret/KMS integration and credential rotation policy.
