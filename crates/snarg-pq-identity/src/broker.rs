@@ -8,8 +8,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
-    Membership, MembershipState, Principal, PrincipalKind, PrincipalState, Role, RoleScope,
-    RoleState, Tenant, TenantState, authorize, AuthorizationDecision, AuthorizationRequest,
+    AuthorizationDecision, AuthorizationRequest, Membership, MembershipState, Principal,
+    PrincipalKind, PrincipalState, Role, RoleScope, RoleState, Tenant, TenantState, authorize,
 };
 
 /// An OIDC identity whose compact token signature and issuer policy have
@@ -28,12 +28,19 @@ impl VerifiedOidcIdentity {
         Self { issuer, subject }
     }
 
-    pub fn issuer(&self) -> &str { &self.issuer }
-    pub fn subject(&self) -> &str { &self.subject }
+    pub fn issuer(&self) -> &str {
+        &self.issuer
+    }
+    pub fn subject(&self) -> &str {
+        &self.subject
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AuthorityError { Unavailable, InvalidResponse }
+pub enum AuthorityError {
+    Unavailable,
+    InvalidResponse,
+}
 
 /// Immutable result of resolving an already-verified issuer + subject pair.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -75,11 +82,15 @@ pub struct AuthorizationSnapshot {
 /// identity provider or caller-controlled PostgreSQL tenant settings.
 pub trait IdentityAuthority {
     fn resolve_federated_principal(
-        &self, issuer: &str, subject: &str,
+        &self,
+        issuer: &str,
+        subject: &str,
     ) -> Result<Option<FederatedPrincipal>, AuthorityError>;
 
     fn authorization_snapshot(
-        &self, tenant_id: &str, principal_id: &str,
+        &self,
+        tenant_id: &str,
+        principal_id: &str,
     ) -> Result<Option<AuthorizationSnapshot>, AuthorityError>;
 }
 
@@ -125,8 +136,7 @@ pub fn authorize_oidc_request(
         .duration_since(UNIX_EPOCH)
         .map_err(|_| BrokerError::AuthorityResponseInvalid)?
         .as_secs();
-    let now_unix = i64::try_from(now_unix)
-        .map_err(|_| BrokerError::AuthorityResponseInvalid)?;
+    let now_unix = i64::try_from(now_unix).map_err(|_| BrokerError::AuthorityResponseInvalid)?;
     authorize_oidc_request_at(identity, request, authority, now_unix)
 }
 
@@ -164,7 +174,10 @@ fn authorize_oidc_request_at(
         return Err(BrokerError::AuthorityResponseInvalid);
     }
 
-    let tenant = Tenant { id: snapshot.tenant_id.clone(), state: snapshot.tenant_state };
+    let tenant = Tenant {
+        id: snapshot.tenant_id.clone(),
+        state: snapshot.tenant_state,
+    };
     let principal = Principal {
         id: snapshot.principal_id.clone(),
         kind: snapshot.principal_kind,
@@ -179,19 +192,30 @@ fn authorize_oidc_request_at(
         version: snapshot.membership_version,
         role_ids: snapshot.roles.iter().map(|role| role.id.clone()).collect(),
     };
-    let roles: Vec<Role> = snapshot.roles.iter().map(|role| Role {
-        id: role.id.clone(),
-        scope: if role.scope_matches_requested_tenant {
-            RoleScope::Tenant(snapshot.tenant_id.clone())
-        } else {
-            RoleScope::Tenant("__scope_mismatch__".into())
-        },
-        state: if role.active { RoleState::Active } else { RoleState::Retired },
-        operations: role.operations.clone(),
-    }).collect();
+    let roles: Vec<Role> = snapshot
+        .roles
+        .iter()
+        .map(|role| Role {
+            id: role.id.clone(),
+            scope: if role.scope_matches_requested_tenant {
+                RoleScope::Tenant(snapshot.tenant_id.clone())
+            } else {
+                RoleScope::Tenant("__scope_mismatch__".into())
+            },
+            state: if role.active {
+                RoleState::Active
+            } else {
+                RoleState::Retired
+            },
+            operations: role.operations.clone(),
+        })
+        .collect();
 
     let decision = authorize(
-        &tenant, &principal, &membership, &roles,
+        &tenant,
+        &principal,
+        &membership,
+        &roles,
         &AuthorizationRequest {
             tenant_id: request.tenant_id,
             principal_id: &federated.principal_id,
@@ -231,9 +255,13 @@ mod tests {
 
     impl IdentityAuthority for MockAuthority {
         fn resolve_federated_principal(
-            &self, issuer: &str, subject: &str,
+            &self,
+        issuer: &str,
+        subject: &str,
         ) -> Result<Option<FederatedPrincipal>, AuthorityError> {
-            if self.fail { return Err(AuthorityError::Unavailable); }
+            if self.fail {
+                return Err(AuthorityError::Unavailable);
+            }
             if issuer != "https://issuer.example/" || subject != "subject-123" {
                 return Ok(None);
             }
@@ -241,18 +269,27 @@ mod tests {
         }
 
         fn authorization_snapshot(
-            &self, tenant_id: &str, principal_id: &str,
+            &self,
+        tenant_id: &str,
+        principal_id: &str,
         ) -> Result<Option<AuthorizationSnapshot>, AuthorityError> {
-            if self.fail { return Err(AuthorityError::Unavailable); }
-            Ok(self.snapshot.as_ref().filter(|snapshot| {
-                snapshot.tenant_id == tenant_id && snapshot.principal_id == principal_id
-            }).cloned())
+            if self.fail {
+                return Err(AuthorityError::Unavailable);
+            }
+            Ok(self
+                .snapshot
+                .as_ref()
+                .filter(|snapshot| {
+                    snapshot.tenant_id == tenant_id && snapshot.principal_id == principal_id
+                })
+                .cloned())
         }
     }
 
     fn identity() -> VerifiedOidcIdentity {
         VerifiedOidcIdentity::from_verified_claims(
-            "https://issuer.example/".into(), "subject-123".into(),
+            "https://issuer.example/".into(),
+            "subject-123".into(),
         )
     }
 
@@ -286,7 +323,10 @@ mod tests {
     }
 
     fn request() -> BrokerAuthorizationRequest<'static> {
-        BrokerAuthorizationRequest { tenant_id: "tenant-a", operation: "security.read" }
+        BrokerAuthorizationRequest {
+            tenant_id: "tenant-a",
+            operation: "security.read",
+        }
     }
 
     #[test]
@@ -301,24 +341,30 @@ mod tests {
     fn denies_unknown_federated_identity() {
         let mut store = authority();
         store.federated = None;
-        assert_eq!(authorize_oidc_request_at(&identity(), &request(), &store, 150),
-            Err(BrokerError::UnknownFederatedIdentity));
+        assert_eq!(
+            authorize_oidc_request_at(&identity(), &request(), &store, 150),
+                        Err(BrokerError::UnknownFederatedIdentity)
+        );
     }
 
     #[test]
     fn denies_inactive_identity_and_principal() {
         let mut store = authority();
         store.federated.as_mut().unwrap().identity_active = false;
-        assert_eq!(authorize_oidc_request_at(&identity(), &request(), &store, 150),
-            Err(BrokerError::InactiveFederatedIdentity));
+        assert_eq!(
+            authorize_oidc_request_at(&identity(), &request(), &store, 150),
+                        Err(BrokerError::InactiveFederatedIdentity)
+        );
     }
 
     #[test]
     fn denies_workload_credentials_until_a_separate_verifier_exists() {
         let mut store = authority();
         store.federated.as_mut().unwrap().credential_class = PrincipalKind::Worker;
-        assert_eq!(authorize_oidc_request_at(&identity(), &request(), &store, 150),
-            Err(BrokerError::UnsupportedCredentialClass));
+        assert_eq!(
+            authorize_oidc_request_at(&identity(), &request(), &store, 150),
+                        Err(BrokerError::UnsupportedCredentialClass)
+        );
     }
 
     #[test]
@@ -326,66 +372,86 @@ mod tests {
         let store = authority();
         let mut req = request();
         req.tenant_id = "tenant-b";
-        assert_eq!(authorize_oidc_request_at(&identity(), &req, &store, 150),
-            Err(BrokerError::TenantMembershipDenied));
+        assert_eq!(
+            authorize_oidc_request_at(&identity(), &req, &store, 150),
+                        Err(BrokerError::TenantMembershipDenied)
+        );
     }
 
     #[test]
     fn denies_expired_membership_and_ungranted_operation() {
         let store = authority();
         let mut req = request();
-        assert_eq!(authorize_oidc_request_at(&identity(), &req, &store, 200),
-            Err(BrokerError::TenantMembershipDenied));
+        assert_eq!(
+            authorize_oidc_request_at(&identity(), &req, &store, 200),
+                        Err(BrokerError::TenantMembershipDenied)
+        );
         req.operation = "security.respond";
-        assert_eq!(authorize_oidc_request_at(&identity(), &req, &store, 150),
-            Err(BrokerError::TenantMembershipDenied));
+        assert_eq!(
+            authorize_oidc_request_at(&identity(), &req, &store, 150),
+                        Err(BrokerError::TenantMembershipDenied)
+        );
     }
 
     #[test]
     fn denies_dependency_outage() {
         let mut store = authority();
         store.fail = true;
-        assert_eq!(authorize_oidc_request_at(&identity(), &request(), &store, 150),
-            Err(BrokerError::AuthorityUnavailable));
+        assert_eq!(
+            authorize_oidc_request_at(&identity(), &request(), &store, 150),
+                        Err(BrokerError::AuthorityUnavailable)
+        );
     }
 
     #[test]
     fn denies_role_scope_mismatch_and_inactive_tenant() {
         let mut store = authority();
         store.snapshot.as_mut().unwrap().roles[0].scope_matches_requested_tenant = false;
-        assert_eq!(authorize_oidc_request_at(&identity(), &request(), &store, 150),
-            Err(BrokerError::TenantMembershipDenied));
+        assert_eq!(
+            authorize_oidc_request_at(&identity(), &request(), &store, 150),
+                        Err(BrokerError::TenantMembershipDenied)
+        );
         store.snapshot.as_mut().unwrap().roles[0].scope_matches_requested_tenant = true;
         store.snapshot.as_mut().unwrap().tenant_state = TenantState::Suspended;
-        assert_eq!(authorize_oidc_request_at(&identity(), &request(), &store, 150),
-            Err(BrokerError::TenantMembershipDenied));
+        assert_eq!(
+            authorize_oidc_request_at(&identity(), &request(), &store, 150),
+                        Err(BrokerError::TenantMembershipDenied)
+        );
     }
 
     #[test]
     fn rejects_empty_tenant_and_operation() {
         let mut req = request();
         req.tenant_id = " ";
-        assert_eq!(authorize_oidc_request_at(&identity(), &req, &authority(), 150),
-            Err(BrokerError::InvalidRequest));
+        assert_eq!(
+            authorize_oidc_request_at(&identity(), &req, &authority(), 150),
+                        Err(BrokerError::InvalidRequest)
+        );
         req.tenant_id = "tenant-a";
         req.operation = "";
-        assert_eq!(authorize_oidc_request_at(&identity(), &req, &authority(), 150),
-            Err(BrokerError::InvalidRequest));
+        assert_eq!(
+            authorize_oidc_request_at(&identity(), &req, &authority(), 150),
+                        Err(BrokerError::InvalidRequest)
+        );
     }
 
     #[test]
     fn rejects_authority_snapshot_principal_mismatch() {
         let mut store = authority();
         store.snapshot.as_mut().unwrap().principal_id = "principal-other".into();
-        assert_eq!(authorize_oidc_request_at(&identity(), &request(), &store, 150),
-            Err(BrokerError::TenantMembershipDenied));
+        assert_eq!(
+            authorize_oidc_request_at(&identity(), &request(), &store, 150),
+                        Err(BrokerError::TenantMembershipDenied)
+        );
     }
 
     #[test]
     fn provider_roles_are_not_inferred_from_claims() {
         let mut store = authority();
         store.snapshot.as_mut().unwrap().roles.clear();
-        assert_eq!(authorize_oidc_request_at(&identity(), &request(), &store, 150),
-            Err(BrokerError::TenantMembershipDenied));
+        assert_eq!(
+            authorize_oidc_request_at(&identity(), &request(), &store, 150),
+                        Err(BrokerError::TenantMembershipDenied)
+        );
     }
 }
