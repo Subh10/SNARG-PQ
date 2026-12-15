@@ -134,6 +134,44 @@ def main():
         cur_a.execute("ROLLBACK TO SAVEPOINT reject_trust_registry_read")
     cur_a.execute("RELEASE SAVEPOINT reject_trust_registry_read")
 
+    # Runtime principals must not mutate identity authority or its state.
+    protected_mutations = [
+        ("INSERT INTO snarg_identity.trusted_keys(key_id,issuer,public_key) VALUES ('evil','evil',decode(repeat('00',32),'hex'))", "trust-anchor INSERT"),
+        ("UPDATE snarg_identity.trusted_keys SET active=false", "trust-anchor UPDATE"),
+        ("DELETE FROM snarg_identity.trusted_keys", "trust-anchor DELETE"),
+        ("INSERT INTO snarg_identity.challenges(nonce,backend_pid,transaction_id) VALUES (decode(repeat('11',32),'hex'),pg_backend_pid(),'1')", "challenge INSERT"),
+        ("UPDATE snarg_identity.challenges SET consumed=true", "challenge UPDATE"),
+        ("DELETE FROM snarg_identity.challenges", "challenge DELETE"),
+        ("INSERT INTO snarg_identity.bindings(backend_pid,transaction_id,tenant_id,subject_id,actor_type,issuer) VALUES (pg_backend_pid(),'1','tenant-b','forged','human','forged')", "binding INSERT"),
+        ("UPDATE snarg_identity.bindings SET tenant_id='tenant-b'", "binding UPDATE"),
+        ("DELETE FROM snarg_identity.bindings", "binding DELETE"),
+    ]
+    for statement, label in protected_mutations:
+        cur_a.execute("SAVEPOINT reject_" + label.replace(" ", "_"))
+        try:
+            cur_a.execute(statement)
+            raise AssertionError("runtime role performed protected " + label)
+        except psycopg2.errors.InsufficientPrivilege:
+            cur_a.execute("ROLLBACK TO SAVEPOINT reject_" + label.replace(" ", "_"))
+        cur_a.execute("RELEASE SAVEPOINT reject_" + label.replace(" ", "_"))
+
+    # Runtime principals must not replace privileged functions, assume the
+    # NOLOGIN owner role, or create roles of their own.
+    privilege_escalation = [
+        ("ALTER FUNCTION snarg_identity.current_tenant_id() OWNER TO snarg_runtime_a", "alter helper ownership"),
+        ("CREATE OR REPLACE FUNCTION snarg_identity.current_tenant_id() RETURNS text LANGUAGE sql AS 'SELECT ''tenant-b'''", "replace security helper"),
+        ("SET ROLE snarg_identity_owner", "assume identity owner"),
+        ("CREATE ROLE snarg_escalation_probe", "create database role"),
+    ]
+    for statement, label in privilege_escalation:
+        cur_a.execute("SAVEPOINT reject_escalation_" + label.replace(" ", "_"))
+        try:
+            cur_a.execute(statement)
+            raise AssertionError("runtime role could " + label)
+        except (psycopg2.errors.InsufficientPrivilege, psycopg2.errors.InvalidAuthorizationSpecification):
+            cur_a.execute("ROLLBACK TO SAVEPOINT reject_escalation_" + label.replace(" ", "_"))
+        cur_a.execute("RELEASE SAVEPOINT reject_escalation_" + label.replace(" ", "_"))
+
     cur_a.execute("SET LOCAL aegis.tenant_id = 'tenant-b'")
     cur_a.execute("SELECT tenant_id, record_id FROM snarg_identity.tenant_records")
     assert cur_a.fetchall() == [("tenant-a", "a-1")], "legacy GUC changed verified tenant"
