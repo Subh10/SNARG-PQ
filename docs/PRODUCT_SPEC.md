@@ -19,7 +19,7 @@ The initial buyer/user is a product-security, application-security, or platform-
 
 ## 2. Product promise
 
-SNARG-PQ is the product platform for continuous security intelligence, agentic threat detection and response, AI-assisted application security, enterprise security governance, and cryptographic/PQC posture. The Rust cryptographic inventory and Discover CLI are the currently released product wedge; broader capabilities must be described as implemented only when their code and validation evidence are present.
+SNARG-PQ's objective is to build a unified platform with the combined strategic utility of SandboxAQ, Corma and Torq for sovereign institutions and large enterprises. The strategic platform spans active telemetry and agentic-threat defense, AI-assisted AppSec, asset/security governance, approval-controlled automation, and cryptographic/PQC intelligence. These vendor references define categories of strategic utility, not current feature parity. The Rust cryptographic inventory Action and Discover CLI are the currently released product wedge; broader capabilities must be described as implemented only when their code and validation evidence are present.
 
 It does not claim that a repository is quantum-safe, vulnerable, compliant, or using a dependency at runtime.
 
