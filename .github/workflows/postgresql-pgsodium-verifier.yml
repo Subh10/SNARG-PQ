@@ -54,8 +54,10 @@ jobs:
           git clone https://github.com/michelp/pgsodium.git /tmp/pgsodium
           git -C /tmp/pgsodium checkout --detach "$PGSODIUM_COMMIT"
           test "$(git -C /tmp/pgsodium rev-parse HEAD)" = "$PGSODIUM_COMMIT"
-          make -C /tmp/pgsodium
-          sudo make -C /tmp/pgsodium install
+          # PostgreSQL's Ubuntu package expects clang-19 for optional LLVM
+          # bitcode. The extension runtime smoke test does not require bitcode.
+          make -C /tmp/pgsodium with_llvm=no
+          sudo make -C /tmp/pgsodium with_llvm=no install
 
       - name: Start PostgreSQL and install extension
         run: |
