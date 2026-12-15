@@ -1,9 +1,8 @@
+use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
+use postgres_openssl::MakeTlsConnector;
 use snarg_pq_identity::broker::IdentityAuthority;
 use snarg_pq_identity::postgres_authority::PostgresIdentityAuthority;
 use std::str::FromStr;
-use std::time::Duration;
-use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
-use postgres_openssl::MakeTlsConnector;
 use tokio_postgres::{Config, config::SslMode, error::SqlState};
 
 #[tokio::test]
@@ -42,7 +41,6 @@ async fn async_adapter_uses_restricted_tls_broker_and_read_functions() {
     );
 }
 
-
 #[tokio::test]
 async fn broker_session_server_statement_timeout_cancels_and_recovers() {
     let Ok(database_url) = std::env::var("BROKER_DATABASE_URL") else {
@@ -52,8 +50,7 @@ async fn broker_session_server_statement_timeout_cancels_and_recovers() {
 
     let mut config = Config::from_str(&database_url).expect("valid BROKER_DATABASE_URL");
     config.ssl_mode(SslMode::Require);
-    let mut builder = SslConnector::builder(SslMethod::tls_client())
-        .expect("create TLS connector");
+    let mut builder = SslConnector::builder(SslMethod::tls_client()).expect("create TLS connector");
     builder
         .set_default_verify_paths()
         .expect("load system trust roots");
