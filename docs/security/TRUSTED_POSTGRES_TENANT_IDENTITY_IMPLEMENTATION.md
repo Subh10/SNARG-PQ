@@ -1,0 +1,81 @@
+# Trusted PostgreSQL Tenant Identity — Implementation Plan
+
+Status: approved architecture direction; implementation and security review pending.
+Tracking issue: #177
+Parent integration: PR #175 (must remain draft and unmerged until this work is complete).
+
+## Approved deployment requirement
+
+Shared multi-tenant SaaS connection pooling remains a mandatory supported deployment mode. Dedicated single-tenant and sovereign deployments remain supported profiles, not substitutes for the shared SaaS security boundary.
+
+## Required trust model
+
+A trusted identity broker authenticates the human, service, or worker and issues a short-lived, cryptographically authenticated assertion bound to:
+
+- tenant ID and immutable subject ID;
+- actor/workload type and authenticated issuer;
+- intended database/service audience;
+- issued-at, not-before, and expiry;
+- unique transaction nonce / assertion identifier;
+- the specific database backend session (or an equally strong, independently verified connection binding).
+
+The database must verify the assertion inside a narrowly privileged trust boundary before deriving tenant and actor identity. A caller-settable GUC may carry opaque assertion bytes as untrusted input only; it must never itself be treated as identity. Every RLS policy and every SECURITY DEFINER entry point must derive identity by invoking the trusted verifier. Caller-supplied tenant/actor parameters are consistency checks only and must match verified claims.
+
+## Non-negotiable properties
+
+1. The signing/verification secret or trust anchor is unavailable to ordinary runtime SQL roles. Runtime roles cannot read, change, rotate, or invoke a key-export path.
+2. Verification enforces signature, issuer, audience, time bounds, tenant/subject binding, and transaction/session binding.
+3. Replay across transactions, backend sessions, tenants, and pooled-connection borrowers is rejected. A nonce is consumed/bound atomically to one backend transaction; repeated policy/function checks in that same transaction remain valid.
+4. Pool checkout and check-in are fail-closed: identity is established for one transaction, cannot bleed into the next borrower, and rollback/connection errors clear or invalidate the binding.
+5. Revocation and key rotation have explicit bounded propagation, audit, and emergency-disable semantics.
+6. SECURITY DEFINER functions use fixed safe search paths, dedicated NOLOGIN/NOSUPERUSER/NOBYPASSRLS owners, least privilege, and explicit grants. No runtime owner, superuser, BYPASSRLS, role-membership, schema-write, or direct-table-grant bypass is permitted.
+7. No tenant or actor authorization decision depends on aegis.tenant_id, aegis.actor_subject_id, or another caller-controlled custom setting.
+
+## Architecture spike required before schema conversion
+
+Do not mass-edit migrations until a small end-to-end prototype demonstrates the trust boundary on the supported PostgreSQL version.
+
+Evaluate at least:
+- a signed assertion with a database-verifiable MAC using a protected key and narrowly scoped verifier; and
+- an asymmetric verification approach if a supported, maintained PostgreSQL mechanism is available without exposing private signing material to the database.
+
+The spike must document the exact cryptographic primitive, canonical byte encoding, key custody, rotation, issuer/audience policy, expiry/skew, nonce lifecycle, backend/transaction binding, extension/version requirements, error handling, and operational failure mode. Do not assume an extension is installed or safe merely because it exists. No plaintext key, private key, or unverified JWT may be placed in a caller-readable table or custom setting.
+
+If the chosen database verification mechanism cannot provide robust transaction/session binding and replay protection, stop and redesign the broker/database interface rather than weakening the invariant.
+
+## Migration and implementation sequence
+
+1. Inventory every tenant/actor GUC, RLS policy, SECURITY DEFINER function, trigger, table owner, schema owner, grant/default privilege, role membership, BYPASSRLS path, and runtime query in the complete integration diff.
+2. Build the minimal broker-to-PostgreSQL verifier prototype and adversarial tests. Include two independent tenants and at least two actor types.
+3. Add protected trust-anchor/key metadata and replay/nonce state with dedicated owners and explicit lifecycle operations.
+4. Add one canonical identity-verification helper and migrate all RLS policies and SECURITY DEFINER functions to it. Avoid duplicate, subtly different identity logic.
+5. Remove or constrain legacy tenant/actor GUC use. Legacy settings may be supplied maliciously in tests and must never change the verified identity.
+6. Update Rust repositories and pool integration so every operation obtains a broker assertion for the exact transaction/session and fails closed on missing, invalid, expired, replayed, revoked, wrong-audience, wrong-tenant, wrong-subject, or pool-reused assertions.
+7. Revoke unnecessary direct table privileges and audit all function owners, search paths, grants, schema privileges, role memberships, and RLS bypasses.
+8. Update deployment docs and operational runbooks for broker availability, key rotation, revocation, clock skew, pool lifecycle, incident response, and dedicated/sovereign profiles.
+
+## Required adversarial acceptance tests
+
+Run as actual non-owner, non-superuser, non-BYPASSRLS runtime logins. Do not simulate identity by changing SET ROLE or aegis.* settings under a privileged session_user.
+
+- Tenant A assertion cannot read or mutate tenant B rows across every RLS-protected table.
+- Setting every legacy tenant/actor GUC to tenant B does not alter tenant A's verified identity.
+- Missing, malformed, modified, forged, expired, not-yet-valid, revoked, wrong-issuer, wrong-audience, wrong-subject, and wrong-backend assertions are denied.
+- Replaying a valid assertion in a second transaction or another backend session is denied.
+- Concurrent attempts to consume one nonce cannot both succeed.
+- Pool checkout/check-in, rollback, cancellation, timeout, connection reset, and reconnect cannot leak identity to another borrower.
+- Approval, revocation, enqueue, worker claim, completion, retry, audit append, verifier-profile allocation, and all other SECURITY DEFINER entry points enforce the same verified identity.
+- Runtime roles cannot read key material, alter trust anchors, disable RLS, assume privileged roles, create shadow objects in searched schemas, or bypass verifier functions.
+- Empty-database migration, supported upgrade migration, restart, key rotation, revocation, and broker outage tests pass.
+
+## Release gates
+
+- PR #177 acceptance criteria are met and independently reviewed by a PostgreSQL security specialist.
+- The prototype and final implementation have repeatable tests on the supported PostgreSQL versions.
+- All relevant CI workflows pass on the final exact head SHA.
+- The complete migration/runtime diff receives security review; a green CI run alone is not sufficient.
+- PR #175 remains draft until the identity blocker and all other integration gates are cleared. No production-ready or independently verified claim is made before evidence exists.
+
+## Explicit non-claims
+
+This plan is not an implemented security fix, cryptographic certification, penetration-test report, or production deployment approval. The approved decision is the shared-pool trusted-broker architecture direction; the exact database verification primitive remains subject to a working prototype and independent review.
