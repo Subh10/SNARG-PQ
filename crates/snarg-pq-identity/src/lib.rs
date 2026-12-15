@@ -1,0 +1,221 @@
+//! SNARG-PQ identity-domain contracts.
+//!
+//! This crate contains deterministic, in-memory authorization rules only.
+//! It does not authenticate credentials, persist lifecycle state, issue
+//! database assertions, or provide a production identity broker.
+
+use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TenantState { Provisioning, Active, Suspended, Closed }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PrincipalKind { Human, Service, Worker }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PrincipalState { Pending, Active, Suspended, Revoked }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MembershipState { Pending, Active, Suspended, Revoked }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RoleState { Active, Retired }
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Tenant {
+    pub id: String,
+    pub state: TenantState,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Principal {
+    pub id: String,
+    pub kind: PrincipalKind,
+    pub state: PrincipalState,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Membership {
+    pub tenant_id: String,
+    pub principal_id: String,
+    pub state: MembershipState,
+    pub valid_from_unix: i64,
+    pub valid_until_unix: Option<i64>,
+    pub version: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RoleScope {
+    Global,
+    Tenant(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Role {
+    pub id: String,
+    pub scope: RoleScope,
+    pub state: RoleState,
+    pub operations: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AuthorizationRequest<'a> {
+    pub tenant_id: &'a str,
+    pub principal_id: &'a str,
+    pub operation: &'a str,
+    pub now_unix: i64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Denial {
+    TenantNotActive,
+    PrincipalNotActive,
+    MembershipNotActive,
+    MembershipNotYetValid,
+    MembershipExpired,
+    MembershipVersionInvalid,
+    RoleRetired,
+    RoleTenantMismatch,
+    OperationNotGranted,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AuthorizationDecision {
+    Allow,
+    Deny(Denial),
+}
+
+/// Evaluate an already-authenticated principal against SNARG-PQ-owned
+/// authority records. Authentication and record retrieval are external
+/// responsibilities; missing records must be mapped to denial by callers.
+pub fn authorize(
+    tenant: &Tenant,
+    principal: &Principal,
+    membership: &Membership,
+    roles: &[Role],
+    request: &AuthorizationRequest<'_>,
+) -> AuthorizationDecision {
+    if tenant.id != request.tenant_id || tenant.state != TenantState::Active {
+        return AuthorizationDecision::Deny(Denial::TenantNotActive);
+    }
+    if principal.id != request.principal_id || principal.state != PrincipalState::Active {
+        return AuthorizationDecision::Deny(Denial::PrincipalNotActive);
+    }
+    if membership.tenant_id != tenant.id
+        || membership.principal_id != principal.id
+        || membership.state != MembershipState::Active
+    {
+        return AuthorizationDecision::Deny(Denial::MembershipNotActive);
+    }
+    if membership.version == 0 {
+        return AuthorizationDecision::Deny(Denial::MembershipVersionInvalid);
+    }
+    if request.now_unix < membership.valid_from_unix {
+        return AuthorizationDecision::Deny(Denial::MembershipNotYetValid);
+    }
+    if membership.valid_until_unix.is_some_and(|until| request.now_unix >= until) {
+        return AuthorizationDecision::Deny(Denial::MembershipExpired);
+    }
+
+    for role in roles {
+        if role.state != RoleState::Active {
+            continue;
+        }
+        match &role.scope {
+            RoleScope::Global => {}
+            RoleScope::Tenant(role_tenant) if role_tenant == &tenant.id => {}
+            RoleScope::Tenant(_) => continue,
+        }
+        if role.operations.contains(request.operation) {
+            return AuthorizationDecision::Allow;
+        }
+    }
+
+    let has_active_role = roles.iter().any(|role| role.state == RoleState::Active);
+    if has_active_role
+        && roles.iter().any(|role| {
+            role.state == RoleState::Active
+                && matches!(&role.scope, RoleScope::Tenant(scope) if scope != &tenant.id)
+        })
+    {
+        return AuthorizationDecision::Deny(Denial::RoleTenantMismatch);
+    }
+    AuthorizationDecision::Deny(Denial::OperationNotGranted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> (Tenant, Principal, Membership, Vec<Role>, AuthorizationRequest<'static>) {
+        let tenant = Tenant { id: "tenant-a".into(), state: TenantState::Active };
+        let principal = Principal { id: "user-1".into(), kind: PrincipalKind::Human, state: PrincipalState::Active };
+        let membership = Membership {
+            tenant_id: "tenant-a".into(), principal_id: "user-1".into(),
+            state: MembershipState::Active, valid_from_unix: 100,
+            valid_until_unix: Some(200), version: 1,
+        };
+        let role = Role {
+            id: "security-reader".into(), scope: RoleScope::Tenant("tenant-a".into()),
+            state: RoleState::Active, operations: ["security.read".into()].into_iter().collect(),
+        };
+        let request = AuthorizationRequest { tenant_id: "tenant-a", principal_id: "user-1", operation: "security.read", now_unix: 150 };
+        (tenant, principal, membership, vec![role], request)
+    }
+
+    #[test]
+    fn grants_matching_active_membership_and_operation() {
+        let (t,p,m,r,q) = fixture();
+        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Allow);
+    }
+
+    #[test]
+    fn denies_suspended_tenant() {
+        let (mut t,p,m,r,q) = fixture(); t.state = TenantState::Suspended;
+        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::TenantNotActive));
+    }
+
+    #[test]
+    fn denies_suspended_principal() {
+        let (t,mut p,m,r,q) = fixture(); p.state = PrincipalState::Suspended;
+        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::PrincipalNotActive));
+    }
+
+    #[test]
+    fn denies_cross_tenant_membership_binding() {
+        let (t,p,mut m,r,q) = fixture(); m.tenant_id = "tenant-b".into();
+        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::MembershipNotActive));
+    }
+
+    #[test]
+    fn denies_expired_membership_at_exclusive_end() {
+        let (t,p,m,r,mut q) = fixture(); q.now_unix = 200;
+        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::MembershipExpired));
+    }
+
+    #[test]
+    fn denies_future_membership() {
+        let (t,p,mut m,r,q) = fixture(); m.valid_from_unix = 151;
+        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::MembershipNotYetValid));
+    }
+
+    #[test]
+    fn denies_role_scoped_to_another_tenant() {
+        let (t,p,m,mut r,q) = fixture(); r[0].scope = RoleScope::Tenant("tenant-b".into());
+        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::RoleTenantMismatch));
+    }
+
+    #[test]
+    fn denies_ungranted_operation_and_retired_role() {
+        let (t,p,m,mut r,mut q) = fixture(); q.operation = "security.delete";
+        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::OperationNotGranted));
+        r[0].state = RoleState::Retired; q.operation = "security.read";
+        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::OperationNotGranted));
+    }
+
+    #[test]
+    fn denies_zero_membership_version() {
+        let (t,p,mut m,r,q) = fixture(); m.version = 0;
+        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::MembershipVersionInvalid));
+    }
+}
