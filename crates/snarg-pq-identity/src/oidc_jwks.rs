@@ -137,7 +137,7 @@ impl OidcJwksVerifier {
         let jwks: JwkSet = serde_json::from_slice(&bytes)
             .map_err(|_| OidcVerificationError::InvalidJwks)?;
         let jwk = jwks.find(kid).ok_or(OidcVerificationError::KeyNotFound)?;
-        if !matches!(jwk.algorithm, AlgorithmParameters::RSA(_)) {
+        if !matches!(&jwk.algorithm, AlgorithmParameters::RSA(_)) {
             return Err(OidcVerificationError::InvalidJwks);
         }
         let key = DecodingKey::from_jwk(jwk)
@@ -184,5 +184,42 @@ impl OidcJwksVerifier {
         .map_err(OidcVerificationError::Claims)?;
 
         Ok(validated)
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn policy() -> OidcTrustPolicy {
+        OidcTrustPolicy {
+            issuer: "https://issuer.example/".into(),
+            audience: "snarg-pq-api".into(),
+            allowed_clock_skew_seconds: 30,
+            maximum_token_age_seconds: 300,
+            require_nonce: true,
+        }
+    }
+
+    #[test]
+    fn rejects_non_https_jwks_endpoint() {
+        assert_eq!(
+            OidcJwksVerifier::new(policy(), "http://issuer.example/jwks"),
+            Err(OidcVerificationError::InvalidConfiguration)
+        );
+    }
+
+    #[test]
+    fn rejects_jwks_endpoint_with_userinfo() {
+        assert_eq!(
+            OidcJwksVerifier::new(policy(), "https://user:pass@issuer.example/jwks"),
+            Err(OidcVerificationError::InvalidConfiguration)
+        );
+    }
+
+    #[test]
+    fn accepts_fixed_https_jwks_endpoint() {
+        assert!(OidcJwksVerifier::new(policy(), "https://issuer.example/jwks").is_ok());
     }
 }
