@@ -58,7 +58,7 @@ pub fn open(
 - The key remains the existing `MlKem768DerivedKey` wrapper. Borrow it through the existing scoped API and construct the RustCrypto `Aes256GcmSiv` key wrapper locally for each operation.
 - Generate a fresh 96-bit nonce from the operating-system CSPRNG for each seal operation; serialize it with the ciphertext and reconstruct the fixed-size nonce on open.
 - The authentication tag is appended to the ciphertext as required by the backend API; the first version uses the backend's full 128-bit tag.
-- The fixed AEGIS-PQ AEAD domain separator is prepended to caller AAD. Caller AAD must be an unambiguously encoded protocol context; it should bind relevant protocol version, algorithm suite, sender/recipient roles or identities, and message metadata. These are protocol design responsibilities, not inferred by the library.
+- The fixed legacy AEAD protocol domain separator is prepended to caller AAD. Caller AAD must be an unambiguously encoded protocol context; it should bind relevant protocol version, algorithm suite, sender/recipient roles or identities, and message metadata. These are protocol design responsibilities, not inferred by the library.
 
 This API shape is a proposal only. Confirm ownership, error semantics, nonce conversion, and zeroization behavior against the exact 1.18.1 source before writing code.
 
