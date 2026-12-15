@@ -87,7 +87,10 @@ jobs:
       - name: Configure PgBouncer transaction pooling
         run: |
           # Disposable CI-only credentials. PgBouncer listens on loopback only.
-          sudo -u postgres sh -c 'printf \'"snarg_runtime_a" "snarg-poc-only"\\n"snarg_runtime_b" "snarg-poc-only"\\n\' > /tmp/pgbouncer-users.txt'
+          sudo -u postgres tee /tmp/pgbouncer-users.txt >/dev/null <<'AUTH'
+          "snarg_runtime_a" "snarg-poc-only"
+          "snarg_runtime_b" "snarg-poc-only"
+          AUTH
           sudo chmod 0600 /tmp/pgbouncer-users.txt
           sudo -u postgres tee /tmp/pgbouncer.ini >/dev/null <<'EOF'
           [databases]
