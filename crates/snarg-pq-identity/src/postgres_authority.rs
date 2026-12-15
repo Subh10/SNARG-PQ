@@ -220,8 +220,11 @@ impl IdentityAuthority for PostgresIdentityAuthority {
         tenant_id: &str,
         principal_id: &str,
     ) -> Result<Option<AuthorizationSnapshot>, AuthorityError> {
-        let row = self
+        let mut client = self
             .client
+            .lock()
+            .map_err(|_| AuthorityError::Unavailable)?;
+        let row = client
             .query_one(
                 "SELECT snarg_identity.get_authorization_snapshot($1::uuid, $2::uuid)",
                 &[&tenant_id, &principal_id],
