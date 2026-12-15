@@ -231,7 +231,7 @@ jobs:
           ALTER SYSTEM SET ssl_cert_file = '/var/lib/postgresql/server.crt';
           ALTER SYSTEM SET ssl_key_file = '/var/lib/postgresql/server.key';
           SQL
-          docker exec "$container_id" pg_ctl -D /var/lib/postgresql/data reload
+          docker exec -u postgres "$container_id" pg_ctl -D /var/lib/postgresql/data reload
           sleep 2
       - name: Exercise async PostgreSQL identity adapter over verified TLS
         env:
