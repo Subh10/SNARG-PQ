@@ -45,6 +45,22 @@ The HMAC candidate changes key custody: the broker and database verifier must sh
 
 If the chosen database verification mechanism cannot provide robust transaction/session binding and replay protection, stop and redesign the broker/database interface rather than weakening the invariant.
 
+## Transaction and pooler protocol constraint
+
+The challenge must be issued and consumed inside the same explicit PostgreSQL transaction and on the same backend. The application must:
+
+1. Begin an explicit transaction on a checked-out connection.
+2. Ask PostgreSQL to create a cryptographically random one-time challenge bound to the current backend PID and top-level transaction ID; the challenge function must not accept a tenant or subject as authoritative input.
+3. Send the challenge and transaction/session binding to the authenticated broker while keeping that transaction open and the connection pinned.
+4. Receive the broker-signed assertion, then submit it to the database verifier on that same connection before committing.
+5. Commit only after verification and the protected operation succeed; otherwise roll back and discard the transaction context.
+
+This protocol rules out autocommit-style split calls where challenge issuance and verification land in separate transactions. Transaction-pooling proxies may be compatible only if they pin the backend for the entire explicit transaction and preserve the required transaction semantics; this must be tested against each supported pooler/configuration. Session-pooling assumptions must not be silently imposed on shared SaaS deployments.
+
+The challenge record, its one-time consumption, and the verified identity binding must participate in the same transaction. A rollback must remove the provisional challenge/consumption/binding together; a committed binding must be keyed to a transaction identifier that cannot be reused by a later borrower and must not authorize a subsequent transaction on the same backend. The verifier and RLS helper must fail closed if the current backend/transaction has no valid binding. Pool reset/check-in tests must prove that no state leaks, including under cancellation and rollback.
+
+The broker network round trip occurs while a database transaction is open, so the prototype must measure lock/connection occupancy and define a strict broker timeout. If this creates unacceptable pool pressure, redesign the protocol without weakening the same-transaction binding or allowing an application-supplied identity response to become trusted by itself.
+
 ## Migration and implementation sequence
 
 1. Inventory every tenant/actor GUC, RLS policy, SECURITY DEFINER function, trigger, table owner, schema owner, grant/default privilege, role membership, BYPASSRLS path, and runtime query in the complete integration diff.
