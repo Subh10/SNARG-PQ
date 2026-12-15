@@ -5,6 +5,7 @@
 //! header URLs. JWKS are fetched from operator-configured HTTPS endpoints.
 //! SPIFFE/SVID certificate verification is a separate implementation track.
 
+use crate::broker::VerifiedOidcIdentity;
 use crate::federation::{
     FederationError, OidcClaims, OidcTrustPolicy, validate_oidc_claims_after_signature_verification,
 };
@@ -14,7 +15,10 @@ use jsonwebtoken::{
 };
 use serde::Deserialize;
 use serde_json::Value;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 use tokio::{sync::Mutex, time::Instant};
 
 const MAX_JWKS_BYTES: usize = 1_048_576;
@@ -49,6 +53,7 @@ pub enum OidcVerificationError {
     SignatureOrRegisteredClaimInvalid,
     InvalidAudience,
     InvalidIssuedAt,
+    ClockUnavailable,
     Claims(FederationError),
 }
 
@@ -151,6 +156,26 @@ impl OidcJwksVerifier {
         let kid = header.kid.as_deref().expect("kid checked above");
         let bytes = self.jwks_for_kid(kid).await?;
         self.verify_compact_jwt_with_jwks(compact_jwt, expected_nonce, now_unix, &bytes)
+    }
+
+    /// Verify an OIDC token and return an identity value that can only be
+    /// constructed inside this crate after signature and issuer-policy checks.
+    pub async fn verify_identity(
+        &self,
+        compact_jwt: &str,
+        expected_nonce: Option<&str>,
+    ) -> Result<VerifiedOidcIdentity, OidcVerificationError> {
+        let now_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| OidcVerificationError::ClockUnavailable)?
+            .as_secs();
+        let now_unix =
+            i64::try_from(now_unix).map_err(|_| OidcVerificationError::ClockUnavailable)?;
+        let claims = self.verify(compact_jwt, expected_nonce, now_unix).await?;
+        Ok(VerifiedOidcIdentity::from_verified_claims(
+            claims.issuer,
+            claims.subject,
+        ))
     }
 
     async fn jwks_for_kid(&self, kid: &str) -> Result<Vec<u8>, OidcVerificationError> {

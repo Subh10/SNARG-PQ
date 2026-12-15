@@ -4,6 +4,7 @@
 //! It does not authenticate credentials, persist lifecycle state, issue
 //! database assertions, or provide a production identity broker.
 
+pub mod broker;
 pub mod federation;
 pub mod oidc_jwks;
 
