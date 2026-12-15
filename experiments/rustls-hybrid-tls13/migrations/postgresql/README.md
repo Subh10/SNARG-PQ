@@ -115,10 +115,13 @@ fence. Runtime roles should receive EXECUTE on the request, decision and
 approved-dispatch functions, plus SELECT as required; do not grant direct
 writes to the approval table.
 
-The database stores actor identifiers supplied by the application; it does
-not authenticate humans, prove separation-of-duties identity, validate the
-workflow definition, or independently verify that the approver was authorized
-by an enterprise identity provider. This remains metadata and intent
+The decision function requires the approver identifier to equal PostgreSQL
+`session_user`, the authenticated database login principal; a caller-supplied
+label cannot impersonate another principal. Deployments must map each human
+approver to a distinct authenticated database principal (or use an
+identity-aware database connection broker). This does not independently prove
+enterprise role authorization; the application/identity provider must still
+authorize the principal for the approval. This remains metadata and intent
 persistence only: it does not invoke connectors or atomically couple an
 external side effect. Approval state is terminal in this initial contract;
 changing a decision requires a new workflow version/request. Revocation remains
