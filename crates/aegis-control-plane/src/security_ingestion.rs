@@ -139,14 +139,35 @@ fn validate_label(value: &str, max_bytes: usize) -> Result<(), IngestionError> {
     Ok(())
 }
 
-/// Persist a validated batch using the caller's already-verified tenant
-/// transaction. The caller must commit only after this function succeeds;
-/// on any error it should roll back the TenantSession.
-pub async fn ingest_batch(
-    session: &mut TenantSession,
+fn validate_connector_batch(
+    connector: &ConnectorDescriptor,
     batch: &IngestionBatch,
 ) -> Result<(), IngestionError> {
+    connector.validate()?;
     batch.validate()?;
+    if batch
+        .events
+        .iter()
+        .any(|event| event.source != connector.connector_id)
+        || batch
+            .evidence
+            .iter()
+            .any(|item| item.source != connector.connector_id)
+    {
+        return Err(IngestionError::ConnectorSourceMismatch);
+    }
+    Ok(())
+}
+
+/// Persist a validated batch using the caller's already-verified tenant
+/// transaction. The connector identity is checked against every normalized
+/// event/evidence source before any database write.
+pub async fn ingest_batch(
+    session: &mut TenantSession,
+    connector: &ConnectorDescriptor,
+    batch: &IngestionBatch,
+) -> Result<(), IngestionError> {
+    validate_connector_batch(connector, batch)?;
     let tenant_id = session.context().tenant_id().to_owned();
 
     if batch
@@ -268,6 +289,23 @@ mod tests {
         assert_eq!(
             descriptor.validate(),
             Err(IngestionError::InvalidIdentifier)
+        );
+    }
+
+    #[test]
+    fn rejects_records_from_a_different_connector() {
+        let connector = ConnectorDescriptor {
+            connector_id: "other-edr".into(),
+            display_name: "Other EDR".into(),
+            version: "1".into(),
+        };
+        let batch = IngestionBatch {
+            events: vec![event("event-1")],
+            evidence: vec![evidence("evidence-1")],
+        };
+        assert_eq!(
+            validate_connector_batch(&connector, &batch),
+            Err(IngestionError::ConnectorSourceMismatch)
         );
     }
 
