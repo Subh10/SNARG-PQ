@@ -346,8 +346,8 @@ impl IdentityAuthority for PostgresIdentityAuthority {
 mod tests {
     use super::*;
 
-    #[test]
-    fn rounds_membership_boundaries_conservatively() {
+    #[tokio::test]
+    async fn rounds_membership_boundaries_conservatively() {
         assert_eq!(
             conservative_epoch_seconds("2026-01-01T00:00:00.000001+00:00", true).unwrap(),
             1767225601
@@ -362,16 +362,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn rejects_invalid_timestamp() {
+    #[tokio::test]
+    async fn rejects_invalid_timestamp() {
         assert_eq!(
             conservative_epoch_seconds("not-a-timestamp", true),
             Err(AuthorityError::InvalidResponse)
         );
     }
 
-    #[test]
-    fn rejects_unknown_authority_states() {
+    #[tokio::test]
+    async fn rejects_unknown_authority_states() {
         assert_eq!(
             parse_state("enabled", &[("active", PrincipalState::Active)]),
             Err(AuthorityError::InvalidResponse)
