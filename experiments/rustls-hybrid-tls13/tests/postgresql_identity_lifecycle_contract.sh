@@ -96,7 +96,7 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET ROLE snarg_identity_lifecycle;
 SELECT snarg_identity.transition_membership(
- '60000000-0000-4000-8000-000000000001',2,'suspended',NULL,
+ '60000000-0000-4000-8000-000000000001',3,'suspended',NULL,
  '30000000-0000-4000-8000-000000000012','rollback-probe'
 );
 ROLLBACK;
@@ -105,7 +105,7 @@ version="$(psql "$DATABASE_URL" --tuples-only --no-align --command="
  SELECT version FROM snarg_identity.memberships
  WHERE membership_id='60000000-0000-4000-8000-000000000001';
 ")"
-test "$version" = "2"
+test "$version" = "3"
 
 # Tenant suspension blocks new membership provisioning.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
