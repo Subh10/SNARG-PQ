@@ -7,6 +7,7 @@
 pub mod broker;
 pub mod federation;
 pub mod oidc_jwks;
+pub mod postgres_authority;
 
 use std::collections::BTreeSet;
 
