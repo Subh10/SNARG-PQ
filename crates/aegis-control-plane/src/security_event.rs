@@ -121,7 +121,8 @@ impl SecurityEvent {
         if !self.attributes.is_object() {
             return Err(ContractError::InvalidAttributes);
         }
-        let payload = serde_json::to_vec(&self.attributes).map_err(|_| ContractError::InvalidAttributes)?;
+        let payload =
+            serde_json::to_vec(&self.attributes).map_err(|_| ContractError::InvalidAttributes)?;
         if payload.len() > MAX_PAYLOAD_BYTES {
             return Err(ContractError::PayloadTooLarge);
         }
