@@ -673,6 +673,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn concurrent_unknown_kid_rotation_requests_share_one_refresh() {
+        let (_, old_jwks) = test_material();
+        let (_, rotated_jwks_raw) = test_material();
+        let rotated_jwks =
+            rotated_jwks_raw.replace(r#""kid":"test-key""#, r#""kid":"rotated-key""#);
+        let initial = http_response(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            old_jwks.as_bytes(),
+        );
+        let rotated = http_response(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            rotated_jwks.as_bytes(),
+        );
+        let (url, requests) = spawn_http_responses(vec![initial, rotated]);
+        let mut verifier = test_verifier();
+        verifier.jwks_url = reqwest::Url::parse(&url).unwrap();
+
+        verifier.jwks_for_kid("test-key").await.unwrap();
+        let (a, b, c) = tokio::join!(
+            verifier.jwks_for_kid("rotated-key"),
+            verifier.jwks_for_kid("unknown-a"),
+            verifier.jwks_for_kid("unknown-b")
+        );
+        assert!(a.is_ok() && b.is_ok() && c.is_ok());
+        assert_eq!(a.unwrap(), rotated_jwks.as_bytes());
+        assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn concurrent_unknown_kid_requests_share_a_failed_refresh_attempt() {
+        let (_, jwks) = test_material();
+        let initial = http_response(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            jwks.as_bytes(),
+        );
+        let unavailable = http_response("503 Service Unavailable", "Content-Length: 0\r\n", b"");
+        let (url, requests) = spawn_http_responses(vec![initial, unavailable]);
+        let mut verifier = test_verifier();
+        verifier.jwks_url = reqwest::Url::parse(&url).unwrap();
+
+        verifier.jwks_for_kid("test-key").await.unwrap();
+        let (a, b, c) = tokio::join!(
+            verifier.jwks_for_kid("unknown-a"),
+            verifier.jwks_for_kid("unknown-b"),
+            verifier.jwks_for_kid("unknown-c")
+        );
+        let errors = [a, b, c].into_iter().filter(Result::is_err).count();
+        assert_eq!(
+            errors, 1,
+            "only the request that performs refresh should see its failure"
+        );
+        assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
     async fn failed_unknown_kid_refresh_is_throttled() {
         let (_, jwks) = test_material();
         let good = http_response(
