@@ -10,7 +10,7 @@ use crate::federation::{
 };
 use jsonwebtoken::{
     Algorithm, DecodingKey, Validation, decode, decode_header,
-    jwk::{AlgorithmParameters, JwkSet, KeyAlgorithm, PublicKeyUse},
+    jwk::{AlgorithmParameters, Jwk, JwkSet, KeyAlgorithm, KeyOperations, PublicKeyUse},
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -18,6 +18,18 @@ use std::time::Duration;
 
 const MAX_JWKS_BYTES: usize = 1_048_576;
 const MAX_TOKEN_BYTES: usize = 65_536;
+
+fn is_acceptable_rs256_signing_key(jwk: &Jwk) -> bool {
+    matches!(&jwk.algorithm, AlgorithmParameters::RSA(_))
+        && matches!(
+            &jwk.common.public_key_use,
+            None | Some(PublicKeyUse::Signature)
+        )
+        && matches!(&jwk.common.key_algorithm, None | Some(KeyAlgorithm::RS256))
+        && jwk.common.key_operations.as_ref().is_none_or(|operations| {
+            operations.contains(&KeyOperations::Verify)
+        })
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum OidcVerificationError {
@@ -152,13 +164,7 @@ impl OidcJwksVerifier {
         let jwks: JwkSet =
             serde_json::from_slice(&bytes).map_err(|_| OidcVerificationError::InvalidJwks)?;
         let jwk = jwks.find(kid).ok_or(OidcVerificationError::KeyNotFound)?;
-        if !matches!(&jwk.algorithm, AlgorithmParameters::RSA(_))
-            || !matches!(
-                &jwk.common.public_key_use,
-                None | Some(PublicKeyUse::Signature)
-            )
-            || !matches!(&jwk.common.key_algorithm, None | Some(KeyAlgorithm::RS256))
-        {
+        if !is_acceptable_rs256_signing_key(jwk) {
             return Err(OidcVerificationError::InvalidJwks);
         }
         let key = DecodingKey::from_jwk(jwk).map_err(|_| OidcVerificationError::InvalidJwks)?;
@@ -219,6 +225,37 @@ mod tests {
             maximum_token_age_seconds: 300,
             require_nonce: true,
         }
+    }
+
+    fn jwk_with_metadata(metadata: &str) -> Jwk {
+        let json = format!(
+            r#"{{"kty":"RSA","kid":"test-key","n":"AQAB","e":"AQAB"{metadata}}}"#
+        );
+        serde_json::from_str::<Jwk>(&json).expect("test JWK parses")
+    }
+
+    #[test]
+    fn accepts_rsa_rs256_key_with_verify_operation() {
+        let jwk = jwk_with_metadata(r#","use":"sig","alg":"RS256","key_ops":["verify"]"#);
+        assert!(is_acceptable_rs256_signing_key(&jwk));
+    }
+
+    #[test]
+    fn rejects_key_ops_without_verify() {
+        let jwk = jwk_with_metadata(r#","key_ops":["sign"]"#);
+        assert!(!is_acceptable_rs256_signing_key(&jwk));
+    }
+
+    #[test]
+    fn rejects_key_ops_for_encryption() {
+        let jwk = jwk_with_metadata(r#","use":"enc","key_ops":["encrypt"]"#);
+        assert!(!is_acceptable_rs256_signing_key(&jwk));
+    }
+
+    #[test]
+    fn rejects_key_algorithm_conflicting_with_rs256() {
+        let jwk = jwk_with_metadata(r#","alg":"RS512""#);
+        assert!(!is_acceptable_rs256_signing_key(&jwk));
     }
 
     #[test]
