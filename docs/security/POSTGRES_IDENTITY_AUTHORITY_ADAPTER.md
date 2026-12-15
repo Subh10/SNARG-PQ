@@ -52,11 +52,20 @@ operational gate.
   deny a sub-second boundary interval, but cannot grant earlier than the
   configured start or later than the expiry.
 
-Both authority reads currently have a five-second client-side timeout. This
-bounds how long the caller waits, but does not by itself prove that PostgreSQL
-has stopped executing the statement when the client-side future is cancelled.
-A server-side `statement_timeout` and cancellation behavior still require
-explicit implementation and runtime verification.
+Every pooled database session applies PostgreSQL's server-side
+`statement_timeout = 4500ms` after assuming the broker capability role. The
+adapter's five-second client deadline is deliberately longer, leaving the
+server time to cancel an overlong statement and return the database error
+before the client abandons its query future. This is a per-session setting;
+database/role defaults and connection-pooler behavior must be validated in
+deployment. The server setting bounds statement execution, not time spent
+waiting to acquire an application pool slot or establish a connection.
+
+The server-side setting is now configured, but end-to-end cancellation remains
+a validation gate: a live PostgreSQL test must deliberately exceed the
+deadline, observe SQLSTATE `57014` (query canceled), and prove the same
+connection can execute a subsequent authorized read. A client timeout alone
+must never be presented as proof of server cancellation.
 
 ## Remaining production gates
 
@@ -66,8 +75,9 @@ This adapter is not a deployable identity broker. Still required:
    pool saturation, connection loss during an in-flight query, cancellation,
    and recovery. Do not automatically retry authorization against stale
    snapshots.
-2. A verified server-side statement deadline, plus tests that distinguish
-   server cancellation from merely timing out the client future.
+2. Live PostgreSQL proof that `statement_timeout` cancels an overlong broker
+   query, returns SQLSTATE `57014`, and leaves the connection usable for a
+   subsequent authorized read.
 3. Pool metrics, connection lifecycle/soak testing, and bounded recovery
    behavior that never replays an authorization decision implicitly.
 4. A deployment-owned secret/KMS integration and credential rotation policy.
