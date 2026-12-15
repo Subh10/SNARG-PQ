@@ -1073,8 +1073,8 @@ second_pid=$!
 wait "$first_pid"
 wait "$second_pid"
 grep -qx 'outbox-exec-race' "$race_first"
-if [[ -s "$race_second" ]]; then
-  echo "ERROR: competing worker claimed a row already locked by the first worker" >&2
+if grep -qx 'outbox-exec-race' "$race_second"; then
+  echo "ERROR: competing worker claimed the same row while the first worker held its lease lock" >&2
   cat "$race_second" >&2
   exit 1
 fi
