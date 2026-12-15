@@ -201,14 +201,22 @@ $snapshot_contract$;
 RESET ROLE;
 SQL
 
-# The controlled read function is not executable by PUBLIC.
-if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
- SELECT snarg_identity.get_authorization_snapshot(
-  '20000000-0000-4000-8000-000000000001',
-  '40000000-0000-4000-8000-000000000001');
-"; then
-  echo "ERROR: PUBLIC can execute the authorization snapshot function" >&2
-  exit 1
-fi
+# Verify the function ACL does not grant EXECUTE to PUBLIC (OID 0).
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+DO $public_acl$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM pg_proc p
+    CROSS JOIN LATERAL aclexplode(p.proacl) a
+    WHERE p.oid = 'snarg_identity.get_authorization_snapshot(uuid,uuid)'::regprocedure
+      AND a.grantee = 0
+      AND a.privilege_type = 'EXECUTE'
+  ) THEN
+    RAISE EXCEPTION 'PUBLIC has EXECUTE on authorization snapshot function';
+  END IF;
+END;
+$public_acl$;
+SQL
 
 echo "PostgreSQL tenant/principal lifecycle contract passed"
