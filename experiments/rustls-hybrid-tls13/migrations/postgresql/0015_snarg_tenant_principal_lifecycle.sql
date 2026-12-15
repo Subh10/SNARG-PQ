@@ -181,8 +181,13 @@ SET search_path = pg_catalog, snarg_identity
 AS $$
 DECLARE v_identity snarg_identity.federated_identities%ROWTYPE; v_class text;
 BEGIN
-  SELECT kind INTO v_class FROM snarg_identity.principals WHERE principal_id=p_principal_id FOR UPDATE;
-  IF NOT FOUND THEN RAISE EXCEPTION 'principal not found' USING ERRCODE='23503'; END IF;
+  SELECT kind INTO v_class FROM snarg_identity.principals
+    WHERE principal_id=p_principal_id AND state IN ('pending','active') FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'principal unavailable for identity linking' USING ERRCODE='42501'; END IF;
+  IF p_identity_id IS NULL OR p_correlation IS NULL OR length(btrim(coalesce(p_reason,'')))=0
+     OR length(btrim(coalesce(p_issuer,'')))=0 OR length(btrim(coalesce(p_subject,'')))=0 THEN
+    RAISE EXCEPTION 'invalid federated identity link request' USING ERRCODE='22023';
+  END IF;
   INSERT INTO snarg_identity.federated_identities(identity_id,principal_id,credential_class,issuer,subject,state)
   VALUES(p_identity_id,p_principal_id,v_class,p_issuer,p_subject,'active')
   ON CONFLICT (issuer,subject) DO NOTHING;
@@ -269,11 +274,28 @@ CREATE FUNCTION snarg_identity.assign_membership_role(
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, snarg_identity
 AS $$
-DECLARE v_membership snarg_identity.memberships%ROWTYPE; v_role snarg_identity.roles%ROWTYPE;
+DECLARE
+  v_membership snarg_identity.memberships%ROWTYPE;
+  v_role snarg_identity.roles%ROWTYPE;
+  v_tenant_state text;
+  v_principal_state text;
+  v_now timestamptz := clock_timestamp();
 BEGIN
   SELECT * INTO v_membership FROM snarg_identity.memberships WHERE membership_id=p_membership_id FOR UPDATE;
-  IF NOT FOUND OR v_membership.state <> 'active' THEN
-    RAISE EXCEPTION 'active membership required' USING ERRCODE='42501';
+  IF NOT FOUND OR v_membership.state <> 'active'
+     OR v_membership.valid_from > v_now
+     OR (v_membership.valid_until IS NOT NULL AND v_membership.valid_until <= v_now) THEN
+    RAISE EXCEPTION 'currently valid active membership required' USING ERRCODE='42501';
+  END IF;
+  SELECT state INTO v_tenant_state FROM snarg_identity.tenants
+    WHERE tenant_id=v_membership.tenant_id FOR SHARE;
+  IF v_tenant_state IS DISTINCT FROM 'active' THEN
+    RAISE EXCEPTION 'active tenant required for role assignment' USING ERRCODE='42501';
+  END IF;
+  SELECT state INTO v_principal_state FROM snarg_identity.principals
+    WHERE principal_id=v_membership.principal_id FOR SHARE;
+  IF v_principal_state IS DISTINCT FROM 'active' THEN
+    RAISE EXCEPTION 'active principal required for role assignment' USING ERRCODE='42501';
   END IF;
   SELECT * INTO v_role FROM snarg_identity.roles WHERE role_id=p_role_id FOR UPDATE;
   IF NOT FOUND OR v_role.state <> 'active'
