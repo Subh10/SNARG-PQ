@@ -469,4 +469,44 @@ ALTER FUNCTION snarg_identity.get_authorization_snapshot(uuid,uuid) OWNER TO sna
 REVOKE ALL ON FUNCTION snarg_identity.get_authorization_snapshot(uuid,uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION snarg_identity.get_authorization_snapshot(uuid,uuid) TO snarg_identity_lifecycle;
 
+
+-- Resolve only the authenticated federation tuple to its immutable SNARG-PQ
+-- principal. The caller must validate the OIDC/SPIFFE credential before calling.
+-- This function does not establish authentication or tenant membership.
+CREATE FUNCTION snarg_identity.resolve_federated_principal(
+  p_issuer text,
+  p_subject text
+) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, snarg_identity
+AS $federated_principal_resolution$
+DECLARE
+  v_result jsonb;
+BEGIN
+  IF p_issuer IS NULL OR p_subject IS NULL
+     OR length(btrim(p_issuer)) = 0 OR length(btrim(p_subject)) = 0 THEN
+    RETURN jsonb_build_object('found', false);
+  END IF;
+
+  SELECT jsonb_build_object(
+    'found', true,
+    'identity_id', fi.identity_id,
+    'principal_id', p.principal_id,
+    'credential_class', fi.credential_class,
+    'identity_state', fi.state,
+    'principal_state', p.state
+  )
+  INTO v_result
+  FROM snarg_identity.federated_identities fi
+  JOIN snarg_identity.principals p ON p.principal_id = fi.principal_id
+  WHERE fi.issuer = p_issuer
+    AND fi.subject = p_subject;
+
+  RETURN COALESCE(v_result, jsonb_build_object('found', false));
+END;
+$federated_principal_resolution$;
+ALTER FUNCTION snarg_identity.resolve_federated_principal(text,text) OWNER TO snarg_identity_owner;
+REVOKE ALL ON FUNCTION snarg_identity.resolve_federated_principal(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION snarg_identity.resolve_federated_principal(text,text) TO snarg_identity_lifecycle;
+
 COMMIT;
