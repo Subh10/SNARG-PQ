@@ -463,12 +463,27 @@ mod tests {
     }
 
     fn spawn_http_response(response: Vec<u8>) -> String {
-        use std::{io::Write, net::TcpListener, thread};
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            thread,
+        };
 
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
         let address = listener.local_addr().expect("read test server address");
         thread::spawn(move || {
             if let Ok((mut stream, _)) = listener.accept() {
+                // Consume the request before closing the socket. Closing with
+                // unread request bytes can produce a TCP reset and truncate
+                // large chunked responses, obscuring the size-limit behavior.
+                let mut request = Vec::new();
+                let mut byte = [0_u8; 1];
+                while !request.ends_with(b"\\r\\n\\r\\n") {
+                    match stream.read(&mut byte) {
+                        Ok(0) | Err(_) => return,
+                        Ok(_) => request.push(byte[0]),
+                    }
+                }
                 let _ = stream.write_all(&response);
                 let _ = stream.flush();
             }
