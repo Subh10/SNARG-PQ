@@ -18,6 +18,8 @@ use crate::{
 pub const MAX_EVENTS_PER_BATCH: usize = 100;
 pub const MAX_EVIDENCE_PER_BATCH: usize = 200;
 pub const MAX_CONNECTOR_ID_BYTES: usize = 128;
+pub const MAX_RAW_RECORD_BYTES: usize = 1_048_576;
+pub const MAX_BATCH_PAYLOAD_BYTES: usize = 8 * 1_048_576;
 
 /// Stable, operator-configured identity for a source integration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +44,20 @@ pub struct RawSecurityRecord {
     pub source_record_id: String,
     pub observed_at_unix_ms: i64,
     pub payload: serde_json::Value,
+}
+
+impl RawSecurityRecord {
+    pub fn validate(&self) -> Result<(), IngestionError> {
+        validate_label(&self.source_record_id, 256)?;
+        if self.observed_at_unix_ms <= 0 {
+            return Err(IngestionError::InvalidRecord);
+        }
+        let encoded = serde_json::to_vec(&self.payload).map_err(|_| IngestionError::InvalidRecord)?;
+        if encoded.len() > MAX_RAW_RECORD_BYTES {
+            return Err(IngestionError::RecordTooLarge);
+        }
+        Ok(())
+    }
 }
 
 /// A connector converts source-specific records into the versioned common
@@ -89,10 +105,36 @@ impl IngestionBatch {
         }
 
         let mut evidence_ids = HashSet::with_capacity(self.evidence.len());
+        let mut encoded_bytes = 0usize;
+        for event in &self.events {
+            let attributes = serde_json::to_vec(&event.attributes)
+                .map_err(|_| IngestionError::InvalidRecord)?;
+            encoded_bytes = encoded_bytes
+                .checked_add(attributes.len())
+                .ok_or(IngestionError::BatchTooLarge)?;
+            if encoded_bytes > MAX_BATCH_PAYLOAD_BYTES {
+                return Err(IngestionError::BatchTooLarge);
+            }
+        }
         for item in &self.evidence {
             item.validate().map_err(|_| IngestionError::InvalidRecord)?;
             if !evidence_ids.insert(item.evidence_id.as_str()) {
                 return Err(IngestionError::DuplicateEvidenceId);
+            }
+            encoded_bytes = encoded_bytes
+                .checked_add(
+                    item.tenant_id.len()
+                        + item.evidence_id.len()
+                        + item.event_id.len()
+                        + item.source.len()
+                        + item.source_record_id.len()
+                        + item.sha256.len()
+                        + item.media_type.len()
+                        + item.collector_version.len(),
+                )
+                .ok_or(IngestionError::BatchTooLarge)?;
+            if encoded_bytes > MAX_BATCH_PAYLOAD_BYTES {
+                return Err(IngestionError::BatchTooLarge);
             }
         }
         Ok(())
@@ -104,6 +146,8 @@ pub enum IngestionError {
     InvalidIdentifier,
     InvalidBatchSize,
     TooManyEvidenceRecords,
+    RecordTooLarge,
+    BatchTooLarge,
     InvalidRecord,
     DuplicateEventId,
     DuplicateEvidenceId,
@@ -118,6 +162,8 @@ impl fmt::Display for IngestionError {
             Self::InvalidIdentifier => "connector descriptor contains an invalid identifier",
             Self::InvalidBatchSize => "ingestion batch must contain between 1 and 100 events",
             Self::TooManyEvidenceRecords => "ingestion batch exceeds 200 evidence records",
+            Self::RecordTooLarge => "raw source record exceeds the 1 MiB limit",
+            Self::BatchTooLarge => "serialized ingestion batch exceeds the 8 MiB limit",
             Self::InvalidRecord => "one or more normalized records failed contract validation",
             Self::DuplicateEventId => "ingestion batch contains duplicate event identifiers",
             Self::DuplicateEvidenceId => "ingestion batch contains duplicate evidence identifiers",
@@ -307,6 +353,38 @@ mod tests {
             validate_connector_batch(&connector, &batch),
             Err(IngestionError::ConnectorSourceMismatch)
         );
+    }
+
+    #[test]
+    fn rejects_raw_records_with_invalid_metadata_or_oversized_payload() {
+        let invalid_timestamp = RawSecurityRecord {
+            source_record_id: "record-1".into(),
+            observed_at_unix_ms: 0,
+            payload: serde_json::json!({"ok": true}),
+        };
+        assert_eq!(invalid_timestamp.validate(), Err(IngestionError::InvalidRecord));
+
+        let oversized = RawSecurityRecord {
+            source_record_id: "record-2".into(),
+            observed_at_unix_ms: 1_800_000_000_000,
+            payload: serde_json::json!({"body": "x".repeat(MAX_RAW_RECORD_BYTES)}),
+        };
+        assert_eq!(oversized.validate(), Err(IngestionError::RecordTooLarge));
+    }
+
+    #[test]
+    fn rejects_aggregate_batch_payload_over_limit() {
+        let batch = IngestionBatch {
+            events: (0..10)
+                .map(|i| {
+                    let mut value = event(&format!("event-{i}"));
+                    value.attributes = serde_json::json!({"body": "x".repeat(900_000)});
+                    value
+                })
+                .collect(),
+            evidence: vec![],
+        };
+        assert_eq!(batch.validate(), Err(IngestionError::BatchTooLarge));
     }
 
     #[test]
