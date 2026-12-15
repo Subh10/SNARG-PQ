@@ -1,5 +1,11 @@
 # Roadmap
 
+## Strategic product objective
+
+Build a unified platform with the combined strategic utility of SandboxAQ, Corma and Torq, designed from the ground up for sovereign institutions and large enterprises. Deliver this through five integrated workstreams: (1) active telemetry and agentic-threat detection/response, (2) AI-assisted AppSec, (3) asset, identity and security governance, (4) approval-controlled security automation, and (5) cryptographic intelligence and post-quantum readiness. Sovereignty, tenant isolation, verified identity, data residency/control, auditability, resilience and human accountability are cross-cutting architecture requirements—not late-stage add-ons. Vendor names are strategic reference points for utility categories, not a feature-parity claim.
+
+The roadmap must distinguish shipped code, validated in-progress implementation, and planned capabilities. Do not promote a roadmap item to implemented or production-ready based on documentation, an open PR, or green CI alone.
+
 ## v0.1.0 — Foundation
 
 - [x] Establish Rust workspace and crate boundaries.
