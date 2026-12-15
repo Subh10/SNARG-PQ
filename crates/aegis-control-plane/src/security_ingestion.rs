@@ -123,7 +123,7 @@ impl fmt::Display for IngestionError {
             Self::DuplicateEvidenceId => "ingestion batch contains duplicate evidence identifiers",
             Self::ConnectorSourceMismatch => {
                 "normalized event source does not match connector identity"
-            },
+            }
             Self::TenantMismatch => "record tenant does not match the verified tenant session",
             Self::PersistenceFailed => "security ingestion persistence failed",
         })
@@ -261,7 +261,7 @@ mod tests {
     #[test]
     fn rejects_invalid_connector_descriptors() {
         let descriptor = ConnectorDescriptor {
-            connector_id: "edr\\nspoof".into(),
+            connector_id: "edr\nspoof".into(),
             display_name: "EDR".into(),
             version: "1".into(),
         };
