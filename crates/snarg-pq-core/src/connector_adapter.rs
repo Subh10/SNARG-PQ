@@ -292,9 +292,9 @@ mod tests {
     #[test]
     fn rejects_payload_whose_bytes_do_not_match_declared_digest() {
         let result = ResolvedConnectorPayload::new(
-            hex::encode(Sha256::digest(b\"approved body\")),
-            \"application/json\",
-            b\"tampered body\".to_vec(),
+            hex::encode(Sha256::digest(b"approved body")),
+            "application/json",
+            b"tampered body".to_vec(),
         );
         assert_eq!(result, Err(ConnectorContractError::PayloadDigestMismatch));
     }
