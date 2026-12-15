@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use async_trait::async_trait;
-use tokio_postgres::{Client, Config, Error as PostgresError};
+use tokio_postgres::{config::SslMode, Client, Config, Error as PostgresError};
 
 use crate::broker::{
     AuthorityError, AuthorityRole, AuthorizationSnapshot, FederatedPrincipal, IdentityAuthority,
@@ -41,6 +41,9 @@ impl PostgresIdentityAuthority {
     /// `snarg_identity_broker`. Do not use a superuser, table owner, or
     /// BYPASSRLS role. Configure a private trust root on the host when needed.
     pub async fn connect(config: &mut Config) -> Result<Self, PostgresAuthorityConnectError> {
+        // Do not permit tokio-postgres' default `prefer` mode to fall back to
+        // plaintext if the server refuses TLS.
+        config.ssl_mode(SslMode::Require);
         let mut builder = SslConnector::builder(SslMethod::tls_client())
             .map_err(|_| PostgresAuthorityConnectError::TlsConfiguration)?;
         builder
