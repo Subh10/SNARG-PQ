@@ -175,11 +175,16 @@ impl OidcJwksVerifier {
         if compact_jwt.len() > MAX_TOKEN_BYTES {
             return Err(OidcVerificationError::TokenTooLarge);
         }
-        let header = decode_header(compact_jwt).map_err(|_| OidcVerificationError::MalformedToken)?;
+        let header =
+            decode_header(compact_jwt).map_err(|_| OidcVerificationError::MalformedToken)?;
         if header.alg != Algorithm::RS256 {
             return Err(OidcVerificationError::UnsupportedAlgorithm);
         }
-        let kid = header.kid.as_deref().filter(|v| !v.is_empty()).ok_or(OidcVerificationError::MissingKeyId)?;
+        let kid = header
+            .kid
+            .as_deref()
+            .filter(|v| !v.is_empty())
+            .ok_or(OidcVerificationError::MissingKeyId)?;
         let jwks: JwkSet =
             serde_json::from_slice(jwks_bytes).map_err(|_| OidcVerificationError::InvalidJwks)?;
         let jwk = jwks.find(kid).ok_or(OidcVerificationError::KeyNotFound)?;
@@ -230,9 +235,7 @@ impl OidcJwksVerifier {
 
         Ok(validated)
     }
-
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,7 +255,6 @@ mod tests {
         serde_json::from_str::<Jwk>(&json).expect("test JWK parses")
     }
 
-
     #[derive(serde::Serialize)]
     struct TestClaims {
         iss: String,
@@ -265,9 +267,9 @@ mod tests {
     }
 
     fn test_material() -> (jsonwebtoken::EncodingKey, String) {
-        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
         use rand::rngs::OsRng;
-        use rsa::{pkcs1::EncodeRsaPrivateKey, traits::PublicKeyParts, RsaPrivateKey};
+        use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, traits::PublicKeyParts};
         let private = RsaPrivateKey::new(&mut OsRng, 2048).expect("generate test RSA key");
         let public = private.to_public_key();
         let n = URL_SAFE_NO_PAD.encode(public.n().to_bytes_be());
@@ -277,9 +279,13 @@ mod tests {
                 "kty": "RSA", "kid": "test-key", "use": "sig",
                 "alg": "RS256", "key_ops": ["verify"], "n": n, "e": e
             }]
-        }).to_string();
+        })
+        .to_string();
         let der = private.to_pkcs1_der().expect("encode test private key");
-        (jsonwebtoken::EncodingKey::from_rsa_der(der.as_bytes()), jwks)
+        (
+            jsonwebtoken::EncodingKey::from_rsa_der(der.as_bytes()),
+            jwks,
+        )
     }
 
     fn signed_test_token(
@@ -287,7 +293,7 @@ mod tests {
         kid: &str,
         overrides: impl FnOnce(&mut TestClaims),
     ) -> String {
-        use jsonwebtoken::{encode, Header};
+        use jsonwebtoken::{Header, encode};
         let mut claims = TestClaims {
             iss: "https://issuer.example/".into(),
             sub: "subject-123".into(),
@@ -311,7 +317,9 @@ mod tests {
     fn verifies_real_rs256_signature_and_valid_oidc_claims() {
         let (key, jwks) = test_material();
         let token = signed_test_token(&key, "test-key", |_| {});
-        let claims = test_verifier().verify_compact_jwt_with_jwks(&token, Some("nonce-abc"), 1_700_000_100, jwks.as_bytes()).unwrap();
+        let claims = test_verifier()
+            .verify_compact_jwt_with_jwks(&token, Some("nonce-abc"), 1_700_000_100, jwks.as_bytes())
+            .unwrap();
         assert_eq!(claims.subject, "subject-123");
     }
 
@@ -323,33 +331,89 @@ mod tests {
         let first = parts[2].as_bytes()[0];
         parts[2].replace_range(0..1, if first == b'A' { "B" } else { "A" });
         let forged = parts.join(".");
-        assert!(matches!(test_verifier().verify_compact_jwt_with_jwks(&forged, Some("nonce-abc"), 1_700_000_100, jwks.as_bytes()), Err(OidcVerificationError::SignatureOrRegisteredClaimInvalid)));
+        assert!(matches!(
+            test_verifier().verify_compact_jwt_with_jwks(
+                &forged,
+                Some("nonce-abc"),
+                1_700_000_100,
+                jwks.as_bytes()
+            ),
+            Err(OidcVerificationError::SignatureOrRegisteredClaimInvalid)
+        ));
     }
 
     #[test]
     fn rejects_unknown_jwk_key_id() {
         let (key, jwks) = test_material();
         let token = signed_test_token(&key, "unknown-key", |_| {});
-        assert!(matches!(test_verifier().verify_compact_jwt_with_jwks(&token, Some("nonce-abc"), 1_700_000_100, jwks.as_bytes()), Err(OidcVerificationError::KeyNotFound)));
+        assert!(matches!(
+            test_verifier().verify_compact_jwt_with_jwks(
+                &token,
+                Some("nonce-abc"),
+                1_700_000_100,
+                jwks.as_bytes()
+            ),
+            Err(OidcVerificationError::KeyNotFound)
+        ));
     }
 
     #[test]
     fn rejects_expired_signed_token() {
         let (key, jwks) = test_material();
         let token = signed_test_token(&key, "test-key", |c| c.exp = 1_700_000_050);
-        assert!(matches!(test_verifier().verify_compact_jwt_with_jwks(&token, Some("nonce-abc"), 1_700_000_100, jwks.as_bytes()), Err(OidcVerificationError::SignatureOrRegisteredClaimInvalid)));
+        assert!(matches!(
+            test_verifier().verify_compact_jwt_with_jwks(
+                &token,
+                Some("nonce-abc"),
+                1_700_000_100,
+                jwks.as_bytes()
+            ),
+            Err(OidcVerificationError::SignatureOrRegisteredClaimInvalid)
+        ));
     }
 
     #[test]
     fn rejects_wrong_issuer_audience_and_nonce_after_signature_verification() {
         let (key, jwks) = test_material();
         let verifier = test_verifier();
-        let issuer = signed_test_token(&key, "test-key", |c| c.iss = "https://attacker.example/".into());
-        assert!(matches!(verifier.verify_compact_jwt_with_jwks(&issuer, Some("nonce-abc"), 1_700_000_100, jwks.as_bytes()), Err(OidcVerificationError::Claims(FederationError::IssuerMismatch))));
+        let issuer = signed_test_token(&key, "test-key", |c| {
+            c.iss = "https://attacker.example/".into()
+        });
+        assert!(matches!(
+            verifier.verify_compact_jwt_with_jwks(
+                &issuer,
+                Some("nonce-abc"),
+                1_700_000_100,
+                jwks.as_bytes()
+            ),
+            Err(OidcVerificationError::Claims(
+                FederationError::IssuerMismatch
+            ))
+        ));
         let audience = signed_test_token(&key, "test-key", |c| c.aud = "other-api".into());
-        assert!(matches!(verifier.verify_compact_jwt_with_jwks(&audience, Some("nonce-abc"), 1_700_000_100, jwks.as_bytes()), Err(OidcVerificationError::Claims(FederationError::AudienceMismatch))));
+        assert!(matches!(
+            verifier.verify_compact_jwt_with_jwks(
+                &audience,
+                Some("nonce-abc"),
+                1_700_000_100,
+                jwks.as_bytes()
+            ),
+            Err(OidcVerificationError::Claims(
+                FederationError::AudienceMismatch
+            ))
+        ));
         let nonce = signed_test_token(&key, "test-key", |c| c.nonce = "wrong".into());
-        assert!(matches!(verifier.verify_compact_jwt_with_jwks(&nonce, Some("nonce-abc"), 1_700_000_100, jwks.as_bytes()), Err(OidcVerificationError::Claims(FederationError::NonceMismatch))));
+        assert!(matches!(
+            verifier.verify_compact_jwt_with_jwks(
+                &nonce,
+                Some("nonce-abc"),
+                1_700_000_100,
+                jwks.as_bytes()
+            ),
+            Err(OidcVerificationError::Claims(
+                FederationError::NonceMismatch
+            ))
+        ));
     }
 
     #[test]
