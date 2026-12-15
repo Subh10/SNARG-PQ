@@ -99,6 +99,11 @@ jobs:
           fi
           sudo sed -i '/^host[[:space:]]\+all[[:space:]]\+all[[:space:]]\+127\.0\.0\.1\/32/s/scram-sha-256/trust/' /etc/postgresql/16/main/pg_hba.conf
           sudo pg_ctlcluster 16 main reload
+          sudo -u postgres tee /tmp/pgbouncer-userlist.txt >/dev/null <<'EOF'
+          "snarg_runtime_a" "snarg-poc-only"
+          "snarg_runtime_b" "snarg-poc-only"
+          EOF
+          sudo chmod 0600 /tmp/pgbouncer-userlist.txt
           sudo -u postgres tee /tmp/pgbouncer.ini >/dev/null <<'EOF'
           [databases]
           snarg_pgsodium_smoke = host=127.0.0.1 port=5432 dbname=snarg_pgsodium_smoke
@@ -107,7 +112,8 @@ jobs:
           listen_addr = 127.0.0.1
           listen_port = 6432
           unix_socket_dir = /tmp
-          auth_type = trust
+          auth_type = plain
+          auth_file = /tmp/pgbouncer-userlist.txt
           pool_mode = transaction
           max_client_conn = 50
           default_pool_size = 1
