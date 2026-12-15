@@ -185,6 +185,30 @@ def main():
     assert cur_d.fetchone()[0] == 0, "tenant binding survived transaction rollback"
     d.close()
 
+    # Revoking a trusted public key must invalidate otherwise well-formed
+    # assertions immediately; runtime principals cannot control this registry.
+    revoked = connect("snarg_runtime_a")
+    revoked.autocommit = False
+    revoked_cur = revoked.cursor()
+    revoked_cur.execute("SELECT * FROM snarg_identity.issue_challenge()")
+    revoked_challenge = revoked_cur.fetchone()
+    revoked_assertion = make_assertion(revoked_cur, revoked_challenge, "tenant-a")
+    revoked_signature = signing_key.sign(revoked_assertion).signature
+    with psycopg2.connect(**ADMIN) as admin_conn:
+        with admin_conn.cursor() as admin_cur:
+            admin_cur.execute(
+                "UPDATE snarg_identity.trusted_keys SET active = false "
+                "WHERE key_id = 'ci-key' AND issuer = 'ci-broker'"
+            )
+            assert admin_cur.rowcount == 1, "expected exactly one trust anchor to revoke"
+    revoked_cur.execute(
+        "SELECT snarg_identity.verify_assertion(%s,%s)",
+        (Binary(revoked_assertion), Binary(revoked_signature)),
+    )
+    assert revoked_cur.fetchone()[0] is False, "revoked signing key was accepted"
+    revoked.rollback()
+    revoked.close()
+
     # Signature tampering must fail closed in a fresh transaction.
     c = connect("snarg_runtime_a")
     c.autocommit = False
