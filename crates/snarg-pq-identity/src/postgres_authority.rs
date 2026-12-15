@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{watch, Mutex};
 
 use chrono::{DateTime, FixedOffset};
 use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
@@ -17,12 +17,15 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use async_trait::async_trait;
-use tokio_postgres::{Client, Config, Error as PostgresError, config::SslMode};
+use tokio_postgres::{config::SslMode, Client, Config, Error as PostgresError};
 
 use crate::broker::{
     AuthorityError, AuthorityRole, AuthorizationSnapshot, FederatedPrincipal, IdentityAuthority,
 };
 use crate::{MembershipState, PrincipalKind, PrincipalState, TenantState};
+
+const SERVER_STATEMENT_TIMEOUT: &str = "4500ms";
+const CLIENT_QUERY_DEADLINE: Duration = Duration::from_secs(5);
 
 /// A database-backed identity authority using the least-privilege
 /// `snarg_identity_broker` capability role.
@@ -52,9 +55,12 @@ impl PostgresIdentityAuthority {
     /// connections. Every connection uses peer-verified TLS and explicitly
     /// assumes the least-privilege capability role.
     ///
-    /// Pool size is capped to prevent connection amplification. Failed
-    /// connections are marked unhealthy and requests fail closed; this
-    /// adapter does not silently reconnect or replay work.
+    /// Each session receives a 4.5-second PostgreSQL statement_timeout, shorter
+    /// than the five-second client deadline, so the server cancels a statement
+    /// before the client abandons its query future. Pool size is capped to
+    /// prevent connection amplification. Failed connections are marked
+    /// unhealthy and requests fail closed; this adapter does not silently
+    /// reconnect or replay work.
     pub async fn connect_pool(
         config: &mut Config,
         pool_size: usize,
@@ -85,7 +91,9 @@ impl PostgresIdentityAuthority {
                 let _ = health_tx.send(false);
             });
             client
-                .batch_execute("SET ROLE snarg_identity_broker")
+                .batch_execute(
+                    "SET ROLE snarg_identity_broker; SET statement_timeout = '4500ms'",
+                )
                 .await
                 .map_err(PostgresAuthorityConnectError::Connection)?;
             clients.push(Mutex::new(client));
@@ -226,7 +234,7 @@ impl IdentityAuthority for PostgresIdentityAuthority {
     ) -> Result<Option<FederatedPrincipal>, AuthorityError> {
         let client = self.acquire_client().await?;
         let row = tokio::time::timeout(
-            Duration::from_secs(5),
+            CLIENT_QUERY_DEADLINE,
             client.query_one(
                 "SELECT snarg_identity.resolve_federated_principal($1, $2)",
                 &[&issuer, &subject],
@@ -285,7 +293,7 @@ impl IdentityAuthority for PostgresIdentityAuthority {
     ) -> Result<Option<AuthorizationSnapshot>, AuthorityError> {
         let client = self.acquire_client().await?;
         let row = tokio::time::timeout(
-            Duration::from_secs(5),
+            CLIENT_QUERY_DEADLINE,
             client.query_one(
                 "SELECT snarg_identity.get_authorization_snapshot($1::text::uuid, $2::text::uuid)",
                 &[&tenant_id, &principal_id],
