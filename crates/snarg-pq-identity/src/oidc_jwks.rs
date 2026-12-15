@@ -127,11 +127,9 @@ impl OidcJwksVerifier {
         if header.alg != Algorithm::RS256 {
             return Err(OidcVerificationError::UnsupportedAlgorithm);
         }
-        let kid = header
-            .kid
-            .as_deref()
-            .filter(|v| !v.is_empty())
-            .ok_or(OidcVerificationError::MissingKeyId)?;
+        if header.kid.as_deref().is_none_or(str::is_empty) {
+            return Err(OidcVerificationError::MissingKeyId);
+        }
 
         let mut response = self
             .client
