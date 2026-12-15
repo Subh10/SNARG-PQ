@@ -25,7 +25,7 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 9. `0009_agent_model_policy_registry.sql` — tenant-scoped model-policy identities, immutable revisions, agent bindings, append-only audit, and row-level security. It does not enable runtime policy enforcement or backfill legacy policy IDs.
 10. `0010_workload_certificate_identity_immutable.sql` — database-enforced immutability of certificate identity, issuer/workload parent references, SAN, fingerprint, serial and certificate validity bounds. Operational registration windows remain lifecycle-mutable. Certificate rotation must create a new row.
 11. `0011_orchestration_audit_persistence.sql` — tenant-scoped workflow-version audit streams, database-assigned per-stream sequence numbers, serialized append transactions, idempotency keys, monotonic timestamps, RLS and immutable event rows.
-12. `0012_connector_dispatch_idempotency_revocation.sql` — tenant-scoped dispatch-intent persistence, digest-bound idempotent replay, step-scoped revocation fences, and serialized dispatch/revocation transactions.
+12. `0012_connector_dispatch_idempotency_revocation.sql` — tenant-scoped dispatch-intent persistence, digest-bound idempotent replay, step-scoped revocation fences, and serialized dispatch/revocation transactions.\n13. `0013_durable_connector_approvals.sql` — durable tenant-scoped approval requests and terminal decisions, self-approval prevention, and an approval-verifying dispatch-intent entry point.
 
 The executable contract scripts are `../tests/postgresql_migration_smoke.sh`, `../tests/postgresql_verifier_profile_allocation.sh`, `../tests/postgresql_model_policy_smoke.sh`, and `../tests/postgresql_certificate_identity_contract.sh`. The CI workflow is `../../../../.github/workflows/ci.yml`.
 
@@ -98,3 +98,25 @@ persist or authenticate approvals, load credentials, invoke connectors, or
 atomically couple an external side effect to the intent. An external executor
 must re-check state immediately before side effects and use an outbox/lease
 protocol for crash recovery.
+
+
+## Durable connector approval contract
+
+Migration 0013 persists one approval request per tenant/workflow-version/step.
+Request creation is idempotent; a request can receive one terminal approved or
+rejected decision. Decisions are bound to the exact approver, reason and
+idempotency key, and requester self-approval is rejected. The
+`record_approved_connector_dispatch_intent(...)` function verifies the exact
+approved tuple before delegating to the existing dispatch-intent/revocation
+fence. Runtime roles should receive EXECUTE on the request, decision and
+approved-dispatch functions, plus SELECT as required; do not grant direct
+writes to the approval table.
+
+The database stores actor identifiers supplied by the application; it does
+not authenticate humans, prove separation-of-duties identity, validate the
+workflow definition, or independently verify that the approver was authorized
+by an enterprise identity provider. This remains metadata and intent
+persistence only: it does not invoke connectors or atomically couple an
+external side effect. Approval state is terminal in this initial contract;
+changing a decision requires a new workflow version/request. Revocation remains
+the separate one-way dispatch fence from migration 0012.

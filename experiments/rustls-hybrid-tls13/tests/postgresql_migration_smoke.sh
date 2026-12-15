@@ -31,6 +31,8 @@ ORCHESTRATION_AUDIT_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migra
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$ORCHESTRATION_AUDIT_MIGRATION"
 DISPATCH_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0012_connector_dispatch_idempotency_revocation.sql"
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$DISPATCH_MIGRATION"
+APPROVAL_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0013_durable_connector_approvals.sql"
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$APPROVAL_MIGRATION"
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO aegis_authority.agents (
@@ -799,3 +801,137 @@ SELECT
 SQL
 
 echo "Durable tenant-scoped connector dispatch idempotency and revocation checks passed."
+
+
+# Durable human approvals: request idempotency, terminal decisions, self-approval
+# prevention, tenant isolation, and approval-gated dispatch-intent creation.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+GRANT SELECT ON aegis_authority.connector_approval_requests TO aegis_tenant_test;
+GRANT EXECUTE ON FUNCTION aegis_authority.create_connector_approval_request(text, text, text, text, text, text) TO aegis_tenant_test;
+GRANT EXECUTE ON FUNCTION aegis_authority.record_connector_approval_decision(text, text, text, text, text, text, text, text) TO aegis_tenant_test;
+GRANT EXECUTE ON FUNCTION aegis_authority.record_approved_connector_dispatch_intent(text, text, text, text, text, text, text, text, text, bytea) TO aegis_tenant_test;
+SQL
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx created
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.create_connector_approval_request(
+ 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
+ 'human:requester-a', 'approval-request-key-1'
+);
+COMMIT;
+SQL
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx replayed
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.create_connector_approval_request(
+ 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
+ 'human:requester-a', 'approval-request-key-1'
+);
+COMMIT;
+SQL
+
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.record_connector_approval_decision(
+ 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
+ 'human:requester-a', 'approved', 'self approval attempt', 'approval-decision-self'
+);
+COMMIT;
+SQL
+then
+  echo "ERROR: connector approval accepted requester self-approval" >&2
+  exit 1
+fi
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx recorded
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.record_connector_approval_decision(
+ 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
+ 'human:reviewer-a', 'approved', 'Reviewed and approved exact step.', 'approval-decision-key-1'
+);
+COMMIT;
+SQL
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx replayed
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.record_connector_approval_decision(
+ 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
+ 'human:reviewer-a', 'approved', 'Reviewed and approved exact step.', 'approval-decision-key-1'
+);
+COMMIT;
+SQL
+
+# An approved, exact-step record is required before a dispatch intent can be created.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx created
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.record_approved_connector_dispatch_intent(
+ 'tenant-a', 'approved-dispatch-exec-1', 'workflow-approval-a', '1.0.0',
+ 'step-approve', 'ticket_draft', 'human:reviewer-a', 'approval-decision-key-1',
+ 'approved-dispatch-key-1', decode(repeat('12', 32), 'hex')
+);
+COMMIT;
+SQL
+
+# A different approver or approval idempotency key cannot borrow the approval.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.record_approved_connector_dispatch_intent(
+ 'tenant-a', 'forged-approved-dispatch', 'workflow-approval-a', '1.0.0',
+ 'step-approve', 'ticket_draft', 'human:other-reviewer', 'approval-decision-key-1',
+ 'forged-dispatch-key', decode(repeat('34', 32), 'hex')
+);
+COMMIT;
+SQL
+then
+  echo "ERROR: dispatch accepted mismatched approver identity" >&2
+  exit 1
+fi
+
+# A tenant-B session cannot read tenant-A approval metadata or decide its request.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-b';
+SELECT count(*) FROM aegis_authority.connector_approval_requests
+ WHERE workflow_id = 'workflow-approval-a';
+ROLLBACK;
+SQL
+
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-b';
+SELECT aegis_authority.record_connector_approval_decision(
+ 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
+ 'human:reviewer-b', 'approved', 'cross tenant attempt', 'cross-tenant-approval'
+);
+COMMIT;
+SQL
+then
+  echo "ERROR: approval decision accepted mismatched tenant context" >&2
+  exit 1
+fi
+
+# Runtime roles cannot write approval rows directly.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 'f|f|f'
+SELECT
+ has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_approval_requests', 'INSERT'),
+ has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_approval_requests', 'UPDATE'),
+ has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_approval_requests', 'DELETE');
+SQL
+
+echo "Durable connector approval and approval-gated dispatch checks passed."
