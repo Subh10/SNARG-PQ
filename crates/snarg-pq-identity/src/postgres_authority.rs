@@ -175,7 +175,7 @@ impl IdentityAuthority for PostgresIdentityAuthority {
         issuer: &str,
         subject: &str,
     ) -> Result<Option<FederatedPrincipal>, AuthorityError> {
-        let mut client = self.client.lock().await;
+        let client = self.client.lock().await;
         let row = client
             .query_one(
                 "SELECT snarg_identity.resolve_federated_principal($1, $2)",
@@ -231,10 +231,7 @@ impl IdentityAuthority for PostgresIdentityAuthority {
         tenant_id: &str,
         principal_id: &str,
     ) -> Result<Option<AuthorizationSnapshot>, AuthorityError> {
-        let mut client = self
-            .client
-            .lock()
-            .map_err(|_| AuthorityError::Unavailable)?;
+        let client = self.client.lock().await;
         let row = client
             .query_one(
                 "SELECT snarg_identity.get_authorization_snapshot($1::uuid, $2::uuid)",
