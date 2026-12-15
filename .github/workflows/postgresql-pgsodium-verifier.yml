@@ -88,6 +88,15 @@ jobs:
         run: |
           # This disposable runner uses trust only on loopback so the test isolates
           # transaction-pooling identity semantics, not password-auth configuration.
+          # Ubuntu's package may auto-start its system PgBouncer service. Stop it
+          # so the explicitly configured disposable instance owns the test port.
+          sudo systemctl stop pgbouncer.service || true
+          sudo pkill -x pgbouncer || true
+          if ss -ltnH 'sport = :6432' | grep -q .; then
+            echo "Port 6432 is still occupied; refusing to test an unknown PgBouncer instance."
+            ss -ltnp 'sport = :6432' || true
+            exit 1
+          fi
           sudo sed -i '/^host[[:space:]]\+all[[:space:]]\+all[[:space:]]\+127\.0\.0\.1\/32/s/scram-sha-256/trust/' /etc/postgresql/16/main/pg_hba.conf
           sudo pg_ctlcluster 16 main reload
           sudo -u postgres tee /tmp/pgbouncer.ini >/dev/null <<'EOF'
