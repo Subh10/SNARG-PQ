@@ -29,8 +29,8 @@ async fn async_adapter_uses_restricted_tls_broker_and_read_functions() {
 
     let snapshot = authority
         .authorization_snapshot(
-            "20000000-0000-4000-8000-000000000001",
-            "40000000-0000-4000-8000-000000000001",
+            "ffffffff-ffff-4fff-8fff-ffffffffffff",
+            "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
         )
         .await
         .expect("restricted broker can call authorization snapshot");
