@@ -6,7 +6,8 @@
 //! additionally configure a private CA when the database uses a private PKI.
 
 use std::collections::BTreeSet;
-use tokio::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tokio::sync::{watch, Mutex};
 
 use chrono::{DateTime, FixedOffset};
 use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
@@ -25,7 +26,9 @@ use crate::{MembershipState, PrincipalKind, PrincipalState, TenantState};
 /// A database-backed identity authority using the least-privilege
 /// `snarg_identity_broker` capability role.
 pub struct PostgresIdentityAuthority {
-    client: Mutex<Client>,
+    clients: Vec<Mutex<Client>>,
+    health: Vec<watch::Receiver<bool>>,
+    next_client: AtomicUsize,
 }
 
 #[derive(Debug)]
@@ -41,33 +44,56 @@ impl PostgresIdentityAuthority {
     /// `snarg_identity_broker`. Do not use a superuser, table owner, or
     /// BYPASSRLS role. Configure a private trust root on the host when needed.
     pub async fn connect(config: &mut Config) -> Result<Self, PostgresAuthorityConnectError> {
-        // Do not permit tokio-postgres' default `prefer` mode to fall back to
-        // plaintext if the server refuses TLS.
-        config.ssl_mode(SslMode::Require);
-        let mut builder = SslConnector::builder(SslMethod::tls_client())
-            .map_err(|_| PostgresAuthorityConnectError::TlsConfiguration)?;
-        builder
-            .set_default_verify_paths()
-            .map_err(|_| PostgresAuthorityConnectError::TlsConfiguration)?;
-        builder.set_verify(SslVerifyMode::PEER);
-        let tls = MakeTlsConnector::new(builder.build());
-        let (client, connection) = config
-            .connect(tls)
-            .await
-            .map_err(PostgresAuthorityConnectError::Connection)?;
-        tokio::spawn(async move {
-            let _ = connection.await;
-        });
-        // Migration 0015 makes this capability role NOINHERIT. Explicitly
-        // assume it on this dedicated connection; fail closed if the broker
-        // LOGIN has not been granted membership.
-        client
-            .batch_execute("SET ROLE snarg_identity_broker")
-            .await
-            .map_err(PostgresAuthorityConnectError::Connection)?;
-        Ok(Self {
-            client: Mutex::new(client),
-        })
+        Self::connect_pool(config, 1).await
+    }
+
+    /// Establish a bounded pool of independently authenticated broker
+    /// connections. Every connection uses peer-verified TLS and explicitly
+    /// assumes the least-privilege capability role.
+    ///
+    /// Pool size is capped to prevent connection amplification. Failed
+    /// connections are marked unhealthy and requests fail closed; this
+    /// adapter does not silently reconnect or replay work.
+    pub async fn connect_pool(
+        config: &mut Config,
+        pool_size: usize,
+    ) -> Result<Self, PostgresAuthorityConnectError> {
+        const MAX_POOL_SIZE: usize = 32;
+        if pool_size == 0 || pool_size > MAX_POOL_SIZE {
+            return Err(PostgresAuthorityConnectError::TlsConfiguration);
+        }
+        let mut clients = Vec::with_capacity(pool_size);
+        let mut health = Vec::with_capacity(pool_size);
+        for _ in 0..pool_size {
+            let mut connection_config = config.clone();
+            connection_config.ssl_mode(SslMode::Require);
+            let mut builder = SslConnector::builder(SslMethod::tls_client())
+                .map_err(|_| PostgresAuthorityConnectError::TlsConfiguration)?;
+            builder.set_default_verify_paths()
+                .map_err(|_| PostgresAuthorityConnectError::TlsConfiguration)?;
+            builder.set_verify(SslVerifyMode::PEER);
+            let tls = MakeTlsConnector::new(builder.build());
+            let (client, connection) = connection_config.connect(tls).await
+                .map_err(PostgresAuthorityConnectError::Connection)?;
+            let (health_tx, health_rx) = watch::channel(true);
+            tokio::spawn(async move {
+                let _ = connection.await;
+                let _ = health_tx.send(false);
+            });
+            client.batch_execute("SET ROLE snarg_identity_broker").await
+                .map_err(PostgresAuthorityConnectError::Connection)?;
+            clients.push(Mutex::new(client));
+            health.push(health_rx);
+        }
+        Ok(Self { clients, health, next_client: AtomicUsize::new(0) })
+    }
+
+    async fn acquire_client(&self) -> Result<tokio::sync::MutexGuard<'_, Client>, AuthorityError> {
+        let index = self.next_client.fetch_add(1, Ordering::Relaxed) % self.clients.len();
+        if !*self.health[index].borrow() {
+            return Err(AuthorityError::Unavailable);
+        }
+        Ok(self.clients[index].lock().await)
     }
 }
 
@@ -178,7 +204,7 @@ impl IdentityAuthority for PostgresIdentityAuthority {
         issuer: &str,
         subject: &str,
     ) -> Result<Option<FederatedPrincipal>, AuthorityError> {
-        let client = self.client.lock().await;
+        let client = self.acquire_client().await?;
         let row = client
             .query_one(
                 "SELECT snarg_identity.resolve_federated_principal($1, $2)",
