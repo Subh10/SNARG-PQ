@@ -369,7 +369,7 @@ mod tests {
                 1_700_000_100,
                 jwks.as_bytes()
             ),
-            Err(OidcVerificationError::SignatureOrRegisteredClaimInvalid)
+            Err(OidcVerificationError::Claims(FederationError::TokenExpired))
         ));
     }
 
