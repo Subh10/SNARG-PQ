@@ -30,6 +30,9 @@ SQL
 ORCHESTRATION_AUDIT_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0011_orchestration_audit_persistence.sql"
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$ORCHESTRATION_AUDIT_MIGRATION"
 
+APPROVAL_PERSISTENCE_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0012_orchestration_approval_persistence.sql"
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$APPROVAL_PERSISTENCE_MIGRATION"
+
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO aegis_authority.agents (
     tenant_id, agent_id, display_name, purpose, owner_subject_id,
@@ -673,3 +676,118 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align --command="
 " | grep -qx t
 
 echo "Durable tenant-scoped orchestration audit persistence checks passed."
+
+
+# Durable approval lifecycle: one request per exact workflow step, terminal
+# human decision, no self-approval, and atomic approval/audit persistence.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+GRANT SELECT ON aegis_authority.orchestration_approval_requests TO aegis_tenant_test;
+GRANT SELECT ON aegis_authority.orchestration_approval_decisions TO aegis_tenant_test;
+GRANT EXECUTE ON FUNCTION aegis_authority.request_orchestration_approval(uuid, text, text, text, text, text, text) TO aegis_tenant_test;
+GRANT EXECUTE ON FUNCTION aegis_authority.decide_orchestration_approval(uuid, text, text, text, text, text, text, text, text) TO aegis_tenant_test;
+SQL
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.request_orchestration_approval(
+ '20000000-0000-4000-8000-000000000001', 'tenant-a', 'workflow-approval-a', '1.0.0',
+ 'step-1', 'human:requester-a', 'approval-request-key-001'
+);
+SELECT aegis_authority.decide_orchestration_approval(
+ '20000000-0000-4000-8000-000000000002', 'tenant-a', 'workflow-approval-a', '1.0.0',
+ 'step-1', 'human:reviewer-a', 'approved', 'Reviewed and approved exact step.',
+ 'approval-decision-key-001'
+);
+COMMIT;
+SQL
+
+# A requester cannot approve their own request.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.request_orchestration_approval(
+ '20000000-0000-4000-8000-000000000003', 'tenant-a', 'workflow-approval-self', '1.0.0',
+ 'step-self', 'human:requester-self', 'approval-request-key-self'
+);
+COMMIT;
+SQL
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.decide_orchestration_approval(
+ '20000000-0000-4000-8000-000000000004', 'tenant-a', 'workflow-approval-self', '1.0.0',
+ 'step-self', 'human:requester-self', 'approved', 'Self approval must fail.',
+ 'approval-decision-key-self'
+);
+COMMIT;
+SQL
+then
+  echo "ERROR: orchestration approval self-approval unexpectedly succeeded" >&2
+  exit 1
+fi
+
+# A second terminal decision for the same request must fail.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.decide_orchestration_approval(
+ '20000000-0000-4000-8000-000000000005', 'tenant-a', 'workflow-approval-a', '1.0.0',
+ 'step-1', 'human:reviewer-b', 'rejected', 'Conflicting second decision.',
+ 'approval-decision-key-002'
+);
+COMMIT;
+SQL
+then
+  echo "ERROR: already-decided orchestration approval unexpectedly changed" >&2
+  exit 1
+fi
+
+# Decision metadata and its audit event commit together; tenant RLS hides them.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx t
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT
+  (SELECT status = 'approved' FROM aegis_authority.orchestration_approval_requests
+    WHERE workflow_id = 'workflow-approval-a' AND step_id = 'step-1')
+  AND
+  (SELECT decision = 'approved' AND actor_id = 'human:reviewer-a'
+     FROM aegis_authority.orchestration_approval_decisions
+    WHERE workflow_id = 'workflow-approval-a' AND step_id = 'step-1')
+  AND
+  (SELECT count(*) = 2 FROM aegis_authority.orchestration_audit_events
+    WHERE workflow_id = 'workflow-approval-a');
+ROLLBACK;
+SQL
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-b';
+SELECT count(*) FROM aegis_authority.orchestration_approval_decisions
+ WHERE workflow_id = 'workflow-approval-a';
+ROLLBACK;
+SQL
+
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ UPDATE aegis_authority.orchestration_approval_decisions
+ SET reason = 'tampered'
+ WHERE workflow_id = 'workflow-approval-a' AND step_id = 'step-1';
+"; then
+  echo "ERROR: orchestration approval decision UPDATE unexpectedly succeeded" >&2
+  exit 1
+fi
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ DELETE FROM aegis_authority.orchestration_approval_decisions
+ WHERE workflow_id = 'workflow-approval-a' AND step_id = 'step-1';
+"; then
+  echo "ERROR: orchestration approval decision DELETE unexpectedly succeeded" >&2
+  exit 1
+fi
+
+echo "Durable tenant-scoped orchestration approval lifecycle checks passed."
