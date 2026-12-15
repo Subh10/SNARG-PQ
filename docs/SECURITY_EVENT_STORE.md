@@ -1,6 +1,6 @@
 # Tenant-Isolated Security Event Store
 
-**Migration:** `0013_tenant_isolated_security_event_store.sql`
+**Migration:** `0015_tenant_isolated_security_event_store.sql` (reserved after the platform's orchestration migrations 0013–0014)
 
 ## Data model
 
@@ -22,6 +22,6 @@ All writes must use a verified `TenantSession`; never create tenant context from
 
 ## Deployment and limits
 
-Apply migrations 0011, 0012 and 0013 in order. Runtime PostgreSQL credentials must remain least-privilege, non-owner and without BYPASSRLS. The service must authenticate connector sources, assign ingestion timestamps itself, sanitize event attributes, canonicalize and hash evidence bytes before persistence, and store raw evidence in separately protected storage.
+In the integrated migration stream, apply migrations 0011–0015 in order; 0013–0014 are the orchestration approval/outbox migrations, and this event-store migration is 0015. Runtime PostgreSQL credentials must remain least-privilege, non-owner and without BYPASSRLS. The service must authenticate connector sources, assign ingestion timestamps itself, sanitize event attributes, canonicalize and hash evidence bytes before persistence, and store raw evidence in separately protected storage.
 
 This increment does not provide connector integrations, raw evidence storage, evidence signature verification, WORM retention, ingestion HTTP APIs, search endpoints, SOC workflows, or model training. It provides tenant-isolated relational persistence primitives only.
