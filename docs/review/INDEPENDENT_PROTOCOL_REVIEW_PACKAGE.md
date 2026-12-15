@@ -109,7 +109,7 @@ Do not mark a gate complete merely because a review request was sent or a review
 ## 8. Repository entry points
 
 - Repository: https://github.com/Subh10/SNARG-PQ
-- Consolidated threat model: https://github.com/Subh10/Subh10-aegis-pq/blob/main/docs/protocol/API_THREAT_MODEL_AND_REVIEW_CHECKLIST.md
-- Protocol design requirements: https://github.com/Subh10/Subh10-aegis-pq/blob/main/docs/protocol/PROTOCOL_V1_DESIGN_REQUIREMENTS.md
+- Consolidated threat model: https://github.com/Subh10/SNARG-PQ/blob/main/docs/protocol/API_THREAT_MODEL_AND_REVIEW_CHECKLIST.md
+- Protocol design requirements: https://github.com/Subh10/SNARG-PQ/blob/main/docs/protocol/PROTOCOL_V1_DESIGN_REQUIREMENTS.md
 
 This package is an invitation to challenge the design. A recommendation to adopt an existing protocol, substantially narrow the scope, or stop the proposed construction is an acceptable and valuable review outcome.
