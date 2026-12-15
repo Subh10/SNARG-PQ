@@ -110,13 +110,18 @@ BEGIN
 
     IF jsonb_typeof(v_claims) <> 'object'
        OR (SELECT count(*) FROM jsonb_object_keys(v_claims)) <> 12
+       OR EXISTS (
+           SELECT 1
+             FROM jsonb_each(v_claims) AS claim(name, value)
+            WHERE jsonb_typeof(claim.value) <> 'string'
+       )
        OR v_claims->>'version' <> '1'
        OR v_claims->>'audience' <> 'snarg-pq-postgresql'
-       OR coalesce(v_claims->>'tenant_id', '') = ''
-       OR coalesce(v_claims->>'subject_id', '') = ''
+       OR length(coalesce(v_claims->>'tenant_id', '')) NOT BETWEEN 1 AND 128
+       OR length(coalesce(v_claims->>'subject_id', '')) NOT BETWEEN 1 AND 256
        OR coalesce(v_claims->>'actor_type', '') NOT IN ('human', 'service', 'worker')
-       OR coalesce(v_claims->>'issuer', '') = ''
-       OR coalesce(v_claims->>'key_id', '') = '' THEN
+       OR length(coalesce(v_claims->>'issuer', '')) NOT BETWEEN 1 AND 128
+       OR length(coalesce(v_claims->>'key_id', '')) NOT BETWEEN 1 AND 64 THEN
         RETURN false;
     END IF;
 
