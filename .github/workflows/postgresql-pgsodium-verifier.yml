@@ -90,5 +90,10 @@ jobs:
 
       - name: Run two-principal transaction-bound tenant isolation smoke
         run: |
+          # The workspace is runner-owned and may not be traversable by postgres.
+          # Copy the test into a neutral temporary directory before peer-auth execution.
+          install -m 0644 \
+            experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.py \
+            /tmp/transaction_bound_tenant_identity_poc.py
           sudo -u postgres /tmp/snarg-poc-venv/bin/python \
-            experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.py
+            /tmp/transaction_bound_tenant_identity_poc.py
