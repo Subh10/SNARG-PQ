@@ -157,6 +157,17 @@ def main():
         cur_a.execute("ROLLBACK TO SAVEPOINT reject_trust_registry_read")
     cur_a.execute("RELEASE SAVEPOINT reject_trust_registry_read")
 
+    # Runtime principals must not read the challenge or verified-binding stores.
+    for table in ("challenges", "bindings"):
+        savepoint = "reject_" + table + "_read"
+        cur_a.execute("SAVEPOINT " + savepoint)
+        try:
+            cur_a.execute("SELECT * FROM snarg_identity." + table)
+            raise AssertionError("runtime role read protected " + table)
+        except psycopg2.errors.InsufficientPrivilege:
+            cur_a.execute("ROLLBACK TO SAVEPOINT " + savepoint)
+        cur_a.execute("RELEASE SAVEPOINT " + savepoint)
+
     # Runtime principals must not mutate identity authority or its state.
     protected_mutations = [
         ("INSERT INTO snarg_identity.trusted_keys(key_id,issuer,public_key) VALUES ('evil','evil',decode(repeat('00',32),'hex'))", "trust-anchor INSERT"),
