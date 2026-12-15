@@ -38,7 +38,7 @@ Provide a deliberately scoped ML-KEM-768 library boundary without implying produ
 The opt-in ml-kem-kdf feature adds HKDF-SHA-256 through the RustCrypto hkdf 0.12.4 and sha2 0.10.8 crates. It derives exactly 32 bytes of generic key material from the shared-secret wrapper.
 
 - The caller supplies the protocol salt and a non-empty protocol context.
-- A fixed AEGIS-PQ / ML-KEM-768 / HKDF-SHA-256 versioned domain separator is prepended to the context.
+- A fixed legacy / ML-KEM-768 / HKDF-SHA-256 versioned domain separator is prepended to the context.
 - Caller context is bounded to 1,024 bytes.
 - The derived key is held in a zeroizing, non-Copy, non-Clone wrapper and exposed only through scoped borrowing.
 - CI tests the opt-in feature on stable and Rust 1.87, including Clippy on stable.
