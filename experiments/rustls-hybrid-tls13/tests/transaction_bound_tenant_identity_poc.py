@@ -49,7 +49,7 @@ def make_assertion(cur, challenge, tenant, *, issued_at=None, expires_at=None, a
              'issued_at',%s,'expires_at',%s,'backend_pid',%s,
              'transaction_id',%s,'nonce',%s
            )::text""",
-        (tenant, f"ci-user-{tenant}", audience, str(issued_at), str(expires_at),
+        (audience, tenant, f"ci-user-{tenant}", str(issued_at), str(expires_at),
          str(pid), str(xid), nonce),
     )
     return cur.fetchone()[0].encode("utf-8")
