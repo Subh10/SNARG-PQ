@@ -157,10 +157,7 @@ impl OidcJwksVerifier {
                 &jwk.common.public_key_use,
                 None | Some(PublicKeyUse::Signature)
             )
-            || !matches!(
-                &jwk.common.key_algorithm,
-                None | Some(KeyAlgorithm::RS256)
-            )
+            || !matches!(&jwk.common.key_algorithm, None | Some(KeyAlgorithm::RS256))
         {
             return Err(OidcVerificationError::InvalidJwks);
         }
