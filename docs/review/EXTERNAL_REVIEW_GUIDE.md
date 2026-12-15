@@ -1,8 +1,8 @@
-# AEGIS-PQ Discover — external technical review guide
+# SNARG-PQ Discover — external technical review guide
 
 ## Purpose
 
-This guide is for an independent Rust, cryptography, or application-security engineer reviewing the current AEGIS-PQ Discover source-reference scanner. The goal is to identify correctness gaps, unsafe assumptions, and missing adversarial tests—not to endorse the product or certify cryptographic security.
+This guide is for an independent Rust, cryptography, or application-security engineer reviewing the current SNARG-PQ Discover source-reference scanner. The goal is to identify correctness gaps, unsafe assumptions, and missing adversarial tests—not to endorse the product or certify cryptographic security.
 
 ## Review scope
 
@@ -32,7 +32,7 @@ The count changed from the earlier 47-positive report after review found that on
 
 Reproduction and full per-file output:
 
-- [PR #14 source benchmark workflow run](https://github.com/Subh10/Subh10-aegis-pq/actions/runs/48069322371)
+- [PR #14 source benchmark workflow run](https://github.com/Subh10/SNARG-PQ/actions/runs/48069322371)
 - [Current benchmark artifact](https://github.com/Subh10/Subh10-aegis-pq/actions/runs/48069322371/artifacts/16171382038)
 - [Pinned corpus manifest](../benchmarks/source-scanner/manifest.json)
 
