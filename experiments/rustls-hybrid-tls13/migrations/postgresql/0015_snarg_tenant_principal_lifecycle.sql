@@ -308,7 +308,7 @@ CREATE FUNCTION snarg_identity.transition_tenant(
 ) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, snarg_identity
-AS $
+AS $tenant_transition$
 DECLARE v_row snarg_identity.tenants%ROWTYPE; v_version bigint;
 BEGIN
  SELECT * INTO v_row FROM snarg_identity.tenants WHERE tenant_id=p_tenant_id FOR UPDATE;
@@ -329,7 +329,7 @@ BEGIN
    jsonb_build_object('from',v_row.state,'to',p_new_state,'old_version',v_row.version,'new_version',v_version));
  RETURN v_version;
 END;
-$;
+$tenant_transition$;
 
 CREATE FUNCTION snarg_identity.transition_principal(
  p_principal_id uuid,p_expected_version bigint,p_new_state text,
@@ -337,7 +337,7 @@ CREATE FUNCTION snarg_identity.transition_principal(
 ) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, snarg_identity
-AS $
+AS $principal_transition$
 DECLARE v_row snarg_identity.principals%ROWTYPE; v_version bigint;
 BEGIN
  SELECT * INTO v_row FROM snarg_identity.principals WHERE principal_id=p_principal_id FOR UPDATE;
@@ -358,7 +358,7 @@ BEGIN
    jsonb_build_object('from',v_row.state,'to',p_new_state,'old_version',v_row.version,'new_version',v_version));
  RETURN v_version;
 END;
-$;
+$principal_transition$;
 
 RESET ROLE;
 
