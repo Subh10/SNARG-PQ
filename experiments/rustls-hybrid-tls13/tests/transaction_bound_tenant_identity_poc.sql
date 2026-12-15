@@ -13,6 +13,9 @@ BEGIN;
 CREATE ROLE snarg_identity_owner NOLOGIN NOSUPERUSER NOBYPASSRLS;
 CREATE SCHEMA snarg_identity AUTHORIZATION snarg_identity_owner;
 REVOKE ALL ON SCHEMA snarg_identity FROM PUBLIC;
+GRANT USAGE ON SCHEMA pgsodium TO snarg_identity_owner;
+GRANT EXECUTE ON FUNCTION pgsodium.randombytes_buf(integer) TO snarg_identity_owner;
+GRANT EXECUTE ON FUNCTION pgsodium.crypto_sign_verify_detached(bytea, bytea, bytea) TO snarg_identity_owner;
 
 CREATE TABLE snarg_identity.trusted_keys (
     key_id text PRIMARY KEY CHECK (length(key_id) BETWEEN 1 AND 64),
@@ -212,6 +215,7 @@ CREATE ROLE snarg_runtime_b LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT 
 GRANT USAGE ON SCHEMA snarg_identity TO snarg_runtime_a, snarg_runtime_b;
 GRANT EXECUTE ON FUNCTION snarg_identity.issue_challenge() TO snarg_runtime_a, snarg_runtime_b;
 GRANT EXECUTE ON FUNCTION snarg_identity.verify_assertion(bytea, bytea) TO snarg_runtime_a, snarg_runtime_b;
+GRANT EXECUTE ON FUNCTION snarg_identity.current_tenant_id() TO snarg_runtime_a, snarg_runtime_b;
 GRANT SELECT, INSERT, UPDATE, DELETE ON snarg_identity.tenant_records TO snarg_runtime_a, snarg_runtime_b;
 
 -- Never grant runtime roles access to trusted_keys, challenges or bindings.
