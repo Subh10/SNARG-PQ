@@ -1,0 +1,293 @@
+//! PostgreSQL-backed implementation of the identity authority boundary.
+//!
+//! The adapter calls only the narrow SECURITY DEFINER read functions installed
+//! by migration 0015. It never reads tables directly or trusts tenant GUCs.
+//! Connections are established here with peer-verified TLS; callers should
+//! additionally configure a private CA when the database uses a private PKI.
+
+use std::collections::BTreeSet;
+
+use chrono::{DateTime, FixedOffset};
+use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
+use postgres::{Client, Config, Error as PostgresError};
+use postgres_openssl::MakeTlsConnector;
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::broker::{
+    AuthorityError, AuthorityRole, AuthorizationSnapshot, FederatedPrincipal, IdentityAuthority,
+};
+use crate::{MembershipState, PrincipalKind, PrincipalState, TenantState};
+
+/// A database-backed identity authority using the least-privilege
+/// `snarg_identity_lifecycle` capability role.
+pub struct PostgresIdentityAuthority {
+    client: Client,
+}
+
+#[derive(Debug)]
+pub enum PostgresAuthorityConnectError {
+    TlsConfiguration,
+    Connection(PostgresError),
+}
+
+impl PostgresIdentityAuthority {
+    /// Connect using TLS with certificate-chain and hostname verification.
+    ///
+    /// The supplied Config must identify the broker LOGIN that is a member of
+    /// `snarg_identity_lifecycle`. Do not use a superuser, table owner, or
+    /// BYPASSRLS role. Configure a private trust root on the host when needed.
+    pub fn connect(config: &mut Config) -> Result<Self, PostgresAuthorityConnectError> {
+        let mut builder = SslConnector::builder(SslMethod::tls_client())
+            .map_err(|_| PostgresAuthorityConnectError::TlsConfiguration)?;
+        builder.set_default_verify_paths()
+            .map_err(|_| PostgresAuthorityConnectError::TlsConfiguration)?;
+        builder.set_verify(SslVerifyMode::PEER);
+        let tls = MakeTlsConnector::new(builder.build());
+        let client = config
+            .connect(tls)
+            .map_err(PostgresAuthorityConnectError::Connection)?;
+        Ok(Self { client })
+    }
+
+    /// Construct from an already-established client. The caller is responsible
+    /// for ensuring that this client used peer-verified TLS and the restricted
+    /// broker LOGIN described above. Prefer `connect` where possible.
+    pub fn from_verified_client(client: Client) -> Self {
+        Self { client }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrincipalRow {
+    found: bool,
+    #[serde(default)]
+    principal_id: Option<String>,
+    #[serde(default)]
+    credential_class: Option<String>,
+    #[serde(default)]
+    identity_state: Option<String>,
+    #[serde(default)]
+    principal_state: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SnapshotRow {
+    found: bool,
+    #[serde(default)]
+    tenant: Option<TenantRow>,
+    #[serde(default)]
+    principal: Option<SnapshotPrincipalRow>,
+    #[serde(default)]
+    membership: Option<MembershipRow>,
+    #[serde(default)]
+    roles: Option<Vec<RoleRow>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TenantRow {
+    id: String,
+    state: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SnapshotPrincipalRow {
+    id: String,
+    kind: String,
+    state: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MembershipRow {
+    state: String,
+    version: u64,
+    valid_from: String,
+    valid_until: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoleRow {
+    id: String,
+    state: String,
+    scope_matches: bool,
+    operations: Vec<String>,
+}
+
+fn parse_json(value: Value) -> Result<Value, AuthorityError> {
+    if !value.is_object() {
+        return Err(AuthorityError::InvalidResponse);
+    }
+    Ok(value)
+}
+
+fn parse_state<T>(value: &str, variants: &[(&str, T)]) -> Result<T, AuthorityError>
+where
+    T: Copy,
+{
+    variants
+        .iter()
+        .find_map(|(name, state)| (*name == value).then_some(*state))
+        .ok_or(AuthorityError::InvalidResponse)
+}
+
+/// Convert a PostgreSQL RFC3339 timestamp to whole seconds conservatively.
+/// A fractional valid_from is rounded up and a fractional valid_until down,
+/// so second-resolution authorization never grants early or beyond expiry.
+fn conservative_epoch_seconds(value: &str, round_up: bool) -> Result<i64, AuthorityError> {
+    let timestamp = DateTime::<FixedOffset>::parse_from_rfc3339(value)
+        .map_err(|_| AuthorityError::InvalidResponse)?;
+    let seconds = timestamp.timestamp();
+    if round_up && timestamp.timestamp_subsec_nanos() > 0 {
+        seconds.checked_add(1).ok_or(AuthorityError::InvalidResponse)
+    } else {
+        Ok(seconds)
+    }
+}
+
+impl IdentityAuthority for PostgresIdentityAuthority {
+    fn resolve_federated_principal(
+        &self,
+        issuer: &str,
+        subject: &str,
+    ) -> Result<Option<FederatedPrincipal>, AuthorityError> {
+        let row = self
+            .client
+            .query_one(
+                "SELECT snarg_identity.resolve_federated_principal($1, $2)",
+                &[&issuer, &subject],
+            )
+            .map_err(|_| AuthorityError::Unavailable)?;
+        let value: Value = row.try_get(0).map_err(|_| AuthorityError::InvalidResponse)?;
+        let row: PrincipalRow = serde_json::from_value(parse_json(value)?)
+            .map_err(|_| AuthorityError::InvalidResponse)?;
+        if !row.found {
+            return Ok(None);
+        }
+        let principal_id = row.principal_id.ok_or(AuthorityError::InvalidResponse)?;
+        let credential_class = parse_state(
+            row.credential_class.as_deref().ok_or(AuthorityError::InvalidResponse)?,
+            &[("human", PrincipalKind::Human), ("service", PrincipalKind::Service), ("worker", PrincipalKind::Worker)],
+        )?;
+        let identity_state = row.identity_state.ok_or(AuthorityError::InvalidResponse)?;
+        let principal_state = parse_state(
+            row.principal_state.as_deref().ok_or(AuthorityError::InvalidResponse)?,
+            &[("pending", PrincipalState::Pending), ("active", PrincipalState::Active), ("suspended", PrincipalState::Suspended), ("revoked", PrincipalState::Revoked)],
+        )?;
+        Ok(Some(FederatedPrincipal {
+            principal_id,
+            credential_class,
+            identity_active: identity_state == "active",
+            principal_state,
+        }))
+    }
+
+    fn authorization_snapshot(
+        &self,
+        tenant_id: &str,
+        principal_id: &str,
+    ) -> Result<Option<AuthorizationSnapshot>, AuthorityError> {
+        let row = self
+            .client
+            .query_one(
+                "SELECT snarg_identity.get_authorization_snapshot($1::uuid, $2::uuid)",
+                &[&tenant_id, &principal_id],
+            )
+            .map_err(|_| AuthorityError::Unavailable)?;
+        let value: Value = row.try_get(0).map_err(|_| AuthorityError::InvalidResponse)?;
+        let row: SnapshotRow = serde_json::from_value(parse_json(value)?)
+            .map_err(|_| AuthorityError::InvalidResponse)?;
+        if !row.found {
+            return Ok(None);
+        }
+        let tenant = row.tenant.ok_or(AuthorityError::InvalidResponse)?;
+        let principal = row.principal.ok_or(AuthorityError::InvalidResponse)?;
+        let membership = row.membership.ok_or(AuthorityError::InvalidResponse)?;
+        let roles = row.roles.ok_or(AuthorityError::InvalidResponse)?;
+        let tenant_state = parse_state(
+            &tenant.state,
+            &[("provisioning", TenantState::Provisioning), ("active", TenantState::Active), ("suspended", TenantState::Suspended), ("closed", TenantState::Closed)],
+        )?;
+        let principal_kind = parse_state(
+            &principal.kind,
+            &[("human", PrincipalKind::Human), ("service", PrincipalKind::Service), ("worker", PrincipalKind::Worker)],
+        )?;
+        let principal_state = parse_state(
+            &principal.state,
+            &[("pending", PrincipalState::Pending), ("active", PrincipalState::Active), ("suspended", PrincipalState::Suspended), ("revoked", PrincipalState::Revoked)],
+        )?;
+        let membership_state = parse_state(
+            &membership.state,
+            &[("pending", MembershipState::Pending), ("active", MembershipState::Active), ("suspended", MembershipState::Suspended), ("revoked", MembershipState::Revoked)],
+        )?;
+        let valid_from_unix = conservative_epoch_seconds(&membership.valid_from, true)?;
+        let valid_until_unix = membership
+            .valid_until
+            .as_deref()
+            .map(|value| conservative_epoch_seconds(value, false))
+            .transpose()?;
+        let roles = roles
+            .into_iter()
+            .map(|role| {
+                let state = parse_state(&role.state, &[("active", true), ("retired", false)])?;
+                if role.id.is_empty() || role.operations.iter().any(|op| op.trim().is_empty()) {
+                    return Err(AuthorityError::InvalidResponse);
+                }
+                Ok(AuthorityRole {
+                    id: role.id,
+                    active: state,
+                    scope_matches_requested_tenant: role.scope_matches,
+                    operations: role.operations.into_iter().collect::<BTreeSet<_>>(),
+                })
+            })
+            .collect::<Result<Vec<_>, AuthorityError>>()?;
+        if tenant.id != tenant_id || principal.id != principal_id || membership.version == 0 {
+            return Err(AuthorityError::InvalidResponse);
+        }
+        Ok(Some(AuthorizationSnapshot {
+            tenant_id: tenant.id,
+            tenant_state,
+            principal_id: principal.id,
+            principal_kind,
+            principal_state,
+            membership_state,
+            valid_from_unix,
+            valid_until_unix,
+            membership_version: membership.version,
+            roles,
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rounds_membership_boundaries_conservatively() {
+        assert_eq!(conservative_epoch_seconds("2026-01-01T00:00:00.000001+00:00", true).unwrap(), 1767225601);
+        assert_eq!(conservative_epoch_seconds("2026-01-01T00:00:00.000001+00:00", false).unwrap(), 1767225600);
+        assert_eq!(conservative_epoch_seconds("2026-01-01T00:00:00+00:00", true).unwrap(), 1767225600);
+    }
+
+    #[test]
+    fn rejects_invalid_timestamp() {
+        assert_eq!(
+            conservative_epoch_seconds("not-a-timestamp", true),
+            Err(AuthorityError::InvalidResponse)
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_authority_states() {
+        assert_eq!(
+            parse_state("enabled", &[("active", PrincipalState::Active)]),
+            Err(AuthorityError::InvalidResponse)
+        );
+    }
+}
