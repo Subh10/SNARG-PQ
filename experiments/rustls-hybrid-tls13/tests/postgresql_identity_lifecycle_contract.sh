@@ -160,4 +160,55 @@ fi
 audit_count="$(psql "$DATABASE_URL" --tuples-only --no-align --command="SELECT count(*) FROM snarg_identity.lifecycle_audit;")"
 test "$audit_count" -ge 8
 
+
+# The broker can read only the requested tenant/principal authorization snapshot.
+# It receives lifecycle state and explicitly assigned roles, not raw identity or audit data.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+SET ROLE snarg_identity_lifecycle;
+DO $snapshot_contract$
+DECLARE
+  v_snapshot jsonb;
+BEGIN
+  v_snapshot := snarg_identity.get_authorization_snapshot(
+    '20000000-0000-4000-8000-000000000001',
+    '40000000-0000-4000-8000-000000000001'
+  );
+  IF v_snapshot->>'found' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'expected tenant membership authorization snapshot';
+  END IF;
+  IF v_snapshot#>>'{tenant,state}' IS DISTINCT FROM 'active' THEN
+    RAISE EXCEPTION 'snapshot did not return authoritative tenant state';
+  END IF;
+  IF v_snapshot#>>'{principal,state}' IS DISTINCT FROM 'suspended' THEN
+    RAISE EXCEPTION 'snapshot did not expose suspended principal state';
+  END IF;
+  IF jsonb_array_length(v_snapshot->'roles') <> 1 THEN
+    RAISE EXCEPTION 'snapshot did not return exactly the membership-assigned role';
+  END IF;
+  IF v_snapshot#>>'{roles,0,scope_matches}' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'global role should be compatible with requested tenant';
+  END IF;
+
+  v_snapshot := snarg_identity.get_authorization_snapshot(
+    '20000000-0000-4000-8000-000000000002',
+    '40000000-0000-4000-8000-000000000001'
+  );
+  IF v_snapshot->>'found' IS DISTINCT FROM 'false' THEN
+    RAISE EXCEPTION 'cross-tenant lookup disclosed a membership';
+  END IF;
+END;
+$snapshot_contract$;
+RESET ROLE;
+SQL
+
+# The controlled read function is not executable by PUBLIC.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ SELECT snarg_identity.get_authorization_snapshot(
+  '20000000-0000-4000-8000-000000000001',
+  '40000000-0000-4000-8000-000000000001');
+"; then
+  echo "ERROR: PUBLIC can execute the authorization snapshot function" >&2
+  exit 1
+fi
+
 echo "PostgreSQL tenant/principal lifecycle contract passed"
