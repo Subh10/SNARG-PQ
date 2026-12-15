@@ -1,5 +1,5 @@
-use snarg_pq_identity::postgres_authority::PostgresIdentityAuthority;
 use snarg_pq_identity::broker::IdentityAuthority;
+use snarg_pq_identity::postgres_authority::PostgresIdentityAuthority;
 use std::str::FromStr;
 use tokio_postgres::Config;
 
@@ -22,7 +22,10 @@ async fn async_adapter_uses_restricted_tls_broker_and_read_functions() {
         )
         .await
         .expect("restricted broker can call principal resolver");
-    assert!(principal.is_none(), "unknown federated identity must not resolve");
+    assert!(
+        principal.is_none(),
+        "unknown federated identity must not resolve"
+    );
 
     let snapshot = authority
         .authorization_snapshot(
@@ -31,5 +34,8 @@ async fn async_adapter_uses_restricted_tls_broker_and_read_functions() {
         )
         .await
         .expect("restricted broker can call authorization snapshot");
-    assert!(snapshot.is_none(), "unknown tenant/principal must not authorize");
+    assert!(
+        snapshot.is_none(),
+        "unknown tenant/principal must not authorize"
+    );
 }
