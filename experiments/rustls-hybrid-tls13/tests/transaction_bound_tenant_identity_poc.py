@@ -147,13 +147,13 @@ def main():
         ("DELETE FROM snarg_identity.bindings", "binding DELETE"),
     ]
     for statement, label in protected_mutations:
-        cur_a.execute("SAVEPOINT reject_" + label.replace(" ", "_"))
+        cur_a.execute("SAVEPOINT reject_" + label.replace(" ", "_").replace("-", "_"))
         try:
             cur_a.execute(statement)
             raise AssertionError("runtime role performed protected " + label)
         except psycopg2.errors.InsufficientPrivilege:
-            cur_a.execute("ROLLBACK TO SAVEPOINT reject_" + label.replace(" ", "_"))
-        cur_a.execute("RELEASE SAVEPOINT reject_" + label.replace(" ", "_"))
+            cur_a.execute("ROLLBACK TO SAVEPOINT reject_" + label.replace(" ", "_").replace("-", "_"))
+        cur_a.execute("RELEASE SAVEPOINT reject_" + label.replace(" ", "_").replace("-", "_"))
 
     # Runtime principals must not replace privileged functions, assume the
     # NOLOGIN owner role, or create roles of their own.
@@ -164,13 +164,13 @@ def main():
         ("CREATE ROLE snarg_escalation_probe", "create database role"),
     ]
     for statement, label in privilege_escalation:
-        cur_a.execute("SAVEPOINT reject_escalation_" + label.replace(" ", "_"))
+        cur_a.execute("SAVEPOINT reject_escalation_" + label.replace(" ", "_").replace("-", "_"))
         try:
             cur_a.execute(statement)
             raise AssertionError("runtime role could " + label)
         except (psycopg2.errors.InsufficientPrivilege, psycopg2.errors.InvalidAuthorizationSpecification):
-            cur_a.execute("ROLLBACK TO SAVEPOINT reject_escalation_" + label.replace(" ", "_"))
-        cur_a.execute("RELEASE SAVEPOINT reject_escalation_" + label.replace(" ", "_"))
+            cur_a.execute("ROLLBACK TO SAVEPOINT reject_escalation_" + label.replace(" ", "_").replace("-", "_"))
+        cur_a.execute("RELEASE SAVEPOINT reject_escalation_" + label.replace(" ", "_").replace("-", "_"))
 
     cur_a.execute("SET LOCAL aegis.tenant_id = 'tenant-b'")
     cur_a.execute("SELECT tenant_id, record_id FROM snarg_identity.tenant_records")
