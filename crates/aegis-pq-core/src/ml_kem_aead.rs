@@ -185,7 +185,7 @@ mod tests {
         .expect("derive sender key");
         let receiver_key = derive_key(
             &receiver_secret,
-            b"AEGIS-PQ test salt",
+            b"SNARG-PQ test salt",
             b"test/application/v1",
         )
         .expect("derive receiver key");
