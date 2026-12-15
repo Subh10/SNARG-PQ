@@ -11,6 +11,7 @@ use std::sync::Mutex;
 use chrono::{DateTime, FixedOffset};
 use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
 use postgres::{Client, Config, Error as PostgresError};
+use postgres::config::SslMode;
 use postgres_openssl::MakeTlsConnector;
 use serde::Deserialize;
 use serde_json::Value;
@@ -46,6 +47,9 @@ impl PostgresIdentityAuthority {
             .map_err(|_| PostgresAuthorityConnectError::TlsConfiguration)?;
         builder.set_verify(SslVerifyMode::PEER);
         let tls = MakeTlsConnector::new(builder.build());
+        // `prefer` can silently fall back to plaintext when the server rejects
+        // SSL. Require TLS so the peer-verifying connector is never bypassed.
+        config.ssl_mode(SslMode::Require);
         let mut client = config
             .connect(tls)
             .map_err(PostgresAuthorityConnectError::Connection)?;
