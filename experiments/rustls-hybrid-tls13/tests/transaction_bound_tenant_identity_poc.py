@@ -12,10 +12,10 @@ ADMIN = dict(dbname=DB, user="postgres")
 PASSWORD = "snarg-poc-only"
 
 
-def connect(role):
+def connect(role, port=5432):
     return psycopg2.connect(
         dbname=DB, user=role, password=PASSWORD,
-        host="127.0.0.1", port=5432,
+        host="127.0.0.1", port=port,
     )
 
 
@@ -259,6 +259,54 @@ def main():
     assert cur_d.fetchone()[0] == 0, "tenant binding survived transaction rollback"
     d.close()
 
+    # Exercise the same protocol through a real PgBouncer transaction pool.
+    # The challenge, broker signing step, verification, and protected query all
+    # remain inside one explicit transaction so PgBouncer pins one backend.
+    pooled = connect("snarg_runtime_a", port=6432)
+    pooled.autocommit = False
+    pooled_cur = pooled.cursor()
+    pooled_cur.execute("SELECT pg_backend_pid()")
+    pinned_pid = pooled_cur.fetchone()[0]
+    pooled_cur.execute("SELECT * FROM snarg_identity.issue_challenge()")
+    pooled_challenge = pooled_cur.fetchone()
+    assert pooled_challenge[1] == pinned_pid, "PgBouncer changed backend before challenge issuance"
+    pooled_assertion = make_assertion(pooled_cur, pooled_challenge, "tenant-a")
+    pooled_signature = signing_key.sign(pooled_assertion).signature
+    pooled_cur.execute("SELECT pg_backend_pid()")
+    assert pooled_cur.fetchone()[0] == pinned_pid, "PgBouncer changed backend during broker signing"
+    pooled_cur.execute(
+        "SELECT snarg_identity.verify_assertion(%s,%s)",
+        (Binary(pooled_assertion), Binary(pooled_signature)),
+    )
+    assert pooled_cur.fetchone()[0] is True, "PgBouncer transaction-pool assertion rejected"
+    pooled_cur.execute("SELECT pg_backend_pid()")
+    assert pooled_cur.fetchone()[0] == pinned_pid, "PgBouncer changed backend during verification"
+    pooled_cur.execute("SELECT tenant_id, record_id FROM snarg_identity.tenant_records")
+    assert pooled_cur.fetchall() == [("tenant-a", "a-1")], "PgBouncer tenant-A isolation failed"
+    pooled.commit()
+
+    # After COMMIT, the logical client may receive any backend. Its next
+    # transaction must have no inherited tenant binding until a fresh proof.
+    pooled_cur = pooled.cursor()
+    pooled_cur.execute("SELECT count(*) FROM snarg_identity.tenant_records")
+    assert pooled_cur.fetchone()[0] == 0, "tenant identity leaked across pooled transactions"
+    pooled.rollback()
+
+    pooled_cur = pooled.cursor()
+    pooled_cur.execute("SELECT * FROM snarg_identity.issue_challenge()")
+    pooled_challenge_b = pooled_cur.fetchone()
+    pooled_assertion_b = make_assertion(pooled_cur, pooled_challenge_b, "tenant-b")
+    pooled_signature_b = signing_key.sign(pooled_assertion_b).signature
+    pooled_cur.execute(
+        "SELECT snarg_identity.verify_assertion(%s,%s)",
+        (Binary(pooled_assertion_b), Binary(pooled_signature_b)),
+    )
+    assert pooled_cur.fetchone()[0] is True, "PgBouncer pooled tenant switch was rejected"
+    pooled_cur.execute("SELECT tenant_id, record_id FROM snarg_identity.tenant_records")
+    assert pooled_cur.fetchall() == [("tenant-b", "b-1")], "PgBouncer pooled tenant-B isolation failed"
+    pooled.commit()
+    pooled.close()
+
     # A correctly signed but expired assertion must be rejected.
     expired = connect("snarg_runtime_a")
     expired.autocommit = False
@@ -364,7 +412,7 @@ def main():
     revoked.close()
 
 
-    print("PASS: tenant read/write isolation, protected authority tables, privilege escalation denial, legacy-GUC resistance, pooled connection switch, replay/rollback rejection, issuer/key/expiry/audience/actor/nonce validation, malformed-claim and signature rejection")
+    print("PASS: direct PostgreSQL and PgBouncer transaction-pool tenant isolation, backend pinning, cross-transaction identity cleanup, protected authority tables, privilege escalation denial, legacy-GUC resistance, replay/rollback rejection, issuer/key/expiry/audience/actor/nonce validation, malformed-claim and signature rejection")
 
 
 if __name__ == "__main__":
