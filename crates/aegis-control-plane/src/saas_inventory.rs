@@ -91,6 +91,7 @@ pub async fn upsert_application(
     observation: &ApplicationObservation,
 ) -> Result<(), InventoryError> {
     validate_observation(observation)?;
+    let tenant_id = session.context().tenant_id().to_owned();
 
     sqlx::query(
         "INSERT INTO aegis_control_plane.discovered_applications
@@ -105,7 +106,7 @@ pub async fn upsert_application(
             source_metadata = EXCLUDED.source_metadata,
             observed_at = clock_timestamp()",
     )
-    .bind(session.context().tenant_id())
+    .bind(&tenant_id)
     .bind(&observation.application_id)
     .bind(&observation.installation_id)
     .bind(&observation.external_id)
@@ -140,7 +141,7 @@ pub async fn list_applications(
          ORDER BY lower(display_name), application_id
          LIMIT $2",
     )
-    .bind(session.context().tenant_id())
+    .bind(&tenant_id)
     .bind(limit)
     .fetch_all(&mut **session.transaction())
     .await
