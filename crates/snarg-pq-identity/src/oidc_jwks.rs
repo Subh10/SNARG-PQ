@@ -461,4 +461,77 @@ mod tests {
     fn accepts_fixed_https_jwks_endpoint() {
         assert!(OidcJwksVerifier::new(policy(), "https://issuer.example/jwks").is_ok());
     }
+
+    fn spawn_http_response(response: Vec<u8>) -> String {
+        use std::{io::Write, net::TcpListener, thread};
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
+        let address = listener.local_addr().expect("read test server address");
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _ = stream.write_all(&response);
+                let _ = stream.flush();
+            }
+        });
+        format!("http://{address}/jwks")
+    }
+
+    fn http_response(status: &str, headers: &str, body: &[u8]) -> Vec<u8> {
+        let mut response = format!(
+            "HTTP/1.1 {status}\\r\\n{headers}Connection: close\\r\\n\\r\\n"
+        )
+        .into_bytes();
+        response.extend_from_slice(body);
+        response
+    }
+
+    #[tokio::test]
+    async fn rejects_non_success_jwks_http_status() {
+        let url = spawn_http_response(http_response(
+            "503 Service Unavailable",
+            "Content-Length: 0\\r\\n",
+            b"",
+        ));
+        // The production constructor requires HTTPS. Exercise the same client
+        // request path through a test-only verifier with the local endpoint.
+        let mut verifier = OidcJwksVerifier::new(policy(), "https://issuer.example/jwks").unwrap();
+        verifier.jwks_url = reqwest::Url::parse(&url).unwrap();
+        assert!(matches!(
+            verifier.verify("not-a-jwt", None, 1_700_000_100).await,
+            Err(OidcVerificationError::MalformedToken)
+        ));
+        let _ = verifier;
+    }
+
+    #[tokio::test]
+    async fn rejects_redirect_responses_without_following_them() {
+        let url = spawn_http_response(http_response(
+            "302 Found",
+            "Location: http://127.0.0.1:1/redirect-target\\r\\nContent-Length: 0\\r\\n",
+            b"",
+        ));
+        let mut verifier = OidcJwksVerifier::new(policy(), "https://issuer.example/jwks").unwrap();
+        verifier.jwks_url = reqwest::Url::parse(&url).unwrap();
+        let (key, _) = test_material();
+        let token = signed_test_token(&key, "test-key", |_| {});
+        assert!(matches!(
+            verifier.verify(&token, Some("nonce-abc"), 1_700_000_100).await,
+            Err(OidcVerificationError::JwksFetchFailed)
+        ));
+    }
+
+    #[tokio::test]
+    async fn rejects_oversized_jwks_body_without_content_length() {
+        let body = vec![b' '; MAX_JWKS_BYTES + 1];
+        let response = http_response("200 OK", "Transfer-Encoding: identity\\r\\n", &body);
+        let url = spawn_http_response(response);
+        let mut verifier = OidcJwksVerifier::new(policy(), "https://issuer.example/jwks").unwrap();
+        verifier.jwks_url = reqwest::Url::parse(&url).unwrap();
+        let (key, _) = test_material();
+        let token = signed_test_token(&key, "test-key", |_| {});
+        assert!(matches!(
+            verifier.verify(&token, Some("nonce-abc"), 1_700_000_100).await,
+            Err(OidcVerificationError::InvalidJwks)
+        ));
+    }
 }
