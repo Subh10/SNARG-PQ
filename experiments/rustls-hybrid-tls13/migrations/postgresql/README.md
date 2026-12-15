@@ -147,5 +147,8 @@ A worker may crash after an external side effect but before completion; connecto
 adapters must use downstream idempotency keys and reconcile uncertain outcomes.
 No concrete connector, payload resolver, secret loader, network client,
 distributed scheduler, alerting, or dead-letter operator workflow is included.
-The database stores worker IDs supplied by the application and does not
-authenticate workers. A database administrator can still alter this state.
+The claim function requires the worker identifier to equal PostgreSQL
+`session_user`, the authenticated database login principal. Deployments must
+use distinct authenticated database principals for worker identities; a
+shared database login collapses worker identity to that shared principal. A
+database administrator can still alter this state.
