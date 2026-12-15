@@ -91,6 +91,7 @@ pub async fn upsert_application(
     observation: &ApplicationObservation,
 ) -> Result<(), InventoryError> {
     validate_observation(observation)?;
+    let tenant_id = session.context().tenant_id().to_owned();
 
     sqlx::query(
         "INSERT INTO aegis_control_plane.discovered_applications
@@ -105,7 +106,7 @@ pub async fn upsert_application(
             source_metadata = EXCLUDED.source_metadata,
             observed_at = clock_timestamp()",
     )
-    .bind(session.context().tenant_id())
+    .bind(&tenant_id)
     .bind(&observation.application_id)
     .bind(&observation.installation_id)
     .bind(&observation.external_id)
@@ -130,6 +131,7 @@ pub async fn list_applications(
     if !(1..=500).contains(&limit) {
         return Err(InventoryError::InvalidLimit);
     }
+    let tenant_id = session.context().tenant_id().to_owned();
 
     let rows = sqlx::query(
         "SELECT application_id, installation_id, external_id, display_name,
@@ -140,7 +142,7 @@ pub async fn list_applications(
          ORDER BY lower(display_name), application_id
          LIMIT $2",
     )
-    .bind(session.context().tenant_id())
+    .bind(&tenant_id)
     .bind(limit)
     .fetch_all(&mut **session.transaction())
     .await
@@ -149,14 +151,30 @@ pub async fn list_applications(
     rows.into_iter()
         .map(|row| {
             Ok(DiscoveredApplication {
-                application_id: row.try_get("application_id").map_err(|_| InventoryError::Database)?,
-                installation_id: row.try_get("installation_id").map_err(|_| InventoryError::Database)?,
-                external_id: row.try_get("external_id").map_err(|_| InventoryError::Database)?,
-                display_name: row.try_get("display_name").map_err(|_| InventoryError::Database)?,
-                category: row.try_get("category").map_err(|_| InventoryError::Database)?,
-                owner_reference: row.try_get("owner_reference").map_err(|_| InventoryError::Database)?,
-                observed_at: row.try_get("observed_at").map_err(|_| InventoryError::Database)?,
-                source_metadata: row.try_get("source_metadata").map_err(|_| InventoryError::Database)?,
+                application_id: row
+                    .try_get("application_id")
+                    .map_err(|_| InventoryError::Database)?,
+                installation_id: row
+                    .try_get("installation_id")
+                    .map_err(|_| InventoryError::Database)?,
+                external_id: row
+                    .try_get("external_id")
+                    .map_err(|_| InventoryError::Database)?,
+                display_name: row
+                    .try_get("display_name")
+                    .map_err(|_| InventoryError::Database)?,
+                category: row
+                    .try_get("category")
+                    .map_err(|_| InventoryError::Database)?,
+                owner_reference: row
+                    .try_get("owner_reference")
+                    .map_err(|_| InventoryError::Database)?,
+                observed_at: row
+                    .try_get("observed_at")
+                    .map_err(|_| InventoryError::Database)?,
+                source_metadata: row
+                    .try_get("source_metadata")
+                    .map_err(|_| InventoryError::Database)?,
             })
         })
         .collect()
@@ -182,21 +200,30 @@ mod tests {
     fn rejects_blank_external_identifiers() {
         let mut value = observation();
         value.external_id = "  ".to_owned();
-        assert_eq!(validate_observation(&value), Err(InventoryError::InvalidIdentifier));
+        assert_eq!(
+            validate_observation(&value),
+            Err(InventoryError::InvalidIdentifier)
+        );
     }
 
     #[test]
     fn rejects_blank_display_name() {
         let mut value = observation();
         value.display_name = "  ".to_owned();
-        assert_eq!(validate_observation(&value), Err(InventoryError::InvalidDisplayName));
+        assert_eq!(
+            validate_observation(&value),
+            Err(InventoryError::InvalidDisplayName)
+        );
     }
 
     #[test]
     fn rejects_non_object_source_metadata() {
         let mut value = observation();
         value.source_metadata = serde_json::json!([]);
-        assert_eq!(validate_observation(&value), Err(InventoryError::InvalidMetadata));
+        assert_eq!(
+            validate_observation(&value),
+            Err(InventoryError::InvalidMetadata)
+        );
     }
 
     #[test]
