@@ -337,7 +337,9 @@ mod tests {
 
     #[tokio::test]
     async fn authorizes_active_membership_and_granted_operation() {
-        let result = authorize_oidc_request_at(&identity(), &request(), &authority(), 150).await.unwrap();
+        let result = authorize_oidc_request_at(&identity(), &request(), &authority(), 150)
+            .await
+            .unwrap();
         assert_eq!(result.tenant_id, "tenant-a");
         assert_eq!(result.principal_id, "principal-1");
         assert_eq!(result.membership_version, 4);
