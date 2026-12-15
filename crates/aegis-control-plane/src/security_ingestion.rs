@@ -79,6 +79,41 @@ pub struct NormalizedSecurityRecord {
     pub evidence: Vec<EvidenceRecord>,
 }
 
+/// Validate untrusted connector input and enforce tenant/source provenance
+/// on the connector's normalized output before it can enter an ingestion batch.
+pub fn normalize_record(
+    connector: &dyn SecurityEventConnector,
+    record: RawSecurityRecord,
+    tenant_id: &str,
+    ingested_at_unix_ms: i64,
+) -> Result<NormalizedSecurityRecord, IngestionError> {
+    connector.descriptor().validate()?;
+    record.validate()?;
+    validate_label(tenant_id, 256)?;
+    if ingested_at_unix_ms <= 0 {
+        return Err(IngestionError::InvalidRecord);
+    }
+
+    let normalized = connector.normalize(record, tenant_id, ingested_at_unix_ms)?;
+    normalized.event.validate().map_err(|_| IngestionError::InvalidRecord)?;
+    if normalized.event.tenant_id != tenant_id
+        || normalized.event.source != connector.descriptor().connector_id
+        || normalized.event.ingested_at_unix_ms != ingested_at_unix_ms
+    {
+        return Err(IngestionError::ConnectorSourceMismatch);
+    }
+    for item in &normalized.evidence {
+        item.validate().map_err(|_| IngestionError::InvalidRecord)?;
+        if item.tenant_id != tenant_id
+            || item.source != connector.descriptor().connector_id
+            || item.event_id != normalized.event.event_id
+        {
+            return Err(IngestionError::ConnectorSourceMismatch);
+        }
+    }
+    Ok(normalized)
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct IngestionBatch {
     pub events: Vec<SecurityEvent>,
