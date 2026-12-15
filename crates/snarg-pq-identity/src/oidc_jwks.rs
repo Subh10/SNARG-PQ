@@ -680,12 +680,12 @@ mod tests {
             rotated_jwks_raw.replace(r#""kid":"test-key""#, r#""kid":"rotated-key""#);
         let initial = http_response(
             "200 OK",
-            "Content-Type: application/json\\r\\n",
+            "Content-Type: application/json\r\n",
             old_jwks.as_bytes(),
         );
         let rotated = http_response(
             "200 OK",
-            "Content-Type: application/json\\r\\n",
+            "Content-Type: application/json\r\n",
             rotated_jwks.as_bytes(),
         );
         let (url, requests) = spawn_http_responses(vec![initial, rotated]);
@@ -708,11 +708,10 @@ mod tests {
         let (_, jwks) = test_material();
         let initial = http_response(
             "200 OK",
-            "Content-Type: application/json\\r\\n",
+            "Content-Type: application/json\r\n",
             jwks.as_bytes(),
         );
-        let unavailable =
-            http_response("503 Service Unavailable", "Content-Length: 0\\r\\n", b"");
+        let unavailable = http_response("503 Service Unavailable", "Content-Length: 0\r\n", b"");
         let (url, requests) = spawn_http_responses(vec![initial, unavailable]);
         let mut verifier = test_verifier();
         verifier.jwks_url = reqwest::Url::parse(&url).unwrap();
@@ -724,7 +723,10 @@ mod tests {
             verifier.jwks_for_kid("unknown-c")
         );
         let errors = [a, b, c].into_iter().filter(Result::is_err).count();
-        assert_eq!(errors, 1, "only the request that performs refresh should see its failure");
+        assert_eq!(
+            errors, 1,
+            "only the request that performs refresh should see its failure"
+        );
         assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
