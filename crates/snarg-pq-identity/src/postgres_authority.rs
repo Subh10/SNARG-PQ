@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-use tokio::sync::{watch, Mutex};
+use tokio::sync::{Mutex, watch};
 
 use chrono::{DateTime, FixedOffset};
 use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use async_trait::async_trait;
-use tokio_postgres::{config::SslMode, Client, Config, Error as PostgresError};
+use tokio_postgres::{Client, Config, Error as PostgresError, config::SslMode};
 
 use crate::broker::{
     AuthorityError, AuthorityRole, AuthorizationSnapshot, FederatedPrincipal, IdentityAuthority,
@@ -91,8 +91,13 @@ impl PostgresIdentityAuthority {
                 let _ = health_tx.send(false);
             });
             client
-                .batch_execute(
-                    "SET ROLE snarg_identity_broker; SET statement_timeout = '4500ms'",
+                .batch_execute("SET ROLE snarg_identity_broker")
+                .await
+                .map_err(PostgresAuthorityConnectError::Connection)?;
+            client
+                .query_one(
+                    "SELECT set_config('statement_timeout', $1, false)",
+                    &[&SERVER_STATEMENT_TIMEOUT],
                 )
                 .await
                 .map_err(PostgresAuthorityConnectError::Connection)?;
