@@ -176,12 +176,15 @@ impl OidcJwksVerifier {
             if refresh_is_throttled {
                 return Ok(bytes.clone());
             }
+            // Record the attempt before awaiting the network. A failed refresh
+            // must also be throttled, otherwise attacker-chosen unknown kids can
+            // turn an issuer outage into an outbound-request amplification loop.
+            cache.last_unknown_kid_refresh = Some(now);
             let bytes = self.fetch_jwks().await?;
             let _: JwkSet =
                 serde_json::from_slice(&bytes).map_err(|_| OidcVerificationError::InvalidJwks)?;
             cache.bytes = Some(bytes.clone());
             cache.expires_at = Some(Instant::now() + self.cache_ttl);
-            cache.last_unknown_kid_refresh = Some(Instant::now());
             return Ok(bytes);
         }
 
@@ -666,6 +669,37 @@ mod tests {
         assert!(matches!(
             verifier.jwks_for_kid("test-key").await,
             Err(OidcVerificationError::JwksFetchFailed)
+        ));
+        assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn failed_unknown_kid_refresh_is_throttled() {
+        let (_, jwks) = test_material();
+        let good = http_response(
+            "200 OK",
+            "Content-Type: application/json\\r\\n",
+            jwks.as_bytes(),
+        );
+        let unavailable = http_response(
+            "503 Service Unavailable",
+            "Content-Length: 0\\r\\n",
+            b"",
+        );
+        let (url, requests) = spawn_http_responses(vec![good, unavailable]);
+        let mut verifier = test_verifier();
+        verifier.jwks_url = reqwest::Url::parse(&url).unwrap();
+
+        verifier.jwks_for_kid("test-key").await.unwrap();
+        assert!(matches!(
+            verifier.jwks_for_kid("new-key-a").await,
+            Err(OidcVerificationError::JwksFetchFailed)
+        ));
+        // A second unknown kid during the cooldown must not trigger another
+        // network request; the old JWKS remains fresh but cannot authorize it.
+        assert!(matches!(
+            verifier.jwks_for_kid("new-key-b").await,
+            Ok(_)
         ));
         assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
