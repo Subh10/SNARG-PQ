@@ -478,7 +478,7 @@ mod tests {
 
     fn http_response(status: &str, headers: &str, body: &[u8]) -> Vec<u8> {
         let mut response = format!(
-            "HTTP/1.1 {status}\\r\\n{headers}Connection: close\\r\\n\\r\\n"
+            "HTTP/1.1 {status}\r\n{headers}Connection: close\r\n\r\n"
         )
         .into_bytes();
         response.extend_from_slice(body);
@@ -489,25 +489,26 @@ mod tests {
     async fn rejects_non_success_jwks_http_status() {
         let url = spawn_http_response(http_response(
             "503 Service Unavailable",
-            "Content-Length: 0\\r\\n",
+            "Content-Length: 0\r\n",
             b"",
         ));
         // The production constructor requires HTTPS. Exercise the same client
         // request path through a test-only verifier with the local endpoint.
         let mut verifier = OidcJwksVerifier::new(policy(), "https://issuer.example/jwks").unwrap();
         verifier.jwks_url = reqwest::Url::parse(&url).unwrap();
+        let (key, _) = test_material();
+        let token = signed_test_token(&key, "test-key", |_| {});
         assert!(matches!(
-            verifier.verify("not-a-jwt", None, 1_700_000_100).await,
-            Err(OidcVerificationError::MalformedToken)
+            verifier.verify(&token, Some("nonce-abc"), 1_700_000_100).await,
+            Err(OidcVerificationError::JwksFetchFailed)
         ));
-        let _ = verifier;
     }
 
     #[tokio::test]
     async fn rejects_redirect_responses_without_following_them() {
         let url = spawn_http_response(http_response(
             "302 Found",
-            "Location: http://127.0.0.1:1/redirect-target\\r\\nContent-Length: 0\\r\\n",
+            "Location: http://127.0.0.1:1/redirect-target\r\nContent-Length: 0\r\n",
             b"",
         ));
         let mut verifier = OidcJwksVerifier::new(policy(), "https://issuer.example/jwks").unwrap();
@@ -523,7 +524,7 @@ mod tests {
     #[tokio::test]
     async fn rejects_oversized_jwks_body_without_content_length() {
         let body = vec![b' '; MAX_JWKS_BYTES + 1];
-        let response = http_response("200 OK", "Transfer-Encoding: identity\\r\\n", &body);
+        let response = http_response("200 OK", "", &body);
         let url = spawn_http_response(response);
         let mut verifier = OidcJwksVerifier::new(policy(), "https://issuer.example/jwks").unwrap();
         verifier.jwks_url = reqwest::Url::parse(&url).unwrap();
