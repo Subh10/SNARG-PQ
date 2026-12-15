@@ -26,11 +26,15 @@ async fn async_adapter_uses_restricted_tls_broker_and_read_functions() {
         ),
     );
     assert!(
-        principal.expect("restricted broker can call principal resolver").is_none(),
+        principal
+            .expect("restricted broker can call principal resolver")
+            .is_none(),
         "unknown federated identity must not resolve"
     );
     assert!(
-        snapshot.expect("restricted broker can call authorization snapshot").is_none(),
+        snapshot
+            .expect("restricted broker can call authorization snapshot")
+            .is_none(),
         "unknown tenant/principal must not authorize"
     );
 }
