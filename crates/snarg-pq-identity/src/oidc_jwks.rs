@@ -62,7 +62,7 @@ pub struct OidcJwksVerifier {
     unknown_kid_refresh_cooldown: Duration,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct JwksCache {
     bytes: Option<Vec<u8>>,
     expires_at: Option<Instant>,
@@ -167,9 +167,9 @@ impl OidcJwksVerifier {
             if jwks.find(kid).is_some() {
                 return Ok(bytes.clone());
             }
-            let refresh_is_throttled = cache.last_unknown_kid_refresh.is_some_and(|last| {
-                now.duration_since(last) < self.unknown_kid_refresh_cooldown
-            });
+            let refresh_is_throttled = cache
+                .last_unknown_kid_refresh
+                .is_some_and(|last| now.duration_since(last) < self.unknown_kid_refresh_cooldown);
             if refresh_is_throttled {
                 return Ok(bytes.clone());
             }
@@ -522,11 +522,16 @@ mod tests {
         assert!(OidcJwksVerifier::new(policy(), "https://issuer.example/jwks").is_ok());
     }
 
-    fn spawn_http_responses(responses: Vec<Vec<u8>>) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    fn spawn_http_responses(
+        responses: Vec<Vec<u8>>,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
         use std::{
             io::{Read, Write},
             net::TcpListener,
-            sync::{Arc, atomic::{AtomicUsize, Ordering}},
+            sync::{
+                Arc,
+                atomic::{AtomicUsize, Ordering},
+            },
             thread,
         };
 
@@ -536,7 +541,9 @@ mod tests {
         let server_count = Arc::clone(&request_count);
         thread::spawn(move || {
             for response in responses {
-                let Ok((mut stream, _)) = listener.accept() else { break };
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
                 let mut request = Vec::new();
                 let mut byte = [0_u8; 1];
                 while !request.ends_with(b"\r\n\r\n") {
@@ -567,13 +574,23 @@ mod tests {
     #[tokio::test]
     async fn reuses_cached_jwks_for_known_key_ids() {
         let (key, jwks) = test_material();
-        let response = http_response("200 OK", "Content-Type: application/json\r\n", jwks.as_bytes());
+        let response = http_response(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            jwks.as_bytes(),
+        );
         let (url, requests) = spawn_http_responses(vec![response]);
         let mut verifier = test_verifier();
         verifier.jwks_url = reqwest::Url::parse(&url).unwrap();
         let token = signed_test_token(&key, "test-key", |_| {});
-        verifier.verify(&token, Some("nonce-abc"), 1_700_000_100).await.unwrap();
-        verifier.verify(&token, Some("nonce-abc"), 1_700_000_100).await.unwrap();
+        verifier
+            .verify(&token, Some("nonce-abc"), 1_700_000_100)
+            .await
+            .unwrap();
+        verifier
+            .verify(&token, Some("nonce-abc"), 1_700_000_100)
+            .await
+            .unwrap();
         assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
@@ -582,15 +599,26 @@ mod tests {
         let (_, old_jwks) = test_material();
         let (rotated_key, new_jwks_raw) = test_material();
         let new_jwks = new_jwks_raw.replace("\"kid\":\"test-key\"", "\"kid\":\"rotated-key\"");
-        let old_response = http_response("200 OK", "Content-Type: application/json\r\n", old_jwks.as_bytes());
-        let new_response = http_response("200 OK", "Content-Type: application/json\r\n", new_jwks.as_bytes());
+        let old_response = http_response(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            old_jwks.as_bytes(),
+        );
+        let new_response = http_response(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            new_jwks.as_bytes(),
+        );
         let (url, requests) = spawn_http_responses(vec![old_response, new_response]);
         let mut verifier = test_verifier();
         verifier.jwks_url = reqwest::Url::parse(&url).unwrap();
         let initial = verifier.jwks_for_kid("test-key").await.unwrap();
         assert_eq!(initial, old_jwks.as_bytes());
         let rotated_token = signed_test_token(&rotated_key, "rotated-key", |_| {});
-        verifier.verify(&rotated_token, Some("nonce-abc"), 1_700_000_100).await.unwrap();
+        verifier
+            .verify(&rotated_token, Some("nonce-abc"), 1_700_000_100)
+            .await
+            .unwrap();
         let throttled = verifier.jwks_for_kid("another-unknown-key").await.unwrap();
         assert_eq!(throttled, new_jwks.as_bytes());
         assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 2);
@@ -599,7 +627,11 @@ mod tests {
     #[tokio::test]
     async fn concurrent_cold_cache_requests_share_one_fetch() {
         let (_, jwks) = test_material();
-        let response = http_response("200 OK", "Content-Type: application/json\r\n", jwks.as_bytes());
+        let response = http_response(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            jwks.as_bytes(),
+        );
         let (url, requests) = spawn_http_responses(vec![response]);
         let mut verifier = test_verifier();
         verifier.jwks_url = reqwest::Url::parse(&url).unwrap();
@@ -615,7 +647,11 @@ mod tests {
     #[tokio::test]
     async fn expired_cache_fails_closed_when_refresh_fails() {
         let (_, jwks) = test_material();
-        let good = http_response("200 OK", "Content-Type: application/json\r\n", jwks.as_bytes());
+        let good = http_response(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            jwks.as_bytes(),
+        );
         let unavailable = http_response("503 Service Unavailable", "Content-Length: 0\r\n", b"");
         let (url, requests) = spawn_http_responses(vec![good, unavailable]);
         let mut verifier = test_verifier();
