@@ -30,8 +30,22 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential git libsodium-dev postgresql-16 \
+            build-essential curl git pkg-config postgresql-16 \
             postgresql-server-dev-16
+
+      - name: Build checksum-pinned libsodium 1.0.22
+        run: |
+          curl --fail --location --silent --show-error \
+            https://download.libsodium.org/libsodium/releases/libsodium-1.0.22.tar.gz \
+            --output /tmp/libsodium-1.0.22.tar.gz
+          echo "adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349  /tmp/libsodium-1.0.22.tar.gz" | sha256sum --check
+          tar -xzf /tmp/libsodium-1.0.22.tar.gz -C /tmp
+          cd /tmp/libsodium-1.0.22
+          ./configure --prefix=/usr/local
+          make -j"$(nproc)"
+          sudo make install
+          sudo ldconfig
+          pkg-config --modversion libsodium
 
       - name: Build pinned pgsodium source
         env:
