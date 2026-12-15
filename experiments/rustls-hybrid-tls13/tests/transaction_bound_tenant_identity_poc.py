@@ -56,7 +56,7 @@ def make_assertion(cur, challenge, tenant):
 def establish(conn, signing_key, tenant):
     conn.autocommit = False
     cur = conn.cursor()
-    cur.execute("SELECT nonce_hex, backend_pid, transaction_id FROM snarg_identity.issue_challenge()")
+    cur.execute("SELECT * FROM snarg_identity.issue_challenge()")
     challenge = cur.fetchone()
     assertion = make_assertion(cur, challenge, tenant)
     signature = signing_key.sign(assertion).signature
@@ -108,7 +108,7 @@ def main():
     c = connect("snarg_runtime_a")
     c.autocommit = False
     cur_c = c.cursor()
-    cur_c.execute("SELECT snarg_identity.issue_challenge()")
+    cur_c.execute("SELECT * FROM snarg_identity.issue_challenge()")
     cur_c.fetchone()
     tampered = assertion_a + b" "
     cur_c.execute("SELECT snarg_identity.verify_assertion(%s,%s)",
