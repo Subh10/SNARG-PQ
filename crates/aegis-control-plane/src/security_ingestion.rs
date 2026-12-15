@@ -311,18 +311,21 @@ mod tests {
 
         fn normalize(
             &self,
-            _record: RawSecurityRecord,
+            record: RawSecurityRecord,
             tenant_id: &str,
             ingested_at_unix_ms: i64,
         ) -> Result<NormalizedSecurityRecord, IngestionError> {
             let mut normalized_event = event("event-1");
             normalized_event.tenant_id = tenant_id.to_owned();
+            normalized_event.source_event_id = record.source_record_id.clone();
+            normalized_event.observed_at_unix_ms = record.observed_at_unix_ms;
             normalized_event.ingested_at_unix_ms = ingested_at_unix_ms;
             if self.spoof_source {
                 normalized_event.source = "spoofed-source".into();
             }
             let mut normalized_evidence = evidence("evidence-1");
             normalized_evidence.tenant_id = tenant_id.to_owned();
+            normalized_evidence.source_record_id = record.source_record_id;
             Ok(NormalizedSecurityRecord {
                 event: normalized_event,
                 evidence: vec![normalized_evidence],
