@@ -9,8 +9,8 @@ use crate::federation::{
     FederationError, OidcClaims, OidcTrustPolicy, validate_oidc_claims_after_signature_verification,
 };
 use jsonwebtoken::{
-    Algorithm, DecodingKey, Validation, decode, decode_header,
     jwk::{AlgorithmParameters, JwkSet},
+    Algorithm, DecodingKey, Validation, decode, decode_header,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -57,7 +57,10 @@ struct VerifiedJwtClaims {
 impl OidcJwksVerifier {
     /// Build a verifier using an operator-configured HTTPS JWKS endpoint.
     /// Redirects are disabled to prevent endpoint redirection/SSRF surprises.
-    pub fn new(policy: OidcTrustPolicy, jwks_url: &str) -> Result<Self, OidcVerificationError> {
+    pub fn new(
+        policy: OidcTrustPolicy,
+        jwks_url: &str,
+    ) -> Result<Self, OidcVerificationError> {
         if policy.issuer.trim().is_empty()
             || policy.audience.trim().is_empty()
             || policy.allowed_clock_skew_seconds < 0
@@ -108,46 +111,35 @@ impl OidcJwksVerifier {
             return Err(OidcVerificationError::TokenTooLarge);
         }
 
-        let header =
-            decode_header(compact_jwt).map_err(|_| OidcVerificationError::MalformedToken)?;
+        let header = decode_header(compact_jwt)
+            .map_err(|_| OidcVerificationError::MalformedToken)?;
         if header.alg != Algorithm::RS256 {
             return Err(OidcVerificationError::UnsupportedAlgorithm);
         }
-        let kid = header
-            .kid
-            .as_deref()
-            .filter(|v| !v.is_empty())
+        let kid = header.kid.as_deref().filter(|v| !v.is_empty())
             .ok_or(OidcVerificationError::MissingKeyId)?;
 
-        let response = self
-            .client
-            .get(self.jwks_url.clone())
-            .send()
-            .await
+        let response = self.client.get(self.jwks_url.clone()).send().await
             .map_err(|_| OidcVerificationError::JwksFetchFailed)?;
         if !response.status().is_success() {
             return Err(OidcVerificationError::JwksFetchFailed);
         }
-        if response
-            .content_length()
-            .is_some_and(|n| n > MAX_JWKS_BYTES as u64)
-        {
+        if response.content_length().is_some_and(|n| n > MAX_JWKS_BYTES as u64) {
             return Err(OidcVerificationError::InvalidJwks);
         }
-        let bytes = response
-            .bytes()
-            .await
+        let bytes = response.bytes().await
             .map_err(|_| OidcVerificationError::JwksFetchFailed)?;
         if bytes.len() > MAX_JWKS_BYTES {
             return Err(OidcVerificationError::InvalidJwks);
         }
-        let jwks: JwkSet =
-            serde_json::from_slice(&bytes).map_err(|_| OidcVerificationError::InvalidJwks)?;
+        let jwks: JwkSet = serde_json::from_slice(&bytes)
+            .map_err(|_| OidcVerificationError::InvalidJwks)?;
         let jwk = jwks.find(kid).ok_or(OidcVerificationError::KeyNotFound)?;
         if !matches!(&jwk.algorithm, AlgorithmParameters::RSA(_)) {
             return Err(OidcVerificationError::InvalidJwks);
         }
-        let key = DecodingKey::from_jwk(jwk).map_err(|_| OidcVerificationError::InvalidJwks)?;
+        let key =
+            DecodingKey::from_jwk(jwk).map_err(|_| OidcVerificationError::InvalidJwks)?;
 
         let mut validation = Validation::new(Algorithm::RS256);
         validation.algorithms = vec![Algorithm::RS256];
@@ -163,8 +155,7 @@ impl OidcJwksVerifier {
         let issued_at = claims.iat.ok_or(OidcVerificationError::InvalidIssuedAt)?;
         let audiences = match claims.aud {
             Value::String(aud) => vec![aud],
-            Value::Array(values) => values
-                .into_iter()
+            Value::Array(values) => values.into_iter()
                 .map(|v| v.as_str().map(str::to_owned))
                 .collect::<Option<Vec<_>>>()
                 .ok_or(OidcVerificationError::InvalidAudience)?,
