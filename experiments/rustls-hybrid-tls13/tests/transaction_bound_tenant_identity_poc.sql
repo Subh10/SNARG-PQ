@@ -1,4 +1,6 @@
 -- Experimental transaction-bound tenant identity verifier.
+-- This first PoC intentionally omits broker authentication, key rotation,
+-- challenge cleanup, pooler integration, and comprehensive adversarial tests.
 -- This is a disposable PostgreSQL 16 PoC, NOT a production migration.
 -- A separate test harness must create LOGIN runtime roles and provision only
 -- public keys. The broker private key must remain outside PostgreSQL.
@@ -112,7 +114,7 @@ BEGIN
        OR v_claims->>'audience' <> 'snarg-pq-postgresql'
        OR coalesce(v_claims->>'tenant_id', '') = ''
        OR coalesce(v_claims->>'subject_id', '') = ''
-       OR v_claims->>'actor_type' NOT IN ('human', 'service', 'worker')
+       OR coalesce(v_claims->>'actor_type', '') NOT IN ('human', 'service', 'worker')
        OR coalesce(v_claims->>'issuer', '') = ''
        OR coalesce(v_claims->>'key_id', '') = '' THEN
         RETURN false;
