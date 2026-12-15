@@ -101,9 +101,57 @@ def main():
     cur_a.execute("SELECT tenant_id, record_id FROM snarg_identity.tenant_records ORDER BY record_id")
     rows_a = cur_a.fetchall()
     assert rows_a == [("tenant-a", "a-1")], rows_a
+
+    # RLS must protect writes as well as reads. Cross-tenant UPDATE/DELETE
+    # silently affect no rows; a forged tenant_id on INSERT is rejected.
+    cur_a.execute(
+        "UPDATE snarg_identity.tenant_records SET payload='tampered' WHERE tenant_id='tenant-b'"
+    )
+    assert cur_a.rowcount == 0, "cross-tenant UPDATE reached another tenant"
+    cur_a.execute(
+        "DELETE FROM snarg_identity.tenant_records WHERE tenant_id='tenant-b'"
+    )
+    assert cur_a.rowcount == 0, "cross-tenant DELETE reached another tenant"
+    cur_a.execute("SAVEPOINT reject_cross_tenant_insert")
+    try:
+        cur_a.execute(
+            "INSERT INTO snarg_identity.tenant_records(tenant_id,record_id,payload) "
+            "VALUES ('tenant-b','forged','must be rejected')"
+        )
+        raise AssertionError("cross-tenant INSERT was accepted")
+    except psycopg2.errors.InsufficientPrivilege:
+        cur_a.execute("ROLLBACK TO SAVEPOINT reject_cross_tenant_insert")
+    cur_a.execute("RELEASE SAVEPOINT reject_cross_tenant_insert")
+
+    # Runtime principals cannot read the protected trust registry.
+    cur_a.execute("SAVEPOINT reject_trust_registry_read")
+    try:
+        cur_a.execute("SELECT * FROM snarg_identity.trusted_keys")
+        raise AssertionError("runtime role read the protected key registry")
+    except psycopg2.errors.InsufficientPrivilege:
+        cur_a.execute("ROLLBACK TO SAVEPOINT reject_trust_registry_read")
+    cur_a.execute("RELEASE SAVEPOINT reject_trust_registry_read")
+
     cur_a.execute("SET LOCAL aegis.tenant_id = 'tenant-b'")
     cur_a.execute("SELECT tenant_id, record_id FROM snarg_identity.tenant_records")
     assert cur_a.fetchall() == [("tenant-a", "a-1")], "legacy GUC changed verified tenant"
+    a.commit()
+
+    # Reuse the same authenticated connection for a new tenant transaction.
+    # The broker-signed assertion, not residual session state, selects tenant B.
+    a.autocommit = False
+    cur_a = a.cursor()
+    cur_a.execute("SELECT * FROM snarg_identity.issue_challenge()")
+    challenge_b = cur_a.fetchone()
+    assertion_b = make_assertion(cur_a, challenge_b, "tenant-b")
+    signature_b = signing_key.sign(assertion_b).signature
+    cur_a.execute(
+        "SELECT snarg_identity.verify_assertion(%s,%s)",
+        (Binary(assertion_b), Binary(signature_b)),
+    )
+    assert cur_a.fetchone()[0] is True, "same-connection tenant switch was rejected"
+    cur_a.execute("SELECT tenant_id, record_id FROM snarg_identity.tenant_records")
+    assert cur_a.fetchall() == [("tenant-b", "b-1")], "pooled connection retained prior tenant"
     a.commit()
 
     # A committed assertion cannot be replayed in a later transaction.
@@ -150,7 +198,7 @@ def main():
     c.rollback()
     c.close()
 
-    print("PASS: two login principals, tenant isolation, legacy-GUC resistance, replay rejection, tamper rejection")
+    print("PASS: tenant read/write isolation, protected key registry, legacy-GUC resistance, same-connection tenant switch, replay rejection, rollback cleanup, tamper rejection")
 
 
 if __name__ == "__main__":
