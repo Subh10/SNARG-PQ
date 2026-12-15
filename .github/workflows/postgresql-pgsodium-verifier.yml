@@ -1,0 +1,76 @@
+name: PostgreSQL 16 pgsodium verifier runtime smoke
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/postgresql-pgsodium-verifier.yml"
+      - "experiments/rustls-hybrid-tls13/tests/pgsodium_signature_smoke.sql"
+      - "docs/security/**"
+  push:
+    branches:
+      - security/trusted-postgres-tenant-identity
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pgsodium-verifier-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pgsodium-signature-smoke:
+    name: Build pinned pgsodium and verify detached signatures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install PostgreSQL 16 and pgsodium build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential curl git pkg-config postgresql-16 \
+            postgresql-server-dev-16
+
+      - name: Build checksum-pinned libsodium 1.0.22
+        run: |
+          curl --fail --location --silent --show-error \
+            https://download.libsodium.org/libsodium/releases/libsodium-1.0.22.tar.gz \
+            --output /tmp/libsodium-1.0.22.tar.gz
+          echo "adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349  /tmp/libsodium-1.0.22.tar.gz" | sha256sum --check
+          tar -xzf /tmp/libsodium-1.0.22.tar.gz -C /tmp
+          cd /tmp/libsodium-1.0.22
+          ./configure --prefix=/usr/local
+          make -j"$(nproc)"
+          sudo make install
+          sudo ldconfig
+          pkg-config --modversion libsodium
+
+      - name: Build pinned pgsodium source
+        env:
+          PGSODIUM_COMMIT: a8b8a2739bab1f7a07445b1c911e2bd1abf67784
+        run: |
+          git clone https://github.com/michelp/pgsodium.git /tmp/pgsodium
+          git -C /tmp/pgsodium checkout --detach "$PGSODIUM_COMMIT"
+          test "$(git -C /tmp/pgsodium rev-parse HEAD)" = "$PGSODIUM_COMMIT"
+          # PostgreSQL's Ubuntu package expects clang-19 for optional LLVM
+          # bitcode. The extension runtime smoke test does not require bitcode.
+          make -C /tmp/pgsodium with_llvm=no
+          sudo make -C /tmp/pgsodium with_llvm=no install
+
+      - name: Start PostgreSQL and install extension
+        run: |
+          sudo pg_ctlcluster 16 main start
+          pg_config --version
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --command="CREATE DATABASE snarg_pgsodium_smoke"
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --command="CREATE EXTENSION pgsodium"
+
+      - name: Verify exact verifier API and signature behavior
+        run: |
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --file=experiments/rustls-hybrid-tls13/tests/pgsodium_signature_smoke.sql
