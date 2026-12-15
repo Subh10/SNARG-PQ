@@ -87,12 +87,9 @@ jobs:
       - name: Configure PgBouncer transaction pooling
         run: |
           # Disposable CI-only credentials. PgBouncer listens on loopback only.
-          sudo install -o postgres -g postgres -m 0600 /dev/null /tmp/pgbouncer-users.txt
-          printf '"snarg_runtime_a" "snarg-poc-only"\n"snarg_runtime_b" "snarg-poc-only"\n' | \
-            sudo tee /tmp/pgbouncer-users.txt >/dev/null
-          sudo chown postgres:postgres /tmp/pgbouncer-users.txt
+          sudo -u postgres sh -c 'printf \'"snarg_runtime_a" "snarg-poc-only"\\n"snarg_runtime_b" "snarg-poc-only"\\n\' > /tmp/pgbouncer-users.txt'
           sudo chmod 0600 /tmp/pgbouncer-users.txt
-          sudo tee /tmp/pgbouncer.ini >/dev/null <<'EOF'
+          sudo -u postgres tee /tmp/pgbouncer.ini >/dev/null <<'EOF'
           [databases]
           snarg_pgsodium_smoke = host=127.0.0.1 port=5432 dbname=snarg_pgsodium_smoke
 
@@ -112,7 +109,7 @@ jobs:
           logfile = /tmp/pgbouncer.log
           admin_users = postgres
           EOF
-          sudo chown postgres:postgres /tmp/pgbouncer.ini
+          sudo chmod 0600 /tmp/pgbouncer.ini
           sudo -u postgres pgbouncer -d /tmp/pgbouncer.ini
           for attempt in $(seq 1 30); do
             if pg_isready -h 127.0.0.1 -p 6432; then break; fi
