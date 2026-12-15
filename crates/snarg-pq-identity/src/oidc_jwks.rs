@@ -605,7 +605,7 @@ mod tests {
     async fn unknown_kid_forces_one_refresh_then_is_throttled() {
         let (_, old_jwks) = test_material();
         let (rotated_key, new_jwks_raw) = test_material();
-        let new_jwks = new_jwks_raw.replace(""kid":"test-key"", ""kid":"rotated-key"");
+        let new_jwks = new_jwks_raw.replace(r#""kid":"test-key""#, r#""kid":"rotated-key""#);
         let old_response = http_response(
             "200 OK",
             "Content-Type: application/json\r\n",
