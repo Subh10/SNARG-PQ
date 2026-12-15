@@ -5,6 +5,7 @@
 //! database assertions, or provide a production identity broker.
 
 pub mod federation;
+pub mod oidc_jwks;
 
 use std::collections::BTreeSet;
 
