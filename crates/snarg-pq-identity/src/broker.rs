@@ -83,14 +83,14 @@ pub struct AuthorizationSnapshot {
 pub trait IdentityAuthority {
     fn resolve_federated_principal(
         &self,
-            issuer: &str,
-            subject: &str,
+        issuer: &str,
+        subject: &str,
     ) -> Result<Option<FederatedPrincipal>, AuthorityError>;
 
     fn authorization_snapshot(
         &self,
-            tenant_id: &str,
-            principal_id: &str,
+        tenant_id: &str,
+        principal_id: &str,
     ) -> Result<Option<AuthorizationSnapshot>, AuthorityError>;
 }
 
