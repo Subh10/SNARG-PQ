@@ -58,3 +58,12 @@ verify_control_plane_schema checks that the expected relations exist. It does no
 ## Explicit non-goals
 
 This crate does not start an HTTP server, implement OIDC discovery or authorization-code exchange, validate browser state/PKCE, manage cookies or sessions, provision tenants, evaluate application roles/permissions, or authorize individual operations. It does not expose a live health endpoint. Schema-presence checks do not replace migration-specific validation.
+
+
+## SaaS application inventory (PR #131)
+
+Migration `0012_saas_application_inventory.sql` adds tenant-scoped connector installation and discovered-application tables. Both tables use forced row-level security tied to the transaction-local `aegis.tenant_id` setting. Application identity is namespaced by tenant, connector installation and external ID; an external ID from one connector cannot silently collide with another connector's record.
+
+The `saas_inventory` module provides tenant-session-bound upsert and bounded listing operations for normalized application observations. Source metadata must be a JSON object. Connector credentials and secret values do not belong in inventory metadata; deployments should retain only secret-manager references outside this schema.
+
+This increment is an inventory persistence foundation, not autonomous SaaS discovery or a completed connector. It does not install connectors, authenticate to SaaS vendors, schedule sync jobs, resolve duplicate identities, collect usage/license facts, or provide an HTTP API/UI. The trusted ingestion service must validate connector provenance and sanitize metadata before calling the module. Apply migration 0012 after migration 0011 before using these functions.
