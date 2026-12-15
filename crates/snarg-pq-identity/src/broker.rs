@@ -7,6 +7,8 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use async_trait::async_trait;
+
 use crate::{
     AuthorizationDecision, AuthorizationRequest, Membership, MembershipState, Principal,
     PrincipalKind, PrincipalState, Role, RoleScope, RoleState, Tenant, TenantState, authorize,
@@ -130,7 +132,7 @@ pub enum BrokerError {
 pub fn authorize_oidc_request(
     identity: &VerifiedOidcIdentity,
     request: &BrokerAuthorizationRequest<'_>,
-    authority: &impl IdentityAuthority,
+    authority: &(impl IdentityAuthority + ?Sized),
 ) -> Result<AuthorizedPrincipal, BrokerError> {
     let now_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -331,7 +333,7 @@ mod tests {
 
     #[test]
     fn authorizes_active_membership_and_granted_operation() {
-        let result = authorize_oidc_request_at(&identity(), &request(), &authority(), 150).unwrap();
+        let result = authorize_oidc_request_at(&identity(), &request(), &authority(), 150).await.unwrap();
         assert_eq!(result.tenant_id, "tenant-a");
         assert_eq!(result.principal_id, "principal-1");
         assert_eq!(result.membership_version, 4);
@@ -342,7 +344,7 @@ mod tests {
         let mut store = authority();
         store.federated = None;
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &request(), &store, 150),
+            authorize_oidc_request_at(&identity(), &request(), &store, 150).await,
             Err(BrokerError::UnknownFederatedIdentity)
         );
     }
@@ -352,7 +354,7 @@ mod tests {
         let mut store = authority();
         store.federated.as_mut().unwrap().identity_active = false;
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &request(), &store, 150),
+            authorize_oidc_request_at(&identity(), &request(), &store, 150).await,
             Err(BrokerError::InactiveFederatedIdentity)
         );
     }
@@ -373,7 +375,7 @@ mod tests {
         let mut req = request();
         req.tenant_id = "tenant-b";
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &req, &store, 150),
+            authorize_oidc_request_at(&identity(), &req, &store, 150).await,
             Err(BrokerError::TenantMembershipDenied)
         );
     }
@@ -383,7 +385,7 @@ mod tests {
         let store = authority();
         let mut req = request();
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &req, &store, 200),
+            authorize_oidc_request_at(&identity(), &req, &store, 200).await,
             Err(BrokerError::TenantMembershipDenied)
         );
         req.operation = "security.respond";
@@ -424,7 +426,7 @@ mod tests {
         let mut req = request();
         req.tenant_id = " ";
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &req, &authority(), 150),
+            authorize_oidc_request_at(&identity(), &req, &authority(), 150).await,
             Err(BrokerError::InvalidRequest)
         );
         req.tenant_id = "tenant-a";
