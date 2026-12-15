@@ -67,9 +67,17 @@ pub enum ContractError {
 impl fmt::Display for ContractError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnsupportedSchemaVersion => f.write_str("unsupported security contract schema version"),
-            Self::InvalidIdentifier(field) => write!(f, "{field} must be non-empty, bounded, and contain no control characters"),
-            Self::InvalidTimestamp(field) => write!(f, "{field} must be a positive Unix timestamp in milliseconds"),
+            Self::UnsupportedSchemaVersion => {
+                f.write_str("unsupported security contract schema version")
+            }
+            Self::InvalidIdentifier(field) => write!(
+                f,
+                "{field} must be non-empty, bounded, and contain no control characters"
+            ),
+            Self::InvalidTimestamp(field) => write!(
+                f,
+                "{field} must be a positive Unix timestamp in milliseconds"
+            ),
             Self::PayloadTooLarge => f.write_str("event attributes exceed the 1 MiB limit"),
             Self::InvalidDigest => f.write_str("evidence digest must be 64 lowercase hexadecimal characters"),
         }
@@ -93,7 +101,11 @@ impl SecurityEvent {
         validate_identifier(&self.tenant_id, "tenant_id", MAX_IDENTIFIER_BYTES)?;
         validate_identifier(&self.event_id, "event_id", MAX_IDENTIFIER_BYTES)?;
         validate_identifier(&self.source, "source", MAX_SOURCE_BYTES)?;
-        validate_identifier(&self.source_event_id, "source_event_id", MAX_IDENTIFIER_BYTES)?;
+        validate_identifier(
+            &self.source_event_id,
+            "source_event_id",
+            MAX_IDENTIFIER_BYTES,
+        )?;
         validate_identifier(&self.event_type, "event_type", MAX_EVENT_TYPE_BYTES)?;
         validate_identifier(&self.source_version, "source_version", MAX_IDENTIFIER_BYTES)?;
         if self.observed_at_unix_ms <= 0 {
@@ -120,14 +132,25 @@ impl EvidenceRecord {
         validate_identifier(&self.evidence_id, "evidence_id", MAX_IDENTIFIER_BYTES)?;
         validate_identifier(&self.event_id, "event_id", MAX_IDENTIFIER_BYTES)?;
         validate_identifier(&self.source, "source", MAX_SOURCE_BYTES)?;
-        validate_identifier(&self.source_record_id, "source_record_id", MAX_IDENTIFIER_BYTES)?;
+        validate_identifier(
+            &self.source_record_id,
+            "source_record_id",
+            MAX_IDENTIFIER_BYTES,
+        )?;
         validate_identifier(&self.media_type, "media_type", 128)?;
-        validate_identifier(&self.collector_version, "collector_version", MAX_IDENTIFIER_BYTES)?;
+        validate_identifier(
+            &self.collector_version,
+            "collector_version",
+            MAX_IDENTIFIER_BYTES,
+        )?;
         if self.captured_at_unix_ms <= 0 {
             return Err(ContractError::InvalidTimestamp("captured_at_unix_ms"));
         }
         if self.sha256.len() != 64
-            || !self.sha256.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            || !self
+                .sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         {
             return Err(ContractError::InvalidDigest);
         }
@@ -180,21 +203,30 @@ mod tests {
     fn rejects_unsupported_event_schema_version() {
         let mut value = event();
         value.schema_version = 99;
-        assert_eq!(value.validate(), Err(ContractError::UnsupportedSchemaVersion));
+        assert_eq!(
+            value.validate(),
+            Err(ContractError::UnsupportedSchemaVersion)
+        );
     }
 
     #[test]
     fn rejects_empty_or_control_character_identifiers() {
         let mut value = event();
         value.source = "edr\nforged".into();
-        assert_eq!(value.validate(), Err(ContractError::InvalidIdentifier("source")));
+        assert_eq!(
+            value.validate(),
+            Err(ContractError::InvalidIdentifier("source"))
+        );
     }
 
     #[test]
     fn rejects_non_positive_timestamps() {
         let mut value = event();
         value.observed_at_unix_ms = 0;
-        assert_eq!(value.validate(), Err(ContractError::InvalidTimestamp("observed_at_unix_ms")));
+        assert_eq!(
+            value.validate(),
+            Err(ContractError::InvalidTimestamp("observed_at_unix_ms"))
+        );
     }
 
     #[test]
@@ -215,7 +247,10 @@ mod tests {
     fn rejects_evidence_linked_to_blank_event_identifier() {
         let mut value = evidence();
         value.event_id = " ".into();
-        assert_eq!(value.validate(), Err(ContractError::InvalidIdentifier("event_id")));
+        assert_eq!(
+            value.validate(),
+            Err(ContractError::InvalidIdentifier("event_id"))
+        );
     }
 
     #[test]
