@@ -41,7 +41,8 @@ impl PostgresIdentityAuthority {
     pub fn connect(config: &mut Config) -> Result<Self, PostgresAuthorityConnectError> {
         let mut builder = SslConnector::builder(SslMethod::tls_client())
             .map_err(|_| PostgresAuthorityConnectError::TlsConfiguration)?;
-        builder.set_default_verify_paths()
+        builder
+            .set_default_verify_paths()
             .map_err(|_| PostgresAuthorityConnectError::TlsConfiguration)?;
         builder.set_verify(SslVerifyMode::PEER);
         let tls = MakeTlsConnector::new(builder.build());
@@ -50,7 +51,6 @@ impl PostgresIdentityAuthority {
             .map_err(PostgresAuthorityConnectError::Connection)?;
         Ok(Self { client })
     }
-
 }
 
 #[derive(Deserialize)]
@@ -145,7 +145,9 @@ fn conservative_epoch_seconds(value: &str, round_up: bool) -> Result<i64, Author
         .map_err(|_| AuthorityError::InvalidResponse)?;
     let seconds = timestamp.timestamp();
     if round_up && timestamp.timestamp_subsec_nanos() > 0 {
-        seconds.checked_add(1).ok_or(AuthorityError::InvalidResponse)
+        seconds
+            .checked_add(1)
+            .ok_or(AuthorityError::InvalidResponse)
     } else {
         Ok(seconds)
     }
@@ -164,7 +166,9 @@ impl IdentityAuthority for PostgresIdentityAuthority {
                 &[&issuer, &subject],
             )
             .map_err(|_| AuthorityError::Unavailable)?;
-        let value: Value = row.try_get(0).map_err(|_| AuthorityError::InvalidResponse)?;
+        let value: Value = row
+            .try_get(0)
+            .map_err(|_| AuthorityError::InvalidResponse)?;
         let row: PrincipalRow = serde_json::from_value(parse_json(value)?)
             .map_err(|_| AuthorityError::InvalidResponse)?;
         if !row.found {
@@ -172,13 +176,26 @@ impl IdentityAuthority for PostgresIdentityAuthority {
         }
         let principal_id = row.principal_id.ok_or(AuthorityError::InvalidResponse)?;
         let credential_class = parse_state(
-            row.credential_class.as_deref().ok_or(AuthorityError::InvalidResponse)?,
-            &[("human", PrincipalKind::Human), ("service", PrincipalKind::Service), ("worker", PrincipalKind::Worker)],
+            row.credential_class
+                .as_deref()
+                .ok_or(AuthorityError::InvalidResponse)?,
+            &[
+                ("human", PrincipalKind::Human),
+                ("service", PrincipalKind::Service),
+                ("worker", PrincipalKind::Worker),
+            ],
         )?;
         let identity_state = row.identity_state.ok_or(AuthorityError::InvalidResponse)?;
         let principal_state = parse_state(
-            row.principal_state.as_deref().ok_or(AuthorityError::InvalidResponse)?,
-            &[("pending", PrincipalState::Pending), ("active", PrincipalState::Active), ("suspended", PrincipalState::Suspended), ("revoked", PrincipalState::Revoked)],
+            row.principal_state
+                .as_deref()
+                .ok_or(AuthorityError::InvalidResponse)?,
+            &[
+                ("pending", PrincipalState::Pending),
+                ("active", PrincipalState::Active),
+                ("suspended", PrincipalState::Suspended),
+                ("revoked", PrincipalState::Revoked),
+            ],
         )?;
         Ok(Some(FederatedPrincipal {
             principal_id,
@@ -212,7 +229,12 @@ impl IdentityAuthority for PostgresIdentityAuthority {
         let roles = row.roles.ok_or(AuthorityError::InvalidResponse)?;
         let tenant_state = parse_state(
             &tenant.state,
-            &[("provisioning", TenantState::Provisioning), ("active", TenantState::Active), ("suspended", TenantState::Suspended), ("closed", TenantState::Closed)],
+            &[
+                ("provisioning", TenantState::Provisioning),
+                ("active", TenantState::Active),
+                ("suspended", TenantState::Suspended),
+                ("closed", TenantState::Closed),
+            ],
         )?;
         let principal_kind = parse_state(
             &principal.kind,
@@ -220,11 +242,21 @@ impl IdentityAuthority for PostgresIdentityAuthority {
         )?;
         let principal_state = parse_state(
             &principal.state,
-            &[("pending", PrincipalState::Pending), ("active", PrincipalState::Active), ("suspended", PrincipalState::Suspended), ("revoked", PrincipalState::Revoked)],
+            &[
+                ("pending", PrincipalState::Pending),
+                ("active", PrincipalState::Active),
+                ("suspended", PrincipalState::Suspended),
+                ("revoked", PrincipalState::Revoked),
+            ],
         )?;
         let membership_state = parse_state(
             &membership.state,
-            &[("pending", MembershipState::Pending), ("active", MembershipState::Active), ("suspended", MembershipState::Suspended), ("revoked", MembershipState::Revoked)],
+            &[
+                ("pending", MembershipState::Pending),
+                ("active", MembershipState::Active),
+                ("suspended", MembershipState::Suspended),
+                ("revoked", MembershipState::Revoked),
+            ],
         )?;
         let valid_from_unix = conservative_epoch_seconds(&membership.valid_from, true)?;
         let valid_until_unix = membership
@@ -271,9 +303,18 @@ mod tests {
 
     #[test]
     fn rounds_membership_boundaries_conservatively() {
-        assert_eq!(conservative_epoch_seconds("2026-01-01T00:00:00.000001+00:00", true).unwrap(), 1767225601);
-        assert_eq!(conservative_epoch_seconds("2026-01-01T00:00:00.000001+00:00", false).unwrap(), 1767225600);
-        assert_eq!(conservative_epoch_seconds("2026-01-01T00:00:00+00:00", true).unwrap(), 1767225600);
+        assert_eq!(
+            conservative_epoch_seconds("2026-01-01T00:00:00.000001+00:00", true).unwrap(),
+            1767225601
+        );
+        assert_eq!(
+            conservative_epoch_seconds("2026-01-01T00:00:00.000001+00:00", false).unwrap(),
+            1767225600
+        );
+        assert_eq!(
+            conservative_epoch_seconds("2026-01-01T00:00:00+00:00", true).unwrap(),
+            1767225600
+        );
     }
 
     #[test]
