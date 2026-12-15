@@ -404,4 +404,66 @@ GRANT EXECUTE ON FUNCTION snarg_identity.assign_membership_role(uuid,uuid,uuid,u
 GRANT EXECUTE ON FUNCTION snarg_identity.transition_tenant(uuid,bigint,text,uuid,uuid,text) TO snarg_identity_lifecycle;
 GRANT EXECUTE ON FUNCTION snarg_identity.transition_principal(uuid,bigint,text,uuid,uuid,text) TO snarg_identity_lifecycle;
 
+
+-- Narrow broker read API: return only the requested tenant/principal membership
+-- and its assigned roles. No federated issuer/subject, audit history, or unrelated
+-- tenant records are exposed. Missing/cross-tenant membership is an explicit deny result.
+CREATE FUNCTION snarg_identity.get_authorization_snapshot(
+  p_tenant_id uuid,
+  p_principal_id uuid
+) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, snarg_identity
+AS $authorization_snapshot$
+DECLARE
+  v_snapshot jsonb;
+BEGIN
+  IF p_tenant_id IS NULL OR p_principal_id IS NULL THEN
+    RETURN jsonb_build_object('found', false);
+  END IF;
+
+  SELECT jsonb_build_object(
+    'found', true,
+    'tenant', jsonb_build_object(
+      'id', t.tenant_id,
+      'state', t.state
+    ),
+    'principal', jsonb_build_object(
+      'id', p.principal_id,
+      'kind', p.kind,
+      'state', p.state
+    ),
+    'membership', jsonb_build_object(
+      'id', m.membership_id,
+      'state', m.state,
+      'version', m.version,
+      'valid_from', m.valid_from,
+      'valid_until', m.valid_until
+    ),
+    'roles', COALESCE((
+      SELECT jsonb_agg(
+        jsonb_build_object(
+          'id', r.role_id,
+          'key', r.role_key,
+          'state', r.state,
+          'scope_matches', (r.tenant_id IS NULL OR r.tenant_id = p_tenant_id),
+          'operations', to_jsonb(r.operations)
+        ) ORDER BY r.role_key
+      )
+      FROM snarg_identity.membership_roles mr
+      JOIN snarg_identity.roles r ON r.role_id = mr.role_id
+      WHERE mr.membership_id = m.membership_id
+    ), '[]'::jsonb)
+  )
+  INTO v_snapshot
+  FROM snarg_identity.tenants t
+  JOIN snarg_identity.memberships m ON m.tenant_id = t.tenant_id
+  JOIN snarg_identity.principals p ON p.principal_id = m.principal_id
+  WHERE t.tenant_id = p_tenant_id
+    AND p.principal_id = p_principal_id;
+
+  RETURN COALESCE(v_snapshot, jsonb_build_object('found', false));
+END;
+$authorization_snapshot$;
+
 COMMIT;
