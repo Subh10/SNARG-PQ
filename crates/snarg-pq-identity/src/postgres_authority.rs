@@ -10,12 +10,12 @@ use tokio::sync::Mutex;
 
 use chrono::{DateTime, FixedOffset};
 use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
-use tokio_postgres::{Client, Config, Error as PostgresError};
 use postgres_openssl::MakeTlsConnector;
 use serde::Deserialize;
 use serde_json::Value;
 
 use async_trait::async_trait;
+use tokio_postgres::{Client, Config, Error as PostgresError};
 
 use crate::broker::{
     AuthorityError, AuthorityRole, AuthorizationSnapshot, FederatedPrincipal, IdentityAuthority,
@@ -175,10 +175,7 @@ impl IdentityAuthority for PostgresIdentityAuthority {
         issuer: &str,
         subject: &str,
     ) -> Result<Option<FederatedPrincipal>, AuthorityError> {
-        let mut client = self
-            .client
-            .lock()
-            .await;
+        let mut client = self.client.lock().await;
         let row = client
             .query_one(
                 "SELECT snarg_identity.resolve_federated_principal($1, $2)",
