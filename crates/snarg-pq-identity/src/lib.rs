@@ -222,6 +222,13 @@ mod tests {
     }
 
     #[test]
+    fn denies_role_not_assigned_to_membership() {
+        let (t,p,mut m,r,q) = fixture();
+        m.role_ids.clear();
+        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::OperationNotGranted));
+    }
+
+    #[test]
     fn denies_zero_membership_version() {
         let (t,p,mut m,r,q) = fixture(); m.version = 0;
         assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::MembershipVersionInvalid));
