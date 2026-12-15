@@ -99,8 +99,9 @@ BEGIN
       RAISE EXCEPTION 'tenant context mismatch';
     END IF;
     IF p_worker_id IS NULL OR length(p_worker_id) NOT BETWEEN 1 AND 200
+       OR p_worker_id <> session_user
        OR p_lease_seconds IS NULL OR p_lease_seconds NOT BETWEEN 5 AND 300
-    THEN RAISE EXCEPTION 'invalid worker lease request'; END IF;
+    THEN RAISE EXCEPTION 'worker identity must match authenticated database principal and lease duration must be valid'; END IF;
 
     UPDATE aegis_authority.connector_dispatch_outbox o
        SET status='dead_letter', lease_owner=NULL, lease_until=NULL,
