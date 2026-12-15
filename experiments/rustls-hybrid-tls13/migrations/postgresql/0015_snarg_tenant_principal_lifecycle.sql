@@ -379,5 +379,7 @@ GRANT EXECUTE ON FUNCTION snarg_identity.link_federated_identity(uuid,uuid,text,
 GRANT EXECUTE ON FUNCTION snarg_identity.create_membership(uuid,uuid,uuid,timestamptz,timestamptz,uuid,uuid,text) TO snarg_identity_lifecycle;
 GRANT EXECUTE ON FUNCTION snarg_identity.transition_membership(uuid,bigint,text,uuid,uuid,text) TO snarg_identity_lifecycle;
 GRANT EXECUTE ON FUNCTION snarg_identity.assign_membership_role(uuid,uuid,uuid,uuid,text) TO snarg_identity_lifecycle;
+GRANT EXECUTE ON FUNCTION snarg_identity.transition_tenant(uuid,bigint,text,uuid,uuid,text) TO snarg_identity_lifecycle;
+GRANT EXECUTE ON FUNCTION snarg_identity.transition_principal(uuid,bigint,text,uuid,uuid,text) TO snarg_identity_lifecycle;
 
 COMMIT;
