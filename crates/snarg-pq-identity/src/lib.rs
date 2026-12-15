@@ -155,15 +155,17 @@ pub fn authorize(
     {
         return AuthorizationDecision::Deny(Denial::RoleRetired);
     }
-    if assigned_roles.iter().any(|role| {
-        matches!(&role.scope, RoleScope::Tenant(scope) if scope != &tenant.id)
-    }) {
+    if assigned_roles
+        .iter()
+        .any(|role| matches!(&role.scope, RoleScope::Tenant(scope) if scope != &tenant.id))
+    {
         return AuthorizationDecision::Deny(Denial::RoleTenantMismatch);
     }
 
-    if assigned_roles.iter().any(|role| {
-        role.state == RoleState::Active && role.operations.contains(request.operation)
-    }) {
+    if assigned_roles
+        .iter()
+        .any(|role| role.state == RoleState::Active && role.operations.contains(request.operation))
+    {
         return AuthorizationDecision::Allow;
     }
 
