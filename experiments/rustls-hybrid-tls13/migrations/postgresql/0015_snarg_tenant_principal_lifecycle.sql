@@ -1,13 +1,15 @@
 -- SNARG-PQ trusted tenant/principal authority lifecycle.
 -- PostgreSQL 14+. Additive migration; does not retrofit existing RLS policies.
 -- A separately authenticated broker must authorize each lifecycle request before
--- invoking these SECURITY DEFINER functions. The broker LOGIN is granted membership
--- in snarg_identity_lifecycle by deployment automation; it is not created here.
+-- invoking lifecycle SECURITY DEFINER functions. The lifecycle LOGIN is granted
+-- membership in snarg_identity_lifecycle; the read-only broker LOGIN uses the
+-- separate snarg_identity_broker role. Neither LOGIN is created here.
 
 BEGIN;
 
 CREATE ROLE snarg_identity_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
 CREATE ROLE snarg_identity_lifecycle NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+CREATE ROLE snarg_identity_broker NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
 
 CREATE SCHEMA snarg_identity AUTHORIZATION snarg_identity_owner;
 REVOKE ALL ON SCHEMA snarg_identity FROM PUBLIC;
@@ -468,6 +470,8 @@ $authorization_snapshot$;
 ALTER FUNCTION snarg_identity.get_authorization_snapshot(uuid,uuid) OWNER TO snarg_identity_owner;
 REVOKE ALL ON FUNCTION snarg_identity.get_authorization_snapshot(uuid,uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION snarg_identity.get_authorization_snapshot(uuid,uuid) TO snarg_identity_lifecycle;
+GRANT USAGE ON SCHEMA snarg_identity TO snarg_identity_broker;
+GRANT EXECUTE ON FUNCTION snarg_identity.get_authorization_snapshot(uuid,uuid) TO snarg_identity_broker;
 
 
 -- Resolve only the authenticated federation tuple to its immutable SNARG-PQ
@@ -508,5 +512,6 @@ $federated_principal_resolution$;
 ALTER FUNCTION snarg_identity.resolve_federated_principal(text,text) OWNER TO snarg_identity_owner;
 REVOKE ALL ON FUNCTION snarg_identity.resolve_federated_principal(text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION snarg_identity.resolve_federated_principal(text,text) TO snarg_identity_lifecycle;
+GRANT EXECUTE ON FUNCTION snarg_identity.resolve_federated_principal(text,text) TO snarg_identity_broker;
 
 COMMIT;
