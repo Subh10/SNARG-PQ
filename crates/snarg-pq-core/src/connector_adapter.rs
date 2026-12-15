@@ -272,7 +272,11 @@ mod tests {
     #[test]
     fn resolved_payload_enforces_body_and_content_type_bounds() {
         assert_eq!(
-            ResolvedConnectorPayload::new(hex::encode(Sha256::digest([])), "application/json", Vec::new()),
+            ResolvedConnectorPayload::new(
+                hex::encode(Sha256::digest([])),
+                "application/json",
+                Vec::new()
+            ),
             Err(ConnectorContractError::PayloadSizeExceeded)
         );
         assert_eq!(
