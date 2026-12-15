@@ -6,6 +6,7 @@
 //! additionally configure a private CA when the database uses a private PKI.
 
 use std::collections::BTreeSet;
+use std::sync::Mutex;
 
 use chrono::{DateTime, FixedOffset};
 use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
@@ -22,7 +23,7 @@ use crate::{MembershipState, PrincipalKind, PrincipalState, TenantState};
 /// A database-backed identity authority using the least-privilege
 /// `snarg_identity_lifecycle` capability role.
 pub struct PostgresIdentityAuthority {
-    client: Client,
+    client: Mutex<Client>,
 }
 
 #[derive(Debug)]
@@ -55,7 +56,7 @@ impl PostgresIdentityAuthority {
         client
             .batch_execute("SET ROLE snarg_identity_lifecycle")
             .map_err(PostgresAuthorityConnectError::Connection)?;
-        Ok(Self { client })
+        Ok(Self { client: Mutex::new(client) })
     }
 }
 
@@ -165,8 +166,11 @@ impl IdentityAuthority for PostgresIdentityAuthority {
         issuer: &str,
         subject: &str,
     ) -> Result<Option<FederatedPrincipal>, AuthorityError> {
-        let row = self
+        let mut client = self
             .client
+            .lock()
+            .map_err(|_| AuthorityError::Unavailable)?;
+        let row = client
             .query_one(
                 "SELECT snarg_identity.resolve_federated_principal($1, $2)",
                 &[&issuer, &subject],
