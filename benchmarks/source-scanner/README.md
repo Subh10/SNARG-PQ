@@ -1,6 +1,6 @@
 # Source scanner benchmark
 
-This is a reproducible, deliberately narrow benchmark for AEGIS-PQ's lexical
+This is a reproducible, deliberately narrow benchmark for SNARG-PQ's lexical
 Rust source-reference scanner. It compares the scanner's
 `source-api-reference` findings against manually reviewed package labels for
 seventeen complete upstream source files pinned to immutable Git commits.
@@ -29,7 +29,7 @@ git -C /tmp/aegis-pq-benchmark/signatures checkout 69d25bc5ba2f1512104e0341e1155
 # Repeat for the other five repositories using the manifest pins.
 ```
 
-Build the scanner from the AEGIS-PQ workspace:
+Build the scanner from the SNARG-PQ workspace:
 
 ```sh
 cargo build --release -p aegis-pq-core --bin aegis-pq-discover
@@ -68,9 +68,9 @@ the pinned source revision or scanner's supported package set changes.
 
 The first complete run scanned the four pinned repositories and compared the six complete audited source files against the manifest labels. Result: **5 true positives, 0 false positives, 0 false negatives; precision 1.00 and recall 1.00 within this audited-file benchmark**. Specificity is not measured because there is no defined true-negative universe. This is a small regression result, not an estimate of ecosystem-wide scanner accuracy.
 
-- Workflow: [run 47535972053](https://github.com/Subh10/Subh10-aegis-pq/actions/runs/47535972053)
+- Workflow: [run 47535972053](https://github.com/Subh10/SNARG-PQ/actions/runs/47535972053)
 - Machine-readable result: [2026-12-05.json](results/2026-12-05.json)
-- CI artifact: [benchmark result artifact](https://github.com/Subh10/Subh10-aegis-pq/actions/runs/47535972053/artifacts/15939442526)
+- CI artifact: [benchmark result artifact](https://github.com/Subh10/SNARG-PQ/actions/runs/47535972053/artifacts/15939442526)
 
 
 ## Expanded audited-file set — pending measurement
@@ -82,9 +82,9 @@ The benchmark now includes two additional complete upstream source files: `RustC
 
 The expanded benchmark scanned six complete audited source files across six pinned upstream repositories, including an intentionally empty-label source file whose documentation examples must not be reported as code references. Result: **8 true positives, 0 false positives, 0 false negatives; precision 1.00 and recall 1.00 within this six-file audited benchmark**. Specificity remains unmeasured because no true-negative universe is defined.
 
-- Workflow: [run 47536729182](https://github.com/Subh10/Subh10-aegis-pq/actions/runs/47536729182)
+- Workflow: [run 47536729182](https://github.com/Subh10/SNARG-PQ/actions/runs/47536729182)
 - Machine-readable result: [2026-12-05-expanded.json](results/2026-12-05-expanded.json)
-- CI artifact: [benchmark result artifact](https://github.com/Subh10/Subh10-aegis-pq/actions/runs/47536729182/artifacts/15939154712)
+- CI artifact: [benchmark result artifact](https://github.com/Subh10/SNARG-PQ/actions/runs/47536729182/artifacts/15939154712)
 
 The expanded result supersedes the four-file result only as the latest regression measurement; neither result estimates ecosystem-wide accuracy.
 
@@ -95,9 +95,9 @@ The manifest now contains 17 complete, manually reviewed source files across six
 
 Result: **28 true positives, 0 false positives, 0 false negatives; precision 1.00 and recall 1.00 within this 17-file audited benchmark**. Specificity remains unmeasured because no true-negative universe is defined.
 
-- Workflow: [run 47537936568](https://github.com/Subh10/Subh10-aegis-pq/actions/runs/47537936568)
+- Workflow: [run 47537936568](https://github.com/Subh10/SNARG-PQ/actions/runs/47537936568)
 - Machine-readable result: [2026-12-05-17-file.json](results/2026-12-05-17-file.json)
-- CI artifact: [benchmark result artifact](https://github.com/Subh10/Subh10-aegis-pq/actions/runs/47537936568/artifacts/15939349803)
+- CI artifact: [benchmark result artifact](https://github.com/Subh10/SNARG-PQ/actions/runs/47537936568/artifacts/15939349803)
 
 This remains a narrow manually labelled regression benchmark, not an estimate of ecosystem-wide scanner accuracy.
 
@@ -108,9 +108,9 @@ The next corpus revision adds four pinned upstream projects: RustCrypto elliptic
 
 The expanded run passed with **34 true positives, 0 false positives, and 0 false negatives**. Precision and recall are both **1.00 within this manually audited corpus**. Specificity remains unmeasured because no true-negative universe is defined.
 
-- Workflow: [run 47538717482](https://github.com/Subh10/Subh10-aegis-pq/actions/runs/47538717482)
+- Workflow: [run 47538717482](https://github.com/Subh10/SNARG-PQ/actions/runs/47538717482)
 - Machine-readable result: [2026-12-05-35-file.json](results/2026-12-05-35-file.json)
-- CI artifact: [benchmark result artifact](https://github.com/Subh10/Subh10-aegis-pq/actions/runs/47538717482/artifacts/15941010227)
+- CI artifact: [benchmark result artifact](https://github.com/Subh10/SNARG-PQ/actions/runs/47538717482/artifacts/15941010227)
 
 These metrics apply only to the 35 explicitly reviewed complete source files across ten pinned repositories. They are not an estimate of ecosystem-wide accuracy.
 
@@ -121,9 +121,9 @@ The benchmark contains 51 complete source files across 15 repositories, all chec
 
 The 51-file run passed with **38 true positives, 0 false positives, and 0 false negatives**. Precision and recall are both **1.00 within this manually audited corpus**. Specificity remains unmeasured because no true-negative universe is defined.
 
-- Workflow: [run 47539870032](https://github.com/Subh10/Subh10-aegis-pq/actions/runs/47539870032)
+- Workflow: [run 47539870032](https://github.com/Subh10/SNARG-PQ/actions/runs/47539870032)
 - Machine-readable result summary: [2026-12-05-51-file-summary.json](results/2026-12-05-51-file-summary.json)
-- Full per-file CI artifact: [benchmark artifact 15941077234](https://github.com/Subh10/Subh10-aegis-pq/actions/runs/47539870032/artifacts/15941077234)
+- Full per-file CI artifact: [benchmark artifact 15941077234](https://github.com/Subh10/SNARG-PQ/actions/runs/47539870032/artifacts/15941077234)
 
 These metrics apply only to the 51 explicitly reviewed complete source files across 15 pinned repositories. They are not an estimate of ecosystem-wide accuracy, runtime use, cryptographic correctness, or security.
 
@@ -134,9 +134,9 @@ Nine additional complete source files were manually inspected at the existing im
 
 The 60-file run passed with **47 true positives, 0 false positives, and 0 false negatives**. Precision and recall are both **1.00 within this manually audited corpus**. Specificity remains unmeasured because no true-negative universe is defined.
 
-- Workflow: [run 47540127279](https://github.com/Subh10/Subh10-aegis-pq/actions/runs/47540127279)
+- Workflow: [run 47540127279](https://github.com/Subh10/SNARG-PQ/actions/runs/47540127279)
 - Machine-readable result summary: [2026-12-05-60-file-summary.json](results/2026-12-05-60-file-summary.json)
-- Full per-file CI artifact: [benchmark artifact 15941207196](https://github.com/Subh10/Subh10-aegis-pq/actions/runs/47540127279/artifacts/15941207196)
+- Full per-file CI artifact: [benchmark artifact 15941207196](https://github.com/Subh10/SNARG-PQ/actions/runs/47540127279/artifacts/15941207196)
 
 These metrics apply only to the 60 explicitly reviewed complete source files across 15 pinned repositories. They are not an estimate of ecosystem-wide accuracy, runtime use, cryptographic correctness, or security.
 
