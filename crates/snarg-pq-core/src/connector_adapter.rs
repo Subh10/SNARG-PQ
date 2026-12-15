@@ -8,6 +8,7 @@
 
 use crate::connector_dispatch::ConnectorDispatchIntent;
 use crate::security_orchestration::ConnectorKind;
+use sha2::{Digest, Sha256};
 
 /// Version of the connector payload and adapter contract.
 pub const CONNECTOR_ADAPTER_CONTRACT_VERSION: &str = "1.0.0";
@@ -58,9 +59,9 @@ impl ConnectorPayloadReference {
 
 /// Bounded request bytes returned by an application-owned payload resolver.
 ///
-/// The resolver must compute the digest over the same canonical representation
-/// used when the dispatch intent was created. This type does not itself hash
-/// the bytes; the runtime must use a trusted resolver and verify that digest.
+/// The body is the canonical byte representation used when the dispatch intent
+/// was created. Construction verifies its SHA-256 digest before the payload can
+/// be bound to an intent or passed to an adapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedConnectorPayload {
     canonical_request_digest_hex: String,
@@ -77,6 +78,10 @@ impl ResolvedConnectorPayload {
         let canonical_request_digest_hex = canonical_request_digest_hex.into();
         let content_type = content_type.into();
         validate_digest(&canonical_request_digest_hex)?;
+        let actual_digest = hex::encode(Sha256::digest(&body));
+        if actual_digest != canonical_request_digest_hex.to_ascii_lowercase() {
+            return Err(ConnectorContractError::PayloadDigestMismatch);
+        }
         if content_type.trim().is_empty() || content_type.len() > 128 {
             return Err(ConnectorContractError::InvalidContentType);
         }
@@ -267,21 +272,31 @@ mod tests {
     #[test]
     fn resolved_payload_enforces_body_and_content_type_bounds() {
         assert_eq!(
-            ResolvedConnectorPayload::new("ab".repeat(32), "application/json", Vec::new()),
+            ResolvedConnectorPayload::new(hex::encode(Sha256::digest([])), "application/json", Vec::new()),
             Err(ConnectorContractError::PayloadSizeExceeded)
         );
         assert_eq!(
-            ResolvedConnectorPayload::new("ab".repeat(32), "", vec![1]),
+            ResolvedConnectorPayload::new(hex::encode(Sha256::digest([1])), "", vec![1]),
             Err(ConnectorContractError::InvalidContentType)
         );
         assert_eq!(
             ResolvedConnectorPayload::new(
-                "ab".repeat(32),
+                hex::encode(Sha256::digest(vec![0; MAX_CONNECTOR_PAYLOAD_BYTES + 1])),
                 "application/json",
                 vec![0; MAX_CONNECTOR_PAYLOAD_BYTES + 1]
             ),
             Err(ConnectorContractError::PayloadSizeExceeded)
         );
+    }
+
+    #[test]
+    fn rejects_payload_whose_bytes_do_not_match_declared_digest() {
+        let result = ResolvedConnectorPayload::new(
+            hex::encode(Sha256::digest(b\"approved body\")),
+            \"application/json\",
+            b\"tampered body\".to_vec(),
+        );
+        assert_eq!(result, Err(ConnectorContractError::PayloadDigestMismatch));
     }
 
     #[test]
