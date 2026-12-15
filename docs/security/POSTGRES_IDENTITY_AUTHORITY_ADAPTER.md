@@ -43,6 +43,11 @@ requires only schema USAGE and EXECUTE on the two read functions.
 
 ## Remaining production gates
 
+The adapter uses the synchronous postgres client. Do not call its blocking
+methods directly on an async executor thread; place authorization calls on a
+dedicated blocking worker pool or replace this adapter with an async pool before
+high-concurrency deployment.
+
 This adapter is not a deployable identity broker. Still required:
 
 1. Runtime integration tests against PostgreSQL 16 using the actual restricted
