@@ -89,7 +89,7 @@ impl MlKemAeadPlaintext {
 ///
 /// A fresh random 96-bit nonce is generated internally and returned alongside
 /// the ciphertext. associated_data is authenticated but not encrypted.
-/// The fixed AEGIS-PQ domain separator is prepended to the caller's AAD.
+/// The fixed legacy protocol domain separator is prepended to the caller's AAD.
 ///
 /// AES-GCM-SIV is nonce-misuse-resistant, not nonce-misuse-proof. Callers
 /// should still use a fresh nonce for every message and must not rely on this
@@ -179,7 +179,7 @@ mod tests {
         let receiver_secret = decapsulate(&private_key, &kem_ciphertext);
         let sender_key = derive_key(
             &sender_secret,
-            b"AEGIS-PQ test salt",
+            b"SNARG-PQ test salt",
             b"test/application/v1",
         )
         .expect("derive sender key");
