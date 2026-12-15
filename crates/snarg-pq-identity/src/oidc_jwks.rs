@@ -204,18 +204,18 @@ mod tests {
 
     #[test]
     fn rejects_non_https_jwks_endpoint() {
-        assert_eq!(
+        assert!(matches!(
             OidcJwksVerifier::new(policy(), "http://issuer.example/jwks"),
             Err(OidcVerificationError::InvalidConfiguration)
-        );
+        ));
     }
 
     #[test]
     fn rejects_jwks_endpoint_with_userinfo() {
-        assert_eq!(
+        assert!(matches!(
             OidcJwksVerifier::new(policy(), "https://user:pass@issuer.example/jwks"),
             Err(OidcVerificationError::InvalidConfiguration)
-        );
+        ));
     }
 
     #[test]
