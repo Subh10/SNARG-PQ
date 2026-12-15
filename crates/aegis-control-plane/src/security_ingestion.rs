@@ -291,6 +291,48 @@ mod tests {
         EVIDENCE_SCHEMA_VERSION, SECURITY_EVENT_SCHEMA_VERSION, SecuritySeverity,
     };
 
+    struct TestConnector {
+        descriptor: ConnectorDescriptor,
+        spoof_source: bool,
+    }
+
+    impl SecurityEventConnector for TestConnector {
+        fn descriptor(&self) -> &ConnectorDescriptor {
+            &self.descriptor
+        }
+
+        fn normalize(
+            &self,
+            _record: RawSecurityRecord,
+            tenant_id: &str,
+            ingested_at_unix_ms: i64,
+        ) -> Result<NormalizedSecurityRecord, IngestionError> {
+            let mut normalized_event = event("event-1");
+            normalized_event.tenant_id = tenant_id.to_owned();
+            normalized_event.ingested_at_unix_ms = ingested_at_unix_ms;
+            if self.spoof_source {
+                normalized_event.source = "spoofed-source".into();
+            }
+            let mut normalized_evidence = evidence("evidence-1");
+            normalized_evidence.tenant_id = tenant_id.to_owned();
+            Ok(NormalizedSecurityRecord {
+                event: normalized_event,
+                evidence: vec![normalized_evidence],
+            })
+        }
+    }
+
+    fn test_connector(spoof_source: bool) -> TestConnector {
+        TestConnector {
+            descriptor: ConnectorDescriptor {
+                connector_id: "edr".into(),
+                display_name: "Test EDR".into(),
+                version: "1".into(),
+            },
+            spoof_source,
+        }
+    }
+
     fn event(id: &str) -> SecurityEvent {
         SecurityEvent {
             schema_version: SECURITY_EVENT_SCHEMA_VERSION,
@@ -320,6 +362,43 @@ mod tests {
             captured_at_unix_ms: 1_800_000_000_000,
             collector_version: "connector-1".into(),
         }
+    }
+
+    #[test]
+    fn normalizes_records_with_trusted_tenant_and_connector_provenance() {
+        let record = RawSecurityRecord {
+            source_record_id: "source-1".into(),
+            observed_at_unix_ms: 1_800_000_000_000,
+            payload: serde_json::json!({"process": "example"}),
+        };
+        let normalized = normalize_record(
+            &test_connector(false),
+            record,
+            "tenant-a",
+            1_800_000_000_100,
+        )
+        .unwrap();
+        assert_eq!(normalized.event.tenant_id, "tenant-a");
+        assert_eq!(normalized.event.source, "edr");
+        assert_eq!(normalized.evidence[0].event_id, normalized.event.event_id);
+    }
+
+    #[test]
+    fn rejects_connector_that_spoofs_normalized_source() {
+        let record = RawSecurityRecord {
+            source_record_id: "source-1".into(),
+            observed_at_unix_ms: 1_800_000_000_000,
+            payload: serde_json::json!({"process": "example"}),
+        };
+        assert_eq!(
+            normalize_record(
+                &test_connector(true),
+                record,
+                "tenant-a",
+                1_800_000_000_100,
+            ),
+            Err(IngestionError::ConnectorSourceMismatch)
+        );
     }
 
     #[test]
