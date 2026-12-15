@@ -345,8 +345,8 @@ mod tests {
         assert_eq!(result.membership_version, 4);
     }
 
-    #[test]
-    fn denies_unknown_federated_identity() {
+    #[tokio::test]
+    async fn denies_unknown_federated_identity() {
         let mut store = authority();
         store.federated = None;
         assert_eq!(
@@ -355,8 +355,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn denies_inactive_identity_and_principal() {
+    #[tokio::test]
+    async fn denies_inactive_identity_and_principal() {
         let mut store = authority();
         store.federated.as_mut().unwrap().identity_active = false;
         assert_eq!(
@@ -365,8 +365,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn denies_workload_credentials_until_a_separate_verifier_exists() {
+    #[tokio::test]
+    async fn denies_workload_credentials_until_a_separate_verifier_exists() {
         let mut store = authority();
         store.federated.as_mut().unwrap().credential_class = PrincipalKind::Worker;
         assert_eq!(
@@ -375,8 +375,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn denies_cross_tenant_requests() {
+    #[tokio::test]
+    async fn denies_cross_tenant_requests() {
         let store = authority();
         let mut req = request();
         req.tenant_id = "tenant-b";
@@ -386,8 +386,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn denies_expired_membership_and_ungranted_operation() {
+    #[tokio::test]
+    async fn denies_expired_membership_and_ungranted_operation() {
         let store = authority();
         let mut req = request();
         assert_eq!(
@@ -401,8 +401,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn denies_dependency_outage() {
+    #[tokio::test]
+    async fn denies_dependency_outage() {
         let mut store = authority();
         store.fail = true;
         assert_eq!(
@@ -411,8 +411,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn denies_role_scope_mismatch_and_inactive_tenant() {
+    #[tokio::test]
+    async fn denies_role_scope_mismatch_and_inactive_tenant() {
         let mut store = authority();
         store.snapshot.as_mut().unwrap().roles[0].scope_matches_requested_tenant = false;
         assert_eq!(
@@ -427,8 +427,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn rejects_empty_tenant_and_operation() {
+    #[tokio::test]
+    async fn rejects_empty_tenant_and_operation() {
         let mut req = request();
         req.tenant_id = " ";
         assert_eq!(
@@ -443,8 +443,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn rejects_authority_snapshot_principal_mismatch() {
+    #[tokio::test]
+    async fn rejects_authority_snapshot_principal_mismatch() {
         let mut store = authority();
         store.snapshot.as_mut().unwrap().principal_id = "principal-other".into();
         assert_eq!(
@@ -453,8 +453,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn provider_roles_are_not_inferred_from_claims() {
+    #[tokio::test]
+    async fn provider_roles_are_not_inferred_from_claims() {
         let mut store = authority();
         store.snapshot.as_mut().unwrap().roles.clear();
         assert_eq!(
