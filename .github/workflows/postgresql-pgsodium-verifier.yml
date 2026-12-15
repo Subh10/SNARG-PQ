@@ -79,6 +79,6 @@ jobs:
 
       - name: Apply isolated transaction-bound identity PoC DDL
         run: |
-          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \\
-            --dbname=snarg_pgsodium_smoke \\
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
             --file=experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.sql
