@@ -10,6 +10,10 @@
 -- on the SAME backend and transaction -> perform tenant-scoped work -> commit.
 -- Do not use this with autocommit split calls.
 
+-- pgsodium's DDL event trigger reads this custom setting on ALTER OWNER.
+-- Disable only that optional masking trigger for this isolated test schema setup.
+SET pgsodium.enable_event_trigger = off;
+
 BEGIN;
 
 CREATE ROLE snarg_identity_owner NOLOGIN NOSUPERUSER NOBYPASSRLS;
