@@ -21,7 +21,7 @@ use crate::broker::{
 use crate::{MembershipState, PrincipalKind, PrincipalState, TenantState};
 
 /// A database-backed identity authority using the least-privilege
-/// `snarg_identity_lifecycle` capability role.
+/// `snarg_identity_broker` capability role.
 pub struct PostgresIdentityAuthority {
     client: Mutex<Client>,
 }
@@ -36,7 +36,7 @@ impl PostgresIdentityAuthority {
     /// Connect using TLS with certificate-chain and hostname verification.
     ///
     /// The supplied Config must identify the broker LOGIN that is a member of
-    /// `snarg_identity_lifecycle`. Do not use a superuser, table owner, or
+    /// `snarg_identity_broker`. Do not use a superuser, table owner, or
     /// BYPASSRLS role. Configure a private trust root on the host when needed.
     pub fn connect(config: &mut Config) -> Result<Self, PostgresAuthorityConnectError> {
         let mut builder = SslConnector::builder(SslMethod::tls_client())
@@ -53,7 +53,7 @@ impl PostgresIdentityAuthority {
         // assume it on this dedicated connection; fail closed if the broker
         // LOGIN has not been granted membership.
         client
-            .batch_execute("SET ROLE snarg_identity_lifecycle")
+            .batch_execute("SET ROLE snarg_identity_broker")
             .map_err(PostgresAuthorityConnectError::Connection)?;
         Ok(Self {
             client: Mutex::new(client),
