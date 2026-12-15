@@ -293,6 +293,73 @@ BEGIN
 END;
 $$;
 
+
+INSERT INTO snarg_identity.roles(role_id,tenant_id,role_key,state,operations) VALUES
+ ('10000000-0000-4000-8000-000000000001',NULL,'tenant-owner','active',ARRAY['tenant.manage','identity.manage','security.read','security.respond','audit.read']),
+ ('10000000-0000-4000-8000-000000000002',NULL,'tenant-admin','active',ARRAY['identity.manage','security.read','security.respond','audit.read']),
+ ('10000000-0000-4000-8000-000000000003',NULL,'security-admin','active',ARRAY['security.read','security.respond','policy.manage','audit.read']),
+ ('10000000-0000-4000-8000-000000000004',NULL,'operator','active',ARRAY['security.read','security.respond']),
+ ('10000000-0000-4000-8000-000000000005',NULL,'auditor','active',ARRAY['security.read','audit.read']),
+ ('10000000-0000-4000-8000-000000000006',NULL,'read-only','active',ARRAY['security.read']);
+
+CREATE FUNCTION snarg_identity.transition_tenant(
+ p_tenant_id uuid,p_expected_version bigint,p_new_state text,
+ p_actor uuid,p_correlation uuid,p_reason text
+) RETURNS bigint
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, snarg_identity
+AS $
+DECLARE v_row snarg_identity.tenants%ROWTYPE; v_version bigint;
+BEGIN
+ SELECT * INTO v_row FROM snarg_identity.tenants WHERE tenant_id=p_tenant_id FOR UPDATE;
+ IF NOT FOUND OR v_row.version<>p_expected_version THEN
+   RAISE EXCEPTION 'tenant missing or stale version' USING ERRCODE='40001';
+ END IF;
+ IF p_new_state NOT IN ('active','suspended','closed') OR v_row.state='closed'
+   OR (v_row.state='provisioning' AND p_new_state NOT IN ('active','suspended','closed'))
+   OR (v_row.state='active' AND p_new_state NOT IN ('suspended','closed'))
+   OR (v_row.state='suspended' AND p_new_state NOT IN ('active','closed')) THEN
+   RAISE EXCEPTION 'invalid tenant lifecycle transition' USING ERRCODE='23514';
+ END IF;
+ UPDATE snarg_identity.tenants SET state=p_new_state,version=version+1,
+   updated_at=clock_timestamp(),closed_at=CASE WHEN p_new_state='closed' THEN clock_timestamp() ELSE NULL END
+   WHERE tenant_id=p_tenant_id RETURNING version INTO v_version;
+ INSERT INTO snarg_identity.lifecycle_audit(audit_id,tenant_id,actor_principal_id,action,target_kind,target_id,correlation_id,reason,metadata)
+ VALUES(gen_random_uuid(),p_tenant_id,p_actor,'tenant.state_changed','tenant',p_tenant_id,p_correlation,p_reason,
+   jsonb_build_object('from',v_row.state,'to',p_new_state,'old_version',v_row.version,'new_version',v_version));
+ RETURN v_version;
+END;
+$;
+
+CREATE FUNCTION snarg_identity.transition_principal(
+ p_principal_id uuid,p_expected_version bigint,p_new_state text,
+ p_actor uuid,p_correlation uuid,p_reason text
+) RETURNS bigint
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, snarg_identity
+AS $
+DECLARE v_row snarg_identity.principals%ROWTYPE; v_version bigint;
+BEGIN
+ SELECT * INTO v_row FROM snarg_identity.principals WHERE principal_id=p_principal_id FOR UPDATE;
+ IF NOT FOUND OR v_row.version<>p_expected_version THEN
+   RAISE EXCEPTION 'principal missing or stale version' USING ERRCODE='40001';
+ END IF;
+ IF p_new_state NOT IN ('active','suspended','revoked') OR v_row.state='revoked'
+   OR (v_row.state='pending' AND p_new_state NOT IN ('active','suspended','revoked'))
+   OR (v_row.state='active' AND p_new_state NOT IN ('suspended','revoked'))
+   OR (v_row.state='suspended' AND p_new_state NOT IN ('active','revoked')) THEN
+   RAISE EXCEPTION 'invalid principal lifecycle transition' USING ERRCODE='23514';
+ END IF;
+ UPDATE snarg_identity.principals SET state=p_new_state,version=version+1,
+   updated_at=clock_timestamp(),revoked_at=CASE WHEN p_new_state='revoked' THEN clock_timestamp() ELSE NULL END
+   WHERE principal_id=p_principal_id RETURNING version INTO v_version;
+ INSERT INTO snarg_identity.lifecycle_audit(audit_id,actor_principal_id,action,target_kind,target_id,correlation_id,reason,metadata)
+ VALUES(gen_random_uuid(),p_actor,'principal.state_changed','principal',p_principal_id,p_correlation,p_reason,
+   jsonb_build_object('from',v_row.state,'to',p_new_state,'old_version',v_row.version,'new_version',v_version));
+ RETURN v_version;
+END;
+$;
+
 RESET ROLE;
 
 ALTER TABLE snarg_identity.tenants OWNER TO snarg_identity_owner;
