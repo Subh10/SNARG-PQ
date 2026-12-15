@@ -67,3 +67,11 @@ Migration `0012_saas_application_inventory.sql` adds tenant-scoped connector ins
 The `saas_inventory` module provides tenant-session-bound upsert and bounded listing operations for normalized application observations. Source metadata must be a JSON object. Connector credentials and secret values do not belong in inventory metadata; deployments should retain only secret-manager references outside this schema.
 
 This increment is an inventory persistence foundation, not autonomous SaaS discovery or a completed connector. It does not install connectors, authenticate to SaaS vendors, schedule sync jobs, resolve duplicate identities, collect usage/license facts, or provide an HTTP API/UI. The trusted ingestion service must validate connector provenance and sanitize metadata before calling the module. Apply migration 0012 after migration 0011 before using these functions.
+
+## Security event and evidence persistence (PR #134)
+
+Migration `0013_tenant_isolated_security_event_store.sql` adds tenant-scoped normalized security event and evidence-reference tables. Both enforce forced row-level security; evidence references use a composite tenant/event foreign key. Database triggers reject ordinary UPDATE and DELETE operations on both record types.
+
+The `security_event_store` module inserts validated event and evidence contracts only inside an existing verified `TenantSession`, and rejects a payload tenant that differs from the session tenant. Duplicate source event identities are rejected rather than overwritten. Apply migrations 0011, 0012 and 0013 in order.
+
+This is relational metadata persistence, not raw evidence storage, WORM retention, source authentication, connector ingestion, or a tamper-proof audit system. Database owners/superusers can alter triggers and privileges; stronger evidentiary guarantees require independently controlled immutable storage and external audit anchoring.
