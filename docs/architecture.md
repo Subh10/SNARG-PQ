@@ -2,7 +2,9 @@
 
 ## Goals
 
-SNARG-PQ is an evidence-first defensive security platform spanning active telemetry, agentic threat detection and response, AI-assisted application security, enterprise security governance, and cryptographic/post-quantum posture. The architecture separates production-intended service boundaries from experimental research and requires each capability to pass explicit security and operational release gates.
+SNARG-PQ's objective is a unified platform with the combined strategic utility of SandboxAQ, Corma and Torq, designed from the ground up for sovereign institutions and large enterprises. The architecture unifies active telemetry and agentic-threat defense, AI-assisted AppSec, enterprise asset/security governance, approval-controlled automation, and cryptographic/PQC intelligence. These are strategic reference categories, not claims of current vendor feature parity.
+
+The architecture is evidence-first and sovereignty-aware: tenant isolation, verified identity, data residency and control, deployment options, auditability, key custody, operational resilience and accountable human approval are foundational requirements. Production-intended service boundaries remain separate from experimental research, and every capability must pass explicit security and operational release gates.
 
 The target operating loop is continuous observation, event normalization, behavioral correlation, evidence-linked investigation, policy decision, guarded response and durable audit. This is a target architecture; the currently released repository does not yet implement the complete loop.
 
