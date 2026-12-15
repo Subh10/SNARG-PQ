@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use async_trait::async_trait;
-use tokio_postgres::{config::SslMode, Client, Config, Error as PostgresError};
+use tokio_postgres::{Client, Config, Error as PostgresError, config::SslMode};
 
 use crate::broker::{
     AuthorityError, AuthorityRole, AuthorizationSnapshot, FederatedPrincipal, IdentityAuthority,
