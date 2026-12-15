@@ -530,12 +530,12 @@ mod tests {
         let body = vec![b' '; MAX_JWKS_BYTES + 1];
         let mut chunked = Vec::new();
         for chunk in body.chunks(16 * 1024) {
-            chunked.extend_from_slice(format!("{:X}\\r\\n", chunk.len()).as_bytes());
+            chunked.extend_from_slice(format!("{:X}\r\n", chunk.len()).as_bytes());
             chunked.extend_from_slice(chunk);
-            chunked.extend_from_slice(b"\\r\\n");
+            chunked.extend_from_slice(b"\r\n");
         }
-        chunked.extend_from_slice(b"0\\r\\n\\r\\n");
-        let response = http_response("200 OK", "Transfer-Encoding: chunked\\r\\n", &chunked);
+        chunked.extend_from_slice(b"0\r\n\r\n");
+        let response = http_response("200 OK", "Transfer-Encoding: chunked\r\n", &chunked);
         let url = spawn_http_response(response);
         let mut verifier = OidcJwksVerifier::new(policy(), "https://issuer.example/jwks").unwrap();
         verifier.jwks_url = reqwest::Url::parse(&url).unwrap();
