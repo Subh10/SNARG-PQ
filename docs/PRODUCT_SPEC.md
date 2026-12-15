@@ -1,4 +1,4 @@
-# AEGIS-PQ Discover — Product Specification
+# SNARG-PQ — Product Specification
 
 **Status:** Proposed MVP scope, derived from the repository audit  
 **Product vision:** Enterprise Cryptographic Intelligence & Post-Quantum Migration Platform  
@@ -16,7 +16,7 @@ The initial buyer/user is a product-security, application-security, or platform-
 
 ## 2. Product promise
 
-AEGIS-PQ Discover produces a reproducible, evidence-labelled inventory of recognized cryptographic dependencies and source-level API references in supported Rust projects. It distinguishes declarations and references from runtime-observed or independently verified behavior.
+SNARG-PQ is the product platform for continuous security intelligence, agentic threat detection and response, AI-assisted application security, enterprise security governance, and cryptographic/PQC posture. The Rust cryptographic inventory and Discover CLI are the currently released product wedge; broader capabilities must be described as implemented only when their code and validation evidence are present.
 
 It does not claim that a repository is quantum-safe, vulnerable, compliant, or using a dependency at runtime.
 
@@ -32,13 +32,13 @@ Every finding must carry exactly one primary evidence type:
 | `runtime-observation` | A separately designed runtime sensor observed an event | All possible runtime paths or complete coverage |
 | `independently-verified` | A documented external verification process corroborated a claim | Any scope beyond the verification record |
 
-The initial MVP supports manifest and lockfile evidence plus an early lexical Rust crate-path reference scanner. Runtime observation and independent verification are later, separate integrations.
+The currently available scanner supports manifest and lockfile evidence plus a bounded lexical Rust crate-path reference scanner. Runtime telemetry, behavioral correlation and independent verification require separate implementations and evidence.
 
 Confidence must be tied to evidence type and measured analyzer behavior. Do not invent numeric confidence percentages before precision/recall evaluation on a labelled corpus.
 
 ### Current implementation checkpoint
 
-The repository now includes an early local `aegis-pq-discover` CLI. It reads the root `Cargo.lock` when present, otherwise the root `Cargo.toml` and bounded workspace member manifests, and emits the current version-1 evidence JSON to stdout. It does not execute Cargo or project code. The CLI applies a bundled registry (`2026.12.0`) with exact package-name rules, stable rule IDs, and source references. Unknown names remain explicitly `unclassified`; a match is dependency-name evidence only, not proof of runtime use or algorithm configuration.
+The current repository includes a local `aegis-pq-discover` CLI. It reads the root `Cargo.lock` when present, otherwise the root `Cargo.toml` and bounded workspace member manifests, and emits the current version-1 evidence JSON to stdout. It does not execute Cargo or project code. The CLI applies a bundled registry (`2026.12.0`) with exact package-name rules, stable rule IDs, and source references. Unknown names remain explicitly `unclassified`; a match is dependency-name evidence only, not proof of runtime use or algorithm configuration.
 
 Without a lockfile, the CLI enumerates explicit workspace member paths and one-level trailing-wildcard patterns, applies workspace dependency inheritance (`workspace = true`), and reads normal, development, build, and target-specific dependency declarations. Excluded members are skipped. Discovery is bounded to 2,000 members and 4 MiB per manifest; complex glob patterns are not supported. With a lockfile, the CLI identifies workspace package roots from their manifests and traverses Cargo.lock dependency edges, reporting reachable package nodes as direct or transitive by shortest graph distance. It skips ambiguous dependency references rather than guessing. Cargo.lock does not preserve dependency kind, so development/build/target distinctions cannot be recovered from this evidence; packages remain unknown-scope when workspace roots cannot be identified. The CLI additionally scans bounded `.rs` files for recognized crate-root paths, masks comments and string literals, and records source file/line references as `source-api-reference` evidence. This lexical scan does not resolve `use` aliases, macros, re-exports, type-checking, call reachability, or runtime execution; it is not a complete Rust parser. The current JSON is an initial internal evidence envelope, not yet a validated CBOM or SARIF export. A hand-labelled regression corpus records 14 true positives, 8 true negatives, and one known false positive caused by a nested module sharing a recognized crate-root name (fixture-only precision 93.3%, recall 100%). A second regression set uses pinned, attributed excerpts from public Rust repositories for ML-DSA, ML-KEM, RSA, and X25519, plus a documentation-comment-only negative case; see `docs/source-scanner-benchmark.md`. It is still a small excerpt corpus, not a representative ecosystem benchmark. These small-fixture metrics are regression indicators only, not real-world accuracy estimates; broader labelled repositories are required before any confidence claim.
 
