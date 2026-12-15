@@ -35,6 +35,12 @@ The PostgreSQL lifecycle migration exposes a restricted `resolve_federated_princ
 
 This lookup is strictly downstream of credential verification. The broker must first validate the OIDC token or workload-identity credential against configured trust material (issuer, signature algorithm/key, audience, time claims, token type and workload trust domain). Only then may it use the verified issuer+subject tuple for principal resolution. The lookup does not authenticate the caller, prove tenant membership, authorize an operation, or issue a database assertion. Suspended/revoked identity or principal states must be denied by the broker. The database function must never be exposed as an unauthenticated public endpoint.
 
+## Federation verifier implementation boundary
+
+The identity crate now defines post-cryptographic claim-validation contracts for OIDC and SPIFFE identifiers. OIDC claim checks cover exact issuer, audience, authorized-party handling for multiple audiences, subject presence, expiry, not-before, issued-at age, clock skew, and nonce. SPIFFE identifier checks cover exact trust domain, URI shape, traversal/query rejection, and an explicit workload-ID allowlist.
+
+These functions are not cryptographic verifiers. Before invoking OIDC claim validation, a production adapter must validate the compact JWT signature using a strict algorithm allowlist and issuer-bound JWKS, including safe key rotation and cache behavior. Before invoking SPIFFE ID validation, a production adapter must validate the X.509 SVID chain, URI SAN, validity, trust bundle and rotation/revocation semantics. TLS peer authentication and credential-to-principal mapping must remain server-side. No network key discovery, JWT signature validation, X.509 chain validation, SPIFFE Workload API client, or live IdP integration is implemented by the current contract module.
+
 ## Authorization model
 
 The initial model is RBAC with explicit operation scopes and resource constraints. Role names map to versioned SNARG-PQ policy bundles; they are not SQL privileges. The broker authorizes a normalized operation tuple (service, resource type, operation, side-effect class) against active membership roles and policy version. Tenant custom policy may narrow permissions but cannot widen mandatory platform safety constraints.

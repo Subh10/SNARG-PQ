@@ -4,6 +4,8 @@
 //! It does not authenticate credentials, persist lifecycle state, issue
 //! database assertions, or provide a production identity broker.
 
+pub mod federation;
+
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
