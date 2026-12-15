@@ -17,7 +17,7 @@ certificate verification and hostname verification through OpenSSL. The
 system trust store is used by default; deployments with a private CA must
 install/configure the appropriate trust roots. The caller-supplied
 `postgres::Config` must identify a dedicated broker LOGIN that is a member of
-`snarg_identity_lifecycle`.
+`snarg_identity_broker`.
 
 Do not use a superuser, schema/table owner, migration account, or role with
 `BYPASSRLS`. Migration 0015 intentionally does not create a LOGIN or grant
