@@ -204,6 +204,10 @@ jobs:
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0015_snarg_tenant_principal_lifecycle.sql
       - name: Test trusted tenant/principal lifecycle procedures and isolation
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_identity_lifecycle_contract.sh
+      - name: Test read-only identity broker LOGIN privileges
+        env:
+          BROKER_DATABASE_URL: postgresql://snarg_identity_broker_login:ci_only_snarg_identity_broker@localhost:5432/aegis_test
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_identity_broker_login.sh
       - name: Apply verifier-profile version reservation migration
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0008_verifier_profile_version_reservations.sql
       - name: Create isolated verifier allocator database
