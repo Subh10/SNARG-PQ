@@ -1,0 +1,316 @@
+-- SNARG-PQ trusted tenant/principal authority lifecycle.
+-- PostgreSQL 14+. Additive migration; does not retrofit existing RLS policies.
+-- A separately authenticated broker must authorize each lifecycle request before
+-- invoking these SECURITY DEFINER functions. The broker LOGIN is granted membership
+-- in snarg_identity_lifecycle by deployment automation; it is not created here.
+
+BEGIN;
+
+CREATE ROLE snarg_identity_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+CREATE ROLE snarg_identity_lifecycle NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+
+CREATE SCHEMA snarg_identity AUTHORIZATION snarg_identity_owner;
+REVOKE ALL ON SCHEMA snarg_identity FROM PUBLIC;
+
+SET ROLE snarg_identity_owner;
+
+CREATE TABLE snarg_identity.tenants (
+  tenant_id uuid PRIMARY KEY,
+  tenant_key text NOT NULL UNIQUE CHECK (tenant_key ~ '^[a-z0-9][a-z0-9-]{1,62}$'),
+  display_name text NOT NULL CHECK (length(btrim(display_name)) BETWEEN 1 AND 200),
+  state text NOT NULL CHECK (state IN ('provisioning','active','suspended','closed')),
+  version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  closed_at timestamptz,
+  CHECK ((state = 'closed') = (closed_at IS NOT NULL))
+);
+
+CREATE TABLE snarg_identity.principals (
+  principal_id uuid PRIMARY KEY,
+  kind text NOT NULL CHECK (kind IN ('human','service','worker')),
+  state text NOT NULL CHECK (state IN ('pending','active','suspended','revoked')),
+  version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  revoked_at timestamptz,
+  UNIQUE (principal_id, kind),
+  CHECK ((state = 'revoked') = (revoked_at IS NOT NULL))
+);
+
+CREATE TABLE snarg_identity.federated_identities (
+  identity_id uuid PRIMARY KEY,
+  principal_id uuid NOT NULL REFERENCES snarg_identity.principals(principal_id) ON DELETE RESTRICT,
+  credential_class text NOT NULL CHECK (credential_class IN ('human','service','worker')),
+  issuer text NOT NULL CHECK (length(btrim(issuer)) BETWEEN 1 AND 2048),
+  subject text NOT NULL CHECK (length(btrim(subject)) BETWEEN 1 AND 2048),
+  state text NOT NULL CHECK (state IN ('active','suspended','revoked')),
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  revoked_at timestamptz,
+  UNIQUE (issuer, subject),
+  FOREIGN KEY (principal_id, credential_class)
+    REFERENCES snarg_identity.principals(principal_id, kind) ON DELETE RESTRICT,
+  CHECK ((state = 'revoked') = (revoked_at IS NOT NULL))
+);
+
+CREATE TABLE snarg_identity.memberships (
+  membership_id uuid PRIMARY KEY,
+  tenant_id uuid NOT NULL REFERENCES snarg_identity.tenants(tenant_id) ON DELETE RESTRICT,
+  principal_id uuid NOT NULL REFERENCES snarg_identity.principals(principal_id) ON DELETE RESTRICT,
+  state text NOT NULL CHECK (state IN ('pending','active','suspended','revoked')),
+  version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
+  valid_from timestamptz NOT NULL DEFAULT clock_timestamp(),
+  valid_until timestamptz,
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  revoked_at timestamptz,
+  UNIQUE (tenant_id, principal_id),
+  CHECK (valid_until IS NULL OR valid_until > valid_from),
+  CHECK ((state = 'revoked') = (revoked_at IS NOT NULL))
+);
+
+CREATE TABLE snarg_identity.roles (
+  role_id uuid PRIMARY KEY,
+  tenant_id uuid REFERENCES snarg_identity.tenants(tenant_id) ON DELETE RESTRICT,
+  role_key text NOT NULL CHECK (role_key ~ '^[a-z][a-z0-9_.-]{1,95}$'),
+  state text NOT NULL CHECK (state IN ('active','retired')),
+  operations text[] NOT NULL CHECK (cardinality(operations) > 0),
+  UNIQUE (role_id, tenant_id)
+);
+CREATE UNIQUE INDEX snarg_identity_global_role_key ON snarg_identity.roles(role_key) WHERE tenant_id IS NULL;
+CREATE UNIQUE INDEX snarg_identity_tenant_role_key ON snarg_identity.roles(tenant_id, role_key) WHERE tenant_id IS NOT NULL;
+
+CREATE TABLE snarg_identity.membership_roles (
+  membership_id uuid NOT NULL REFERENCES snarg_identity.memberships(membership_id) ON DELETE RESTRICT,
+  role_id uuid NOT NULL REFERENCES snarg_identity.roles(role_id) ON DELETE RESTRICT,
+  granted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  granted_by uuid REFERENCES snarg_identity.principals(principal_id) ON DELETE RESTRICT,
+  grant_reason text NOT NULL CHECK (length(btrim(grant_reason)) BETWEEN 1 AND 1000),
+  PRIMARY KEY (membership_id, role_id)
+);
+
+CREATE TABLE snarg_identity.lifecycle_audit (
+  audit_id uuid PRIMARY KEY,
+  tenant_id uuid,
+  actor_principal_id uuid REFERENCES snarg_identity.principals(principal_id) ON DELETE RESTRICT,
+  action text NOT NULL,
+  target_kind text NOT NULL,
+  target_id uuid NOT NULL,
+  correlation_id uuid NOT NULL,
+  reason text NOT NULL,
+  occurred_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  metadata jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(metadata) = 'object')
+);
+CREATE INDEX identity_lifecycle_audit_tenant_time ON snarg_identity.lifecycle_audit(tenant_id, occurred_at DESC);
+
+CREATE FUNCTION snarg_identity.reject_audit_mutation()
+RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+  RAISE EXCEPTION 'identity lifecycle audit is append-only';
+END;
+$$;
+CREATE TRIGGER lifecycle_audit_no_update_delete
+  BEFORE UPDATE OR DELETE ON snarg_identity.lifecycle_audit
+  FOR EACH ROW EXECUTE FUNCTION snarg_identity.reject_audit_mutation();
+CREATE TRIGGER lifecycle_audit_no_truncate
+  BEFORE TRUNCATE ON snarg_identity.lifecycle_audit
+  FOR EACH STATEMENT EXECUTE FUNCTION snarg_identity.reject_audit_mutation();
+
+CREATE FUNCTION snarg_identity.create_tenant(
+  p_tenant_id uuid, p_tenant_key text, p_display_name text,
+  p_actor uuid, p_correlation uuid, p_reason text
+) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, snarg_identity
+AS $$
+DECLARE v_existing snarg_identity.tenants%ROWTYPE;
+BEGIN
+  IF p_tenant_id IS NULL OR p_correlation IS NULL OR length(btrim(coalesce(p_reason,''))) = 0 THEN
+    RAISE EXCEPTION 'invalid tenant provisioning request' USING ERRCODE='22023';
+  END IF;
+  INSERT INTO snarg_identity.tenants(tenant_id,tenant_key,display_name,state)
+  VALUES(p_tenant_id,p_tenant_key,p_display_name,'provisioning')
+  ON CONFLICT (tenant_id) DO NOTHING;
+  SELECT * INTO v_existing FROM snarg_identity.tenants WHERE tenant_id=p_tenant_id FOR UPDATE;
+  IF v_existing.tenant_key <> p_tenant_key OR v_existing.display_name <> p_display_name THEN
+    RAISE EXCEPTION 'tenant idempotency conflict' USING ERRCODE='23505';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM snarg_identity.lifecycle_audit
+                 WHERE correlation_id=p_correlation AND target_id=p_tenant_id
+                   AND action='tenant.provisioned') THEN
+    INSERT INTO snarg_identity.lifecycle_audit(audit_id,tenant_id,actor_principal_id,action,target_kind,target_id,correlation_id,reason)
+    VALUES(gen_random_uuid(),p_tenant_id,p_actor,'tenant.provisioned','tenant',p_tenant_id,p_correlation,p_reason);
+  END IF;
+  RETURN p_tenant_id;
+END;
+$$;
+
+CREATE FUNCTION snarg_identity.create_principal(
+  p_principal_id uuid, p_kind text, p_actor uuid, p_correlation uuid, p_reason text
+) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, snarg_identity
+AS $$
+DECLARE v_kind text;
+BEGIN
+  IF p_principal_id IS NULL OR p_correlation IS NULL OR p_kind NOT IN ('human','service','worker')
+     OR length(btrim(coalesce(p_reason,'')))=0 THEN
+    RAISE EXCEPTION 'invalid principal provisioning request' USING ERRCODE='22023';
+  END IF;
+  INSERT INTO snarg_identity.principals(principal_id,kind,state)
+  VALUES(p_principal_id,p_kind,'pending') ON CONFLICT(principal_id) DO NOTHING;
+  SELECT kind INTO v_kind FROM snarg_identity.principals WHERE principal_id=p_principal_id FOR UPDATE;
+  IF v_kind IS DISTINCT FROM p_kind THEN
+    RAISE EXCEPTION 'principal idempotency conflict' USING ERRCODE='23505';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM snarg_identity.lifecycle_audit
+                 WHERE correlation_id=p_correlation AND target_id=p_principal_id AND action='principal.provisioned') THEN
+    INSERT INTO snarg_identity.lifecycle_audit(audit_id,actor_principal_id,action,target_kind,target_id,correlation_id,reason)
+    VALUES(gen_random_uuid(),p_actor,'principal.provisioned','principal',p_principal_id,p_correlation,p_reason);
+  END IF;
+  RETURN p_principal_id;
+END;
+$$;
+
+CREATE FUNCTION snarg_identity.link_federated_identity(
+  p_identity_id uuid, p_principal_id uuid, p_issuer text, p_subject text,
+  p_actor uuid, p_correlation uuid, p_reason text
+) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, snarg_identity
+AS $$
+DECLARE v_identity snarg_identity.federated_identities%ROWTYPE; v_class text;
+BEGIN
+  SELECT kind INTO v_class FROM snarg_identity.principals WHERE principal_id=p_principal_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'principal not found' USING ERRCODE='23503'; END IF;
+  INSERT INTO snarg_identity.federated_identities(identity_id,principal_id,credential_class,issuer,subject,state)
+  VALUES(p_identity_id,p_principal_id,v_class,p_issuer,p_subject,'active')
+  ON CONFLICT (issuer,subject) DO NOTHING;
+  SELECT * INTO v_identity FROM snarg_identity.federated_identities
+    WHERE issuer=p_issuer AND subject=p_subject FOR UPDATE;
+  IF v_identity.principal_id <> p_principal_id OR v_identity.identity_id <> p_identity_id THEN
+    RAISE EXCEPTION 'federated identity is already bound to another immutable principal' USING ERRCODE='23505';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM snarg_identity.lifecycle_audit
+                 WHERE correlation_id=p_correlation AND target_id=p_identity_id AND action='identity.linked') THEN
+    INSERT INTO snarg_identity.lifecycle_audit(audit_id,actor_principal_id,action,target_kind,target_id,correlation_id,reason)
+    VALUES(gen_random_uuid(),p_actor,'identity.linked','federated_identity',p_identity_id,p_correlation,p_reason);
+  END IF;
+  RETURN p_identity_id;
+END;
+$$;
+
+CREATE FUNCTION snarg_identity.create_membership(
+  p_membership_id uuid, p_tenant_id uuid, p_principal_id uuid,
+  p_valid_from timestamptz, p_valid_until timestamptz,
+  p_actor uuid, p_correlation uuid, p_reason text
+) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, snarg_identity
+AS $$
+DECLARE v_membership snarg_identity.memberships%ROWTYPE;
+BEGIN
+  PERFORM 1 FROM snarg_identity.tenants WHERE tenant_id=p_tenant_id AND state IN ('provisioning','active') FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'tenant unavailable' USING ERRCODE='42501'; END IF;
+  PERFORM 1 FROM snarg_identity.principals WHERE principal_id=p_principal_id AND state IN ('pending','active') FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'principal unavailable' USING ERRCODE='42501'; END IF;
+  INSERT INTO snarg_identity.memberships(membership_id,tenant_id,principal_id,state,valid_from,valid_until)
+  VALUES(p_membership_id,p_tenant_id,p_principal_id,'pending',coalesce(p_valid_from,clock_timestamp()),p_valid_until)
+  ON CONFLICT(tenant_id,principal_id) DO NOTHING;
+  SELECT * INTO v_membership FROM snarg_identity.memberships
+    WHERE tenant_id=p_tenant_id AND principal_id=p_principal_id FOR UPDATE;
+  IF v_membership.membership_id <> p_membership_id THEN
+    RAISE EXCEPTION 'membership already exists; explicit lifecycle operation required' USING ERRCODE='23505';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM snarg_identity.lifecycle_audit
+                 WHERE correlation_id=p_correlation AND target_id=p_membership_id AND action='membership.provisioned') THEN
+    INSERT INTO snarg_identity.lifecycle_audit(audit_id,tenant_id,actor_principal_id,action,target_kind,target_id,correlation_id,reason)
+    VALUES(gen_random_uuid(),p_tenant_id,p_actor,'membership.provisioned','membership',p_membership_id,p_correlation,p_reason);
+  END IF;
+  RETURN p_membership_id;
+END;
+$$;
+
+CREATE FUNCTION snarg_identity.transition_membership(
+  p_membership_id uuid, p_expected_version bigint, p_new_state text,
+  p_actor uuid, p_correlation uuid, p_reason text
+) RETURNS bigint
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, snarg_identity
+AS $$
+DECLARE v_row snarg_identity.memberships%ROWTYPE; v_new_version bigint;
+BEGIN
+  SELECT * INTO v_row FROM snarg_identity.memberships WHERE membership_id=p_membership_id FOR UPDATE;
+  IF NOT FOUND OR v_row.version <> p_expected_version THEN
+    RAISE EXCEPTION 'membership missing or stale version' USING ERRCODE='40001';
+  END IF;
+  IF p_new_state NOT IN ('pending','active','suspended','revoked')
+     OR v_row.state='revoked'
+     OR (v_row.state='pending' AND p_new_state NOT IN ('active','suspended','revoked'))
+     OR (v_row.state='active' AND p_new_state NOT IN ('suspended','revoked'))
+     OR (v_row.state='suspended' AND p_new_state NOT IN ('active','revoked')) THEN
+    RAISE EXCEPTION 'invalid membership lifecycle transition' USING ERRCODE='23514';
+  END IF;
+  UPDATE snarg_identity.memberships
+     SET state=p_new_state, version=version+1, updated_at=clock_timestamp(),
+         revoked_at=CASE WHEN p_new_state='revoked' THEN clock_timestamp() ELSE NULL END
+   WHERE membership_id=p_membership_id RETURNING version INTO v_new_version;
+  INSERT INTO snarg_identity.lifecycle_audit(audit_id,tenant_id,actor_principal_id,action,target_kind,target_id,correlation_id,reason,metadata)
+  VALUES(gen_random_uuid(),v_row.tenant_id,p_actor,'membership.state_changed','membership',p_membership_id,p_correlation,p_reason,
+         jsonb_build_object('from',v_row.state,'to',p_new_state,'old_version',v_row.version,'new_version',v_new_version));
+  RETURN v_new_version;
+END;
+$$;
+
+CREATE FUNCTION snarg_identity.assign_membership_role(
+  p_membership_id uuid, p_role_id uuid, p_actor uuid,
+  p_correlation uuid, p_reason text
+) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, snarg_identity
+AS $$
+DECLARE v_membership snarg_identity.memberships%ROWTYPE; v_role snarg_identity.roles%ROWTYPE;
+BEGIN
+  SELECT * INTO v_membership FROM snarg_identity.memberships WHERE membership_id=p_membership_id FOR UPDATE;
+  IF NOT FOUND OR v_membership.state <> 'active' THEN
+    RAISE EXCEPTION 'active membership required' USING ERRCODE='42501';
+  END IF;
+  SELECT * INTO v_role FROM snarg_identity.roles WHERE role_id=p_role_id FOR UPDATE;
+  IF NOT FOUND OR v_role.state <> 'active'
+     OR (v_role.tenant_id IS NOT NULL AND v_role.tenant_id <> v_membership.tenant_id) THEN
+    RAISE EXCEPTION 'role unavailable or tenant scope mismatch' USING ERRCODE='42501';
+  END IF;
+  INSERT INTO snarg_identity.membership_roles(membership_id,role_id,granted_by,grant_reason)
+  VALUES(p_membership_id,p_role_id,p_actor,p_reason) ON CONFLICT DO NOTHING;
+  IF FOUND THEN
+    UPDATE snarg_identity.memberships SET version=version+1,updated_at=clock_timestamp()
+      WHERE membership_id=p_membership_id;
+    INSERT INTO snarg_identity.lifecycle_audit(audit_id,tenant_id,actor_principal_id,action,target_kind,target_id,correlation_id,reason)
+    VALUES(gen_random_uuid(),v_membership.tenant_id,p_actor,'membership.role_assigned','membership',p_membership_id,p_correlation,p_reason);
+    RETURN true;
+  END IF;
+  RETURN false;
+END;
+$$;
+
+RESET ROLE;
+
+ALTER TABLE snarg_identity.tenants OWNER TO snarg_identity_owner;
+ALTER TABLE snarg_identity.principals OWNER TO snarg_identity_owner;
+ALTER TABLE snarg_identity.federated_identities OWNER TO snarg_identity_owner;
+ALTER TABLE snarg_identity.memberships OWNER TO snarg_identity_owner;
+ALTER TABLE snarg_identity.roles OWNER TO snarg_identity_owner;
+ALTER TABLE snarg_identity.membership_roles OWNER TO snarg_identity_owner;
+ALTER TABLE snarg_identity.lifecycle_audit OWNER TO snarg_identity_owner;
+
+REVOKE ALL ON ALL TABLES IN SCHEMA snarg_identity FROM PUBLIC;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA snarg_identity FROM PUBLIC;
+GRANT USAGE ON SCHEMA snarg_identity TO snarg_identity_lifecycle;
+GRANT EXECUTE ON FUNCTION snarg_identity.create_tenant(uuid,text,text,uuid,uuid,text) TO snarg_identity_lifecycle;
+GRANT EXECUTE ON FUNCTION snarg_identity.create_principal(uuid,text,uuid,uuid,text) TO snarg_identity_lifecycle;
+GRANT EXECUTE ON FUNCTION snarg_identity.link_federated_identity(uuid,uuid,text,text,uuid,uuid,text) TO snarg_identity_lifecycle;
+GRANT EXECUTE ON FUNCTION snarg_identity.create_membership(uuid,uuid,uuid,timestamptz,timestamptz,uuid,uuid,text) TO snarg_identity_lifecycle;
+GRANT EXECUTE ON FUNCTION snarg_identity.transition_membership(uuid,bigint,text,uuid,uuid,text) TO snarg_identity_lifecycle;
+GRANT EXECUTE ON FUNCTION snarg_identity.assign_membership_role(uuid,uuid,uuid,uuid,text) TO snarg_identity_lifecycle;
+
+COMMIT;
