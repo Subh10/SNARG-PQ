@@ -1455,7 +1455,7 @@ mod tests {
         let wait_for_lock = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
                 let waiting: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%locked_agent AS MATERIALIZED%')"
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%aegis_authority.agents%' AND query LIKE '%FOR SHARE%')"
                 ).fetch_one(&pool).await.expect("inspect PostgreSQL lock wait");
                 if waiting { break; }
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -3450,7 +3450,7 @@ mod tests {
         let claim_at_binding = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
                 let waiting: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%aegis_authority.agent_invocation_bindings%' AND query LIKE '%FOR SHARE%')"
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%aegis_authority.agent_invocation_bindings%')"
                 ).fetch_one(&pool).await.expect("inspect claim invocation-binding row wait");
                 if waiting { break; }
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
