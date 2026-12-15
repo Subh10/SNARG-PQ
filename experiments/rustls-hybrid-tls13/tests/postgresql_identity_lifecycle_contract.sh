@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${DATABASE_URL:?DATABASE_URL must point to a disposable PostgreSQL database}"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0015_snarg_tenant_principal_lifecycle.sql"
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$MIGRATION"
+
+# Exercise the exact non-owner capability granted to the identity broker.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+SET ROLE snarg_identity_lifecycle;
+SELECT snarg_identity.create_tenant(
+ '20000000-0000-4000-8000-000000000001','tenant-one','Tenant One',NULL,
+ '30000000-0000-4000-8000-000000000001','bootstrap'
+);
+SELECT snarg_identity.transition_tenant(
+ '20000000-0000-4000-8000-000000000001',1,'active',NULL,
+ '30000000-0000-4000-8000-000000000002','activate'
+);
+SELECT snarg_identity.create_principal(
+ '40000000-0000-4000-8000-000000000001','human',NULL,
+ '30000000-0000-4000-8000-000000000003','federated-enrollment'
+);
+SELECT snarg_identity.transition_principal(
+ '40000000-0000-4000-8000-000000000001',1,'active',NULL,
+ '30000000-0000-4000-8000-000000000004','verified-authentication'
+);
+SELECT snarg_identity.link_federated_identity(
+ '50000000-0000-4000-8000-000000000001',
+ '40000000-0000-4000-8000-000000000001',
+ 'https://issuer.example','subject-123',NULL,
+ '30000000-0000-4000-8000-000000000005','verified-oidc'
+);
+SELECT snarg_identity.create_membership(
+ '60000000-0000-4000-8000-000000000001',
+ '20000000-0000-4000-8000-000000000001',
+ '40000000-0000-4000-8000-000000000001',
+ clock_timestamp() - interval '1 minute',NULL,NULL,
+ '30000000-0000-4000-8000-000000000006','approved-enrollment'
+);
+SELECT snarg_identity.transition_membership(
+ '60000000-0000-4000-8000-000000000001',1,'active',NULL,
+ '30000000-0000-4000-8000-000000000007','activate-membership'
+);
+SELECT snarg_identity.assign_membership_role(
+ '60000000-0000-4000-8000-000000000001',
+ '10000000-0000-4000-8000-000000000006',
+ NULL,'30000000-0000-4000-8000-000000000008','least-privilege-default'
+);
+RESET ROLE;
+SQL
+
+# Same-key provisioning is idempotent; conflicting immutable identity mapping fails closed.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ SET ROLE snarg_identity_lifecycle;
+ SELECT snarg_identity.create_tenant(
+  '20000000-0000-4000-8000-000000000001','tenant-one','Tenant One',NULL,
+  '30000000-0000-4000-8000-000000000001','bootstrap-retry');
+ RESET ROLE;
+"
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ SET ROLE snarg_identity_lifecycle;
+ SELECT snarg_identity.create_principal(
+  '40000000-0000-4000-8000-000000000002','human',NULL,
+  '30000000-0000-4000-8000-000000000009','second-principal');
+ RESET ROLE;
+"
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ SET ROLE snarg_identity_lifecycle;
+ SELECT snarg_identity.link_federated_identity(
+  '50000000-0000-4000-8000-000000000002',
+  '40000000-0000-4000-8000-000000000002',
+  'https://issuer.example','subject-123',NULL,
+  '30000000-0000-4000-8000-000000000010','conflicting-link');
+"; then
+  echo "ERROR: federated issuer+subject was rebound to a different principal" >&2
+  exit 1
+fi
+
+# Stale versions and unauthorized direct table access must be rejected.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ SET ROLE snarg_identity_lifecycle;
+ SELECT snarg_identity.transition_membership(
+  '60000000-0000-4000-8000-000000000001',1,'suspended',NULL,
+  '30000000-0000-4000-8000-000000000011','stale-version');
+"; then
+  echo "ERROR: stale membership version was accepted" >&2
+  exit 1
+fi
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ SET ROLE snarg_identity_lifecycle;
+ SELECT * FROM snarg_identity.tenants;
+"; then
+  echo "ERROR: lifecycle broker role can read authority tables directly" >&2
+  exit 1
+fi
+
+# Audit and lifecycle writes share a transaction: rollback removes both effects.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET ROLE snarg_identity_lifecycle;
+SELECT snarg_identity.transition_membership(
+ '60000000-0000-4000-8000-000000000001',2,'suspended',NULL,
+ '30000000-0000-4000-8000-000000000012','rollback-probe'
+);
+ROLLBACK;
+SQL
+version="$(psql "$DATABASE_URL" --tuples-only --no-align --command="
+ SELECT version FROM snarg_identity.memberships
+ WHERE membership_id='60000000-0000-4000-8000-000000000001';
+")"
+test "$version" = "2"
+
+# Tenant suspension blocks new membership provisioning.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+SET ROLE snarg_identity_lifecycle;
+SELECT snarg_identity.create_tenant(
+ '20000000-0000-4000-8000-000000000002','tenant-two','Tenant Two',NULL,
+ '30000000-0000-4000-8000-000000000013','bootstrap');
+SELECT snarg_identity.transition_tenant(
+ '20000000-0000-4000-8000-000000000002',1,'suspended',NULL,
+ '30000000-0000-4000-8000-000000000014','suspend');
+RESET ROLE;
+SQL
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ SET ROLE snarg_identity_lifecycle;
+ SELECT snarg_identity.create_membership(
+  '60000000-0000-4000-8000-000000000002',
+  '20000000-0000-4000-8000-000000000002',
+  '40000000-0000-4000-8000-000000000001',
+  clock_timestamp(),NULL,NULL,
+  '30000000-0000-4000-8000-000000000015','must-deny');
+"; then
+  echo "ERROR: suspended tenant accepted a new membership" >&2
+  exit 1
+fi
+
+# Audit mutation is rejected; count provides a durable assertion for the exercised lifecycle.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ UPDATE snarg_identity.lifecycle_audit SET reason='tampered' WHERE action='tenant.provisioned';
+"; then
+  echo "ERROR: lifecycle audit UPDATE was accepted" >&2
+  exit 1
+fi
+audit_count="$(psql "$DATABASE_URL" --tuples-only --no-align --command="SELECT count(*) FROM snarg_identity.lifecycle_audit;")"
+test "$audit_count" -ge 8
+
+echo "PostgreSQL tenant/principal lifecycle contract passed"
