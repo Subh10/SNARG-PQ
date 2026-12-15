@@ -1,0 +1,325 @@
+//! Tenant-bound batch ingestion and source connector contracts.
+//!
+//! This module is an application-layer ingestion boundary, not an HTTP server.
+//! Connector implementations must authenticate their source independently,
+//! normalize untrusted records, and never choose the tenant authorization
+//! context. Tenant identity is enforced by the verified TenantSession.
+
+use std::{collections::HashSet, fmt};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    security_event::{EvidenceRecord, SecurityEvent},
+    security_event_store::{SecurityStoreError, insert_evidence_record, insert_security_event},
+    tenant_session::TenantSession,
+};
+
+pub const MAX_EVENTS_PER_BATCH: usize = 100;
+pub const MAX_EVIDENCE_PER_BATCH: usize = 200;
+pub const MAX_CONNECTOR_ID_BYTES: usize = 128;
+
+/// Stable, operator-configured identity for a source integration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConnectorDescriptor {
+    pub connector_id: String,
+    pub display_name: String,
+    pub version: String,
+}
+
+impl ConnectorDescriptor {
+    pub fn validate(&self) -> Result<(), IngestionError> {
+        validate_label(&self.connector_id, MAX_CONNECTOR_ID_BYTES)?;
+        validate_label(&self.display_name, 256)?;
+        validate_label(&self.version, 128)
+    }
+}
+
+/// Untrusted record delivered by a connector after its transport adapter has
+/// decoded the source payload. The original payload remains opaque JSON.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RawSecurityRecord {
+    pub source_record_id: String,
+    pub observed_at_unix_ms: i64,
+    pub payload: serde_json::Value,
+}
+
+/// A connector converts source-specific records into the versioned common
+/// event/evidence contracts. Implementations must not infer tenant authority.
+pub trait SecurityEventConnector: Send + Sync {
+    fn descriptor(&self) -> &ConnectorDescriptor;
+
+    fn normalize(
+        &self,
+        record: RawSecurityRecord,
+        tenant_id: &str,
+        ingested_at_unix_ms: i64,
+    ) -> Result<NormalizedSecurityRecord, IngestionError>;
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NormalizedSecurityRecord {
+    pub event: SecurityEvent,
+    pub evidence: Vec<EvidenceRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct IngestionBatch {
+    pub events: Vec<SecurityEvent>,
+    pub evidence: Vec<EvidenceRecord>,
+}
+
+impl IngestionBatch {
+    pub fn validate(&self) -> Result<(), IngestionError> {
+        if self.events.is_empty() || self.events.len() > MAX_EVENTS_PER_BATCH {
+            return Err(IngestionError::InvalidBatchSize);
+        }
+        if self.evidence.len() > MAX_EVIDENCE_PER_BATCH {
+            return Err(IngestionError::TooManyEvidenceRecords);
+        }
+
+        let mut event_ids = HashSet::with_capacity(self.events.len());
+        for event in &self.events {
+            event
+                .validate()
+                .map_err(|_| IngestionError::InvalidRecord)?;
+            if !event_ids.insert(event.event_id.as_str()) {
+                return Err(IngestionError::DuplicateEventId);
+            }
+        }
+
+        let mut evidence_ids = HashSet::with_capacity(self.evidence.len());
+        for item in &self.evidence {
+            item.validate().map_err(|_| IngestionError::InvalidRecord)?;
+            if !evidence_ids.insert(item.evidence_id.as_str()) {
+                return Err(IngestionError::DuplicateEvidenceId);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IngestionError {
+    InvalidIdentifier,
+    InvalidBatchSize,
+    TooManyEvidenceRecords,
+    InvalidRecord,
+    DuplicateEventId,
+    DuplicateEvidenceId,
+    ConnectorSourceMismatch,
+    TenantMismatch,
+    PersistenceFailed,
+}
+
+impl fmt::Display for IngestionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::InvalidIdentifier => "connector descriptor contains an invalid identifier",
+            Self::InvalidBatchSize => "ingestion batch must contain between 1 and 100 events",
+            Self::TooManyEvidenceRecords => "ingestion batch exceeds 200 evidence records",
+            Self::InvalidRecord => "one or more normalized records failed contract validation",
+            Self::DuplicateEventId => "ingestion batch contains duplicate event identifiers",
+            Self::DuplicateEvidenceId => "ingestion batch contains duplicate evidence identifiers",
+            Self::ConnectorSourceMismatch => {
+                "normalized event source does not match connector identity"
+            }
+            Self::TenantMismatch => "record tenant does not match the verified tenant session",
+            Self::PersistenceFailed => "security ingestion persistence failed",
+        })
+    }
+}
+
+impl std::error::Error for IngestionError {}
+
+fn validate_label(value: &str, max_bytes: usize) -> Result<(), IngestionError> {
+    if value.trim().is_empty() || value.len() > max_bytes || value.chars().any(char::is_control) {
+        return Err(IngestionError::InvalidIdentifier);
+    }
+    Ok(())
+}
+
+fn validate_connector_batch(
+    connector: &ConnectorDescriptor,
+    batch: &IngestionBatch,
+) -> Result<(), IngestionError> {
+    connector.validate()?;
+    batch.validate()?;
+    if batch
+        .events
+        .iter()
+        .any(|event| event.source != connector.connector_id)
+        || batch
+            .evidence
+            .iter()
+            .any(|item| item.source != connector.connector_id)
+    {
+        return Err(IngestionError::ConnectorSourceMismatch);
+    }
+    Ok(())
+}
+
+/// Persist a validated batch using the caller's already-verified tenant
+/// transaction. The connector identity is checked against every normalized
+/// event/evidence source before any database write.
+pub async fn ingest_batch(
+    session: &mut TenantSession,
+    connector: &ConnectorDescriptor,
+    batch: &IngestionBatch,
+) -> Result<(), IngestionError> {
+    validate_connector_batch(connector, batch)?;
+    let tenant_id = session.context().tenant_id().to_owned();
+
+    if batch
+        .events
+        .iter()
+        .any(|event| event.tenant_id != tenant_id)
+        || batch
+            .evidence
+            .iter()
+            .any(|item| item.tenant_id != tenant_id)
+    {
+        return Err(IngestionError::TenantMismatch);
+    }
+
+    for event in &batch.events {
+        insert_security_event(session, event)
+            .await
+            .map_err(map_store_error)?;
+    }
+    for evidence in &batch.evidence {
+        insert_evidence_record(session, evidence)
+            .await
+            .map_err(map_store_error)?;
+    }
+    Ok(())
+}
+
+fn map_store_error(error: SecurityStoreError) -> IngestionError {
+    match error {
+        SecurityStoreError::TenantMismatch => IngestionError::TenantMismatch,
+        SecurityStoreError::InvalidContract => IngestionError::InvalidRecord,
+        SecurityStoreError::Database => IngestionError::PersistenceFailed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::security_event::{
+        EVIDENCE_SCHEMA_VERSION, SECURITY_EVENT_SCHEMA_VERSION, SecuritySeverity,
+    };
+
+    fn event(id: &str) -> SecurityEvent {
+        SecurityEvent {
+            schema_version: SECURITY_EVENT_SCHEMA_VERSION,
+            tenant_id: "tenant-a".into(),
+            event_id: id.into(),
+            source: "edr".into(),
+            source_event_id: format!("source-{id}"),
+            event_type: "process.execution".into(),
+            severity: SecuritySeverity::High,
+            observed_at_unix_ms: 1_800_000_000_000,
+            ingested_at_unix_ms: 1_800_000_000_100,
+            source_version: "connector-1".into(),
+            attributes: serde_json::json!({"process":"example"}),
+        }
+    }
+
+    fn evidence(id: &str) -> EvidenceRecord {
+        EvidenceRecord {
+            schema_version: EVIDENCE_SCHEMA_VERSION,
+            tenant_id: "tenant-a".into(),
+            evidence_id: id.into(),
+            event_id: "event-1".into(),
+            source: "edr".into(),
+            source_record_id: format!("record-{id}"),
+            sha256: "a".repeat(64),
+            media_type: "application/json".into(),
+            captured_at_unix_ms: 1_800_000_000_000,
+            collector_version: "connector-1".into(),
+        }
+    }
+
+    #[test]
+    fn accepts_a_valid_batch() {
+        let batch = IngestionBatch {
+            events: vec![event("event-1")],
+            evidence: vec![evidence("evidence-1")],
+        };
+        assert_eq!(batch.validate(), Ok(()));
+    }
+
+    #[test]
+    fn rejects_empty_and_oversized_batches() {
+        assert_eq!(
+            IngestionBatch::default().validate(),
+            Err(IngestionError::InvalidBatchSize)
+        );
+        let batch = IngestionBatch {
+            events: (0..=MAX_EVENTS_PER_BATCH)
+                .map(|i| event(&format!("event-{i}")))
+                .collect(),
+            evidence: vec![],
+        };
+        assert_eq!(batch.validate(), Err(IngestionError::InvalidBatchSize));
+    }
+
+    #[test]
+    fn rejects_duplicate_event_and_evidence_ids() {
+        let events = IngestionBatch {
+            events: vec![event("same"), event("same")],
+            evidence: vec![],
+        };
+        assert_eq!(events.validate(), Err(IngestionError::DuplicateEventId));
+        let items = IngestionBatch {
+            events: vec![event("event-1")],
+            evidence: vec![evidence("same"), evidence("same")],
+        };
+        assert_eq!(items.validate(), Err(IngestionError::DuplicateEvidenceId));
+    }
+
+    #[test]
+    fn rejects_invalid_connector_descriptors() {
+        let descriptor = ConnectorDescriptor {
+            connector_id: "edr\nspoof".into(),
+            display_name: "EDR".into(),
+            version: "1".into(),
+        };
+        assert_eq!(
+            descriptor.validate(),
+            Err(IngestionError::InvalidIdentifier)
+        );
+    }
+
+    #[test]
+    fn rejects_records_from_a_different_connector() {
+        let connector = ConnectorDescriptor {
+            connector_id: "other-edr".into(),
+            display_name: "Other EDR".into(),
+            version: "1".into(),
+        };
+        let batch = IngestionBatch {
+            events: vec![event("event-1")],
+            evidence: vec![evidence("evidence-1")],
+        };
+        assert_eq!(
+            validate_connector_batch(&connector, &batch),
+            Err(IngestionError::ConnectorSourceMismatch)
+        );
+    }
+
+    #[test]
+    fn rejects_too_many_evidence_records() {
+        let batch = IngestionBatch {
+            events: vec![event("event-1")],
+            evidence: (0..=MAX_EVIDENCE_PER_BATCH)
+                .map(|i| evidence(&format!("evidence-{i}")))
+                .collect(),
+        };
+        assert_eq!(
+            batch.validate(),
+            Err(IngestionError::TooManyEvidenceRecords)
+        );
+    }
+}
