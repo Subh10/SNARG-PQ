@@ -31,6 +31,7 @@ ai-provider-secrets = ["dep:zeroize"]
 ml-kem-nist-vectors = ["ml-kem-eval", "ml-kem/hazmat"]
 
 [dependencies]
+sha2 = "0.10"
 toml = "0.8.23"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
