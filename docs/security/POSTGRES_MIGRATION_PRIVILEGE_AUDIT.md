@@ -1,7 +1,7 @@
 # PostgreSQL migration privilege and tenant-identity audit
 
 **Status:** Static migration review; not a live-database privilege attestation.  
-**Reviewed ref:** `security/trusted-postgres-tenant-identity`  
+**Reviewed ref:** integration candidate `3094bdeedb1acdacf5fa1a484f348a72698c349c` (PR #175 base for this prototype)  
 **Purpose:** Record release-blocking tenant-identity findings and define the evidence required before production migration conversion.
 
 ## Executive finding
@@ -126,3 +126,21 @@ The pgsodium-based prototype in PR #179 is experimental evidence for one verifie
 ## Release decision
 
 **Not approved for production shared-tenant use.** The current migration policies still rely on caller-settable tenant context. Keep the prototype and migration conversion separate until the trusted identity design passes the full adversarial matrix, live privilege attestation, provider compatibility review and independent security review.
+
+
+### 5. Application-side tenant context call sites
+
+The Rust integration candidate contains six explicit tenant-context setter locations in these PostgreSQL repository modules:
+
+- `experiments/rustls-hybrid-tls13/src/postgres_agent_repository.rs`
+- `experiments/rustls-hybrid-tls13/src/postgres_execution_repository.rs`
+- `experiments/rustls-hybrid-tls13/src/postgres_verifier_profile_lifecycle.rs`
+- `experiments/rustls-hybrid-tls13/src/postgres_verifier_profile_repository.rs`
+- `experiments/rustls-hybrid-tls13/src/postgres_workload_lifecycle.rs`
+- `experiments/rustls-hybrid-tls13/src/workload_identity_repository.rs`
+
+These paths set `aegis.tenant_id` and, in several modules, `aegis.actor_subject_id` using transaction-local `set_config(..., true)`. Transaction-local scope prevents accidental session persistence, but does not authenticate the supplied value. The repository context types and method parameters must be traced to a real authenticated principal and tenant-membership decision; a Rust type name such as `VerifiedTenantContext` is not proof unless its constructor is reachable only from a verified authentication boundary.
+
+The current isolated prototype in PR #179 verifies a broker-style signed assertion in PostgreSQL, but its Python harness generates the signing key and assertions locally for disposable CI. A production broker that authenticates the caller, verifies tenant membership, maps the authenticated actor to the authorized tenant, and signs claims is not implemented. Consequently, the prototype cannot yet be wired into these six repository paths as a production identity source.
+
+The static source audit does not establish deployed runtime credentials, effective role memberships, or production provider behavior. These remain explicit acceptance gates.
