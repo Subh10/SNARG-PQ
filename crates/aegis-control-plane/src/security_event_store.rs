@@ -44,7 +44,9 @@ fn validate_event_tenant(
     session: &TenantSession,
     event: &SecurityEvent,
 ) -> Result<(), SecurityStoreError> {
-    event.validate().map_err(|_| SecurityStoreError::InvalidContract)?;
+    event
+        .validate()
+        .map_err(|_| SecurityStoreError::InvalidContract)?;
     if event.tenant_id != session.context().tenant_id() {
         return Err(SecurityStoreError::TenantMismatch);
     }
@@ -55,7 +57,9 @@ fn validate_evidence_tenant(
     session: &TenantSession,
     evidence: &EvidenceRecord,
 ) -> Result<(), SecurityStoreError> {
-    evidence.validate().map_err(|_| SecurityStoreError::InvalidContract)?;
+    evidence
+        .validate()
+        .map_err(|_| SecurityStoreError::InvalidContract)?;
     if evidence.tenant_id != session.context().tenant_id() {
         return Err(SecurityStoreError::TenantMismatch);
     }
@@ -69,6 +73,7 @@ pub async fn insert_security_event(
     event: &SecurityEvent,
 ) -> Result<(), SecurityStoreError> {
     validate_event_tenant(session, event)?;
+    let tenant_id = session.context().tenant_id().to_owned();
 
     sqlx::query(
         "INSERT INTO aegis_control_plane.security_events
@@ -78,7 +83,7 @@ pub async fn insert_security_event(
                  to_timestamp($8::double precision / 1000.0),
                  to_timestamp($9::double precision / 1000.0), $10, $11)",
     )
-    .bind(session.context().tenant_id())
+    .bind(&tenant_id)
     .bind(&event.event_id)
     .bind(i16::try_from(event.schema_version).map_err(|_| SecurityStoreError::InvalidContract)?)
     .bind(&event.source)
@@ -103,6 +108,7 @@ pub async fn insert_evidence_record(
     evidence: &EvidenceRecord,
 ) -> Result<(), SecurityStoreError> {
     validate_evidence_tenant(session, evidence)?;
+    let tenant_id = session.context().tenant_id().to_owned();
 
     sqlx::query(
         "INSERT INTO aegis_control_plane.security_evidence
@@ -111,7 +117,7 @@ pub async fn insert_evidence_record(
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
                  to_timestamp($9::double precision / 1000.0), $10)",
     )
-    .bind(session.context().tenant_id())
+    .bind(&tenant_id)
     .bind(&evidence.evidence_id)
     .bind(i16::try_from(evidence.schema_version).map_err(|_| SecurityStoreError::InvalidContract)?)
     .bind(&evidence.event_id)
@@ -134,7 +140,10 @@ mod tests {
 
     #[test]
     fn severity_labels_match_database_constraint() {
-        assert_eq!(severity_label(SecuritySeverity::Informational), "informational");
+        assert_eq!(
+            severity_label(SecuritySeverity::Informational),
+            "informational"
+        );
         assert_eq!(severity_label(SecuritySeverity::Low), "low");
         assert_eq!(severity_label(SecuritySeverity::Medium), "medium");
         assert_eq!(severity_label(SecuritySeverity::High), "high");
