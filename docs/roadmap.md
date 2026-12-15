@@ -38,7 +38,7 @@ Dates and scope may change based on review findings and upstream standards or im
 
 ## Enterprise Discover roadmap
 
-The enterprise platform vision is being delivered incrementally. The first commercial wedge is AEGIS-PQ Discover: a trustworthy, evidence-based Rust cryptographic inventory engine. See [the repository audit](repository-audit.md) and [Discover product specification](PRODUCT_SPEC.md).
+SNARG-PQ's platform direction is continuous security intelligence: active telemetry and agentic threat detection/response, AI-assisted AppSec, security governance and guarded automation, with cryptographic/PQC intelligence as a differentiator. The published Rust inventory Action and Discover CLI remain the currently released entry point. See [the repository audit](repository-audit.md) and [product specification](PRODUCT_SPEC.md).
 
 ### Phase 0 — Repository audit
 - [x] Inspect current source, workflows, tests, dependencies and documentation.
@@ -77,3 +77,12 @@ The enterprise platform vision is being delivered incrementally. The first comme
 - [ ] Read-only PKI, certificate, KMS and HSM metadata integrations.
 - [ ] Human-reviewed migration plans and evidence collection.
 - [ ] Expand language coverage based on validated customer demand.
+
+### Phase 5 — Active telemetry and agentic threat defense
+- [ ] Authenticate telemetry sources and bind events to verified tenant sessions.
+- [ ] Implement bounded ingestion, durable delivery, replay protection, deduplication, retries and dead-letter handling.
+- [ ] Correlate identity, endpoint, network, cloud, application, database, CI/CD and agent/workload events.
+- [ ] Build evidence-linked alerts, incident timelines and SOC case lifecycle.
+- [ ] Validate ARTEX-like behavioral scenarios with synthetic/replayed telemetry; measure latency, throughput and false-positive/false-negative rates.
+- [ ] Add dry-run and approval-gated response plans with execution-time authorization, revocation, idempotency and audit.
+- [ ] Complete load, backpressure, tenant-isolation, source-authenticity and recovery tests before production claims.
