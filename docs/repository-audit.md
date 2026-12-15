@@ -1,4 +1,7 @@
-# AEGIS-PQ Repository Audit
+# SNARG-PQ Repository Audit — Historical Baseline
+
+> **Historical snapshot:** This document records the repository and product state inspected on 2026-12-04. Its early-stage conclusions and roadmap recommendations are not the current strategic product objective. Use the live default branch and current product specification for present status. The strategic objective is now a unified platform with the combined utility of SandboxAQ, Corma and Torq for sovereign institutions and large enterprises.
+
 
 **Audit snapshot:** 2026-12-04  
 **Repository:** `Subh10/SNARG-PQ`  
