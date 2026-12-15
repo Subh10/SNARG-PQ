@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Disposable PostgreSQL 16 end-to-end smoke for transaction-bound tenant identity."""
+import os
+import time
+
+import psycopg2
+from nacl.signing import SigningKey
+from psycopg2 import Binary
+
+DB = "snarg_pgsodium_smoke"
+ADMIN = dict(dbname=DB, user="postgres")
+PASSWORD = "snarg-poc-only"
+
+
+def connect(role):
+    return psycopg2.connect(
+        dbname=DB, user=role, password=PASSWORD,
+        host="127.0.0.1", port=5432,
+    )
+
+
+def provision(signing_key):
+    with psycopg2.connect(**ADMIN) as conn:
+        with conn.cursor() as cur:
+            cur.execute("ALTER ROLE snarg_runtime_a PASSWORD %s", (PASSWORD,))
+            cur.execute("ALTER ROLE snarg_runtime_b PASSWORD %s", (PASSWORD,))
+            cur.execute(
+                """INSERT INTO snarg_identity.trusted_keys(key_id, issuer, public_key)
+                   VALUES ('ci-key', 'ci-broker', %s)""",
+                (Binary(bytes(signing_key.verify_key)),),
+            )
+            cur.execute(
+                """INSERT INTO snarg_identity.tenant_records(tenant_id, record_id, payload)
+                   VALUES ('tenant-a','a-1','A secret'), ('tenant-b','b-1','B secret')"""
+            )
+
+
+def make_assertion(cur, challenge, tenant):
+    nonce, pid, xid = challenge
+    now = int(time.time())
+    # Let PostgreSQL serialize JSONB; the broker signs these exact canonical bytes.
+    cur.execute(
+        """SELECT jsonb_build_object(
+             'version','1','audience','snarg-pq-postgresql',
+             'tenant_id',%s,'subject_id',%s,'actor_type','human',
+             'issuer','ci-broker','key_id','ci-key',
+             'issued_at',%s,'expires_at',%s,'backend_pid',%s,
+             'transaction_id',%s,'nonce',%s
+           )::text""",
+        (tenant, f"ci-user-{tenant}", str(now), str(now + 60),
+         str(pid), str(xid), nonce),
+    )
+    return cur.fetchone()[0].encode("utf-8")
+
+
+def establish(conn, signing_key, tenant):
+    conn.autocommit = False
+    cur = conn.cursor()
+    cur.execute("SELECT nonce_hex, backend_pid, transaction_id FROM snarg_identity.issue_challenge()")
+    challenge = cur.fetchone()
+    assertion = make_assertion(cur, challenge, tenant)
+    signature = signing_key.sign(assertion).signature
+    cur.execute(
+        "SELECT snarg_identity.verify_assertion(%s,%s)",
+        (Binary(assertion), Binary(signature)),
+    )
+    if cur.fetchone()[0] is not True:
+        raise AssertionError(f"valid {tenant} assertion rejected")
+    return cur, assertion, signature
+
+
+def main():
+    signing_key = SigningKey.generate()
+    provision(signing_key)
+
+    # Distinct database LOGIN principals, not SET ROLE or a caller-controlled GUC.
+    a = connect("snarg_runtime_a")
+    cur_a, assertion_a, signature_a = establish(a, signing_key, "tenant-a")
+    cur_a.execute("SELECT tenant_id, record_id FROM snarg_identity.tenant_records ORDER BY record_id")
+    rows_a = cur_a.fetchall()
+    assert rows_a == [("tenant-a", "a-1")], rows_a
+    cur_a.execute("SET LOCAL aegis.tenant_id = 'tenant-b'")
+    cur_a.execute("SELECT tenant_id, record_id FROM snarg_identity.tenant_records")
+    assert cur_a.fetchall() == [("tenant-a", "a-1")], "legacy GUC changed verified tenant"
+    a.commit()
+
+    # A committed assertion cannot be replayed in a later transaction.
+    a.autocommit = False
+    cur_a = a.cursor()
+    cur_a.execute("SELECT snarg_identity.verify_assertion(%s,%s)",
+                  (Binary(assertion_a), Binary(signature_a)))
+    assert cur_a.fetchone()[0] is False, "cross-transaction replay was accepted"
+    a.rollback()
+    a.close()
+
+    b = connect("snarg_runtime_b")
+    cur_b, _, _ = establish(b, signing_key, "tenant-b")
+    cur_b.execute("SELECT tenant_id, record_id FROM snarg_identity.tenant_records ORDER BY record_id")
+    rows_b = cur_b.fetchall()
+    assert rows_b == [("tenant-b", "b-1")], rows_b
+    cur_b.execute("SET LOCAL aegis.tenant_id = 'tenant-a'")
+    cur_b.execute("SELECT tenant_id, record_id FROM snarg_identity.tenant_records")
+    assert cur_b.fetchall() == [("tenant-b", "b-1")], "legacy GUC changed verified tenant"
+    b.commit()
+    b.close()
+
+    # Signature tampering must fail closed in a fresh transaction.
+    c = connect("snarg_runtime_a")
+    c.autocommit = False
+    cur_c = c.cursor()
+    cur_c.execute("SELECT snarg_identity.issue_challenge()")
+    cur_c.fetchone()
+    tampered = assertion_a + b" "
+    cur_c.execute("SELECT snarg_identity.verify_assertion(%s,%s)",
+                  (Binary(tampered), Binary(signature_a)))
+    assert cur_c.fetchone()[0] is False, "tampered assertion was accepted"
+    c.rollback()
+    c.close()
+
+    print("PASS: two login principals, tenant isolation, legacy-GUC resistance, replay rejection, tamper rejection")
+
+
+if __name__ == "__main__":
+    main()
