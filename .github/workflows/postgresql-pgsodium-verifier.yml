@@ -5,10 +5,12 @@ on:
     paths:
       - ".github/workflows/postgresql-pgsodium-verifier.yml"
       - "experiments/rustls-hybrid-tls13/tests/pgsodium_signature_smoke.sql"
+      - "experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.sql"
       - "docs/security/**"
   push:
     branches:
       - security/trusted-postgres-tenant-identity
+      - security/transaction-bound-tenant-identity-poc
   workflow_dispatch:
 
 permissions:
@@ -74,3 +76,9 @@ jobs:
           sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
             --dbname=snarg_pgsodium_smoke \
             --file=experiments/rustls-hybrid-tls13/tests/pgsodium_signature_smoke.sql
+
+      - name: Apply isolated transaction-bound identity PoC DDL
+        run: |
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \\
+            --dbname=snarg_pgsodium_smoke \\
+            --file=experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.sql
