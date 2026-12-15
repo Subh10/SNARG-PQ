@@ -28,9 +28,17 @@ Prototype only; not yet approved for production:
 
 Critical unresolved questions: whether this protocol can be implemented without unsafe helper exposure; safe atomic nonce consumption; exact transaction-ID semantics; transaction abort/rollback behavior; PID reuse; assertion size and parser safety; clock skew; key rotation and revocation; broker/database shared-secret custody; and whether every supported pool mode preserves the required same-backend transaction across challenge and assertion exchange.
 
-## Candidate prototype B: asymmetric verifier outside stock pgcrypto
+## Candidate prototype B: pgsodium Ed25519 verification (preferred spike candidate, not selected)
 
-Investigate a maintained PostgreSQL extension or a narrowly controlled database-side verification service that supports asymmetric signatures while keeping the private signing key in a KMS/HSM. Any extension must be available and supportable on the project's target managed PostgreSQL services, must not introduce an unreviewed native-code attack surface, and must expose no signing oracle. A separate network verifier is not sufficient by itself if the SQL caller can simply claim its response; the database must have a cryptographically authenticated, non-forgeable way to bind the verifier result to the current transaction.
+`pgsodium` documents `crypto_sign_verify_detached(signature, message, public_key)`, which is a concrete asymmetric verification API backed by libsodium. This is a better first prototype candidate than inventing an HMAC protocol: the broker can retain the Ed25519 private signing key in a KMS/HSM, while PostgreSQL receives only a pinned public verification key. The database must still bind the signed assertion to a one-time challenge and the current backend/transaction, and must verify issuer, audience, tenant, subject, actor type, key ID, expiry, and revocation state before exposing an identity binding.
+
+References: https://pgxn.org/dist/pgsodium/ and https://github.com/michelp/pgsodium
+
+This is not yet an approved production dependency. Confirm the exact supported release, signature algorithm/key sizes, function grants, schema/search_path safety, native extension supply-chain and patch process, and availability on every target managed PostgreSQL provider. Supabase currently labels pgsodium pending deprecation and advises against new use; therefore, pgsodium cannot be assumed portable across providers. See https://supabase.com/docs/guides/database/extensions/pgsodium.
+
+Do not enable pgsodium's server-managed secret-key features for this use case; the database should need only public verification material. Audit all extension functions for PUBLIC EXECUTE and privilege-escalation paths, and do not expose a signing function or secret key to runtime SQL roles.
+
+If pgsodium is unavailable or not supportable on a target provider, compare a maintained, provider-supported asymmetric verifier or a trusted native extension. A separate network verifier is not sufficient by itself if the SQL caller can simply claim its response; the database must have a cryptographically authenticated, non-forgeable way to bind the verifier result to the current transaction.
 
 ## Decision gate
 
