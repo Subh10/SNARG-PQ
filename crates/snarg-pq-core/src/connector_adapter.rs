@@ -166,6 +166,41 @@ impl ConnectorExecutionRequest {
     }
 }
 
+/// Errors produced while resolving and binding a payload to a dispatch intent.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConnectorPayloadResolutionError<E> {
+    ReferenceScopeMismatch,
+    ReferenceDigestMismatch,
+    Resolver(E),
+    Contract(ConnectorContractError),
+}
+
+/// Resolve a payload only after checking its tenant, execution, and digest scope.
+///
+/// The resolver is not called when any reference field differs from the
+/// dispatch intent. This does not independently hash the body; the resolver
+/// remains responsible for verifying canonical bytes against the supplied digest.
+pub fn resolve_connector_execution_request<R: ConnectorPayloadResolver>(
+    intent: &ConnectorDispatchIntent,
+    reference: &ConnectorPayloadReference,
+    resolver: &R,
+) -> Result<ConnectorExecutionRequest, ConnectorPayloadResolutionError<R::Error>> {
+    if reference.tenant_id() != intent.tenant_id()
+        || reference.execution_id() != intent.execution_id()
+    {
+        return Err(ConnectorPayloadResolutionError::ReferenceScopeMismatch);
+    }
+    if reference.request_digest_hex() != intent.request_digest_hex() {
+        return Err(ConnectorPayloadResolutionError::ReferenceDigestMismatch);
+    }
+
+    let payload = resolver
+        .resolve(reference)
+        .map_err(ConnectorPayloadResolutionError::Resolver)?;
+    ConnectorExecutionRequest::bind(intent, payload)
+        .map_err(ConnectorPayloadResolutionError::Contract)
+}
+
 /// Outcome reported by a connector adapter after its own downstream call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectorExecutionReceipt {
@@ -247,6 +282,192 @@ fn validate_digest(value: &str) -> Result<(), ConnectorContractError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::connector_dispatch::prepare_connector_dispatch;
+    use std::cell::Cell;
+
+    struct TestResolver {
+        called: Cell<bool>,
+        payload: Result<ResolvedConnectorPayload, &'static str>,
+    }
+
+    impl ConnectorPayloadResolver for TestResolver {
+        type Error = &'static str;
+
+        fn resolve(
+            &self,
+            _reference: &ConnectorPayloadReference,
+        ) -> Result<ResolvedConnectorPayload, Self::Error> {
+            self.called.set(true);
+            self.payload.clone()
+        }
+    }
+
+    fn test_intent() -> ConnectorDispatchIntent {
+        use crate::ai_playbook::PlaybookAction;
+        use crate::approval_lifecycle::{
+            ApprovalDecisionRecord, ApprovalRequest, apply_approval_decision, new_approval_state,
+        };
+        use crate::security_orchestration::{
+            ApprovalDecision, ConnectorPermission, OrchestrationStep, OrchestrationTrigger,
+            RetryPolicy, SECURITY_ORCHESTRATION_VERSION, SecurityWorkflow,
+        };
+
+        let workflow = SecurityWorkflow {
+            id: "workflow-payload-1".into(),
+            version: SECURITY_ORCHESTRATION_VERSION.into(),
+            trigger: OrchestrationTrigger::FindingCreated,
+            permissions: vec![ConnectorPermission {
+                connector: ConnectorKind::LocalEvidenceReader,
+                enabled: false,
+                purpose: "Declared for a single approved evidence step.".into(),
+            }],
+            steps: vec![OrchestrationStep {
+                id: "step-payload-1".into(),
+                action: PlaybookAction::CollectAdditionalEvidence,
+                connector: ConnectorKind::LocalEvidenceReader,
+                rationale: "Collect additional evidence.".into(),
+                requires_human_approval: true,
+                retry_policy: RetryPolicy { max_attempts: 1 },
+            }],
+            dry_run: true,
+            execution_enabled: false,
+        };
+        let pending = new_approval_state(
+            &workflow,
+            ApprovalRequest {
+                workflow_id: workflow.id.clone(),
+                workflow_version: workflow.version.clone(),
+                step_id: "step-payload-1".into(),
+                requested_by: "requester-1".into(),
+            },
+        )
+        .unwrap();
+        let approved = apply_approval_decision(
+            &pending,
+            ApprovalDecisionRecord {
+                workflow_id: workflow.id.clone(),
+                workflow_version: workflow.version.clone(),
+                step_id: "step-payload-1".into(),
+                actor_id: "reviewer-1".into(),
+                decision: ApprovalDecision::Approved,
+                decided_at_unix: 1_797_000_000,
+                reason: "Approved this exact evidence step.".into(),
+                idempotency_key: "approval-payload-1".into(),
+            },
+        )
+        .unwrap();
+        prepare_connector_dispatch(
+            "tenant-a",
+            "execution-1",
+            "dispatch-payload-1",
+            &"ab".repeat(32),
+            &workflow,
+            &approved,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn payload_resolution_checks_scope_before_calling_resolver() {
+        let intent = test_intent();
+        let reference =
+            ConnectorPayloadReference::new("tenant-b", "execution-1", "ab".repeat(32)).unwrap();
+        let resolver = TestResolver {
+            called: Cell::new(false),
+            payload: Ok(ResolvedConnectorPayload::new(
+                "ab".repeat(32),
+                "application/json",
+                vec![1],
+            )
+            .unwrap()),
+        };
+
+        assert_eq!(
+            resolve_connector_execution_request(&intent, &reference, &resolver),
+            Err(ConnectorPayloadResolutionError::ReferenceScopeMismatch)
+        );
+        assert!(!resolver.called.get());
+    }
+
+    #[test]
+    fn payload_resolution_requires_reference_digest_to_match_intent() {
+        let intent = test_intent();
+        let reference =
+            ConnectorPayloadReference::new("tenant-a", "execution-1", "cd".repeat(32)).unwrap();
+        let resolver = TestResolver {
+            called: Cell::new(false),
+            payload: Err("should not be called"),
+        };
+
+        assert_eq!(
+            resolve_connector_execution_request(&intent, &reference, &resolver),
+            Err(ConnectorPayloadResolutionError::ReferenceDigestMismatch)
+        );
+        assert!(!resolver.called.get());
+    }
+
+    #[test]
+    fn payload_resolution_binds_exact_scope_digest_and_idempotency() {
+        let intent = test_intent();
+        let reference =
+            ConnectorPayloadReference::new("tenant-a", "execution-1", "AB".repeat(32)).unwrap();
+        let resolver = TestResolver {
+            called: Cell::new(false),
+            payload: Ok(ResolvedConnectorPayload::new(
+                "ab".repeat(32),
+                "application/json",
+                br#"{"action":"collect_evidence"}"#.to_vec(),
+            )
+            .unwrap()),
+        };
+
+        let request = resolve_connector_execution_request(&intent, &reference, &resolver).unwrap();
+        assert!(resolver.called.get());
+        assert_eq!(request.tenant_id(), "tenant-a");
+        assert_eq!(request.execution_id(), "execution-1");
+        assert_eq!(request.idempotency_key(), "dispatch-payload-1");
+        assert_eq!(
+            request.payload().canonical_request_digest_hex(),
+            &"ab".repeat(32)
+        );
+        assert_eq!(
+            request.payload().body(),
+            br#"{"action":"collect_evidence"}"#
+        );
+    }
+
+    #[test]
+    fn payload_resolution_propagates_resolver_and_contract_failures() {
+        let intent = test_intent();
+        let reference =
+            ConnectorPayloadReference::new("tenant-a", "execution-1", "ab".repeat(32)).unwrap();
+        let resolver_error = TestResolver {
+            called: Cell::new(false),
+            payload: Err("payload store unavailable"),
+        };
+        assert_eq!(
+            resolve_connector_execution_request(&intent, &reference, &resolver_error),
+            Err(ConnectorPayloadResolutionError::Resolver(
+                "payload store unavailable"
+            ))
+        );
+
+        let wrong_digest = TestResolver {
+            called: Cell::new(false),
+            payload: Ok(ResolvedConnectorPayload::new(
+                "cd".repeat(32),
+                "application/json",
+                vec![1],
+            )
+            .unwrap()),
+        };
+        assert_eq!(
+            resolve_connector_execution_request(&intent, &reference, &wrong_digest),
+            Err(ConnectorPayloadResolutionError::Contract(
+                ConnectorContractError::PayloadDigestMismatch
+            ))
+        );
+    }
 
     #[test]
     fn payload_reference_normalizes_digest_and_preserves_scope() {
