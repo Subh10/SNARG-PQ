@@ -27,7 +27,6 @@ pub struct PostgresIdentityAuthority {
 }
 
 #[derive(Debug)]
-#[derive(Debug)]
 pub enum PostgresAuthorityConnectError {
     TlsConfiguration,
     Connection(PostgresError),
@@ -56,7 +55,9 @@ impl PostgresIdentityAuthority {
         client
             .batch_execute("SET ROLE snarg_identity_lifecycle")
             .map_err(PostgresAuthorityConnectError::Connection)?;
-        Ok(Self { client: Mutex::new(client) })
+        Ok(Self {
+            client: Mutex::new(client),
+        })
     }
 }
 
@@ -230,7 +231,9 @@ impl IdentityAuthority for PostgresIdentityAuthority {
                 &[&tenant_id, &principal_id],
             )
             .map_err(|_| AuthorityError::Unavailable)?;
-        let value: Value = row.try_get(0).map_err(|_| AuthorityError::InvalidResponse)?;
+        let value: Value = row
+            .try_get(0)
+            .map_err(|_| AuthorityError::InvalidResponse)?;
         let row: SnapshotRow = serde_json::from_value(parse_json(value)?)
             .map_err(|_| AuthorityError::InvalidResponse)?;
         if !row.found {
@@ -251,7 +254,11 @@ impl IdentityAuthority for PostgresIdentityAuthority {
         )?;
         let principal_kind = parse_state(
             &principal.kind,
-            &[("human", PrincipalKind::Human), ("service", PrincipalKind::Service), ("worker", PrincipalKind::Worker)],
+            &[
+                ("human", PrincipalKind::Human),
+                ("service", PrincipalKind::Service),
+                ("worker", PrincipalKind::Worker),
+            ],
         )?;
         let principal_state = parse_state(
             &principal.state,
