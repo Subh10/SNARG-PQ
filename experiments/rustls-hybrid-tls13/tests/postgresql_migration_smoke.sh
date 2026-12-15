@@ -857,7 +857,7 @@ SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_approval_decision(
  'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
- 'human:reviewer-a', 'approved', 'Reviewed and approved exact step.', 'approval-decision-key-1'
+ session_user, 'approved', 'Reviewed and approved exact step.', 'approval-decision-key-1'
 );
 COMMIT;
 SQL
@@ -880,7 +880,7 @@ SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_approved_connector_dispatch_intent(
  'tenant-a', 'approved-dispatch-exec-1', 'workflow-approval-a', '1.0.0',
- 'step-approve', 'ticket_draft', 'human:reviewer-a', 'approval-decision-key-1',
+ 'step-approve', 'ticket_draft', session_user, 'approval-decision-key-1',
  'approved-dispatch-key-1', decode(repeat('12', 32), 'hex')
 );
 COMMIT;
@@ -966,7 +966,7 @@ SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.enqueue_approved_connector_dispatch(
  'tenant-a', 'outbox-exec-1', 'workflow-approval-a', '1.0.0',
- 'step-approve', 'ticket_draft', 'human:reviewer-a', 'approval-decision-key-1',
+ 'step-approve', 'ticket_draft', session_user, 'approval-decision-key-1',
  'outbox-dispatch-key-1', decode(repeat('56', 32), 'hex')
 );
 COMMIT;
@@ -984,7 +984,7 @@ DECLARE
   result text;
 BEGIN
   SELECT * INTO first_claim
-    FROM aegis_authority.claim_connector_dispatch_outbox('tenant-a', 'worker-a', 5);
+    FROM aegis_authority.claim_connector_dispatch_outbox('tenant-a', session_user, 5);
   IF first_claim.execution_id <> 'outbox-exec-1' OR first_claim.lease_generation <> 1 THEN
     RAISE EXCEPTION 'unexpected first outbox claim';
   END IF;
@@ -992,7 +992,7 @@ BEGIN
   PERFORM pg_sleep(6);
 
   SELECT * INTO second_claim
-    FROM aegis_authority.claim_connector_dispatch_outbox('tenant-a', 'worker-b', 30);
+    FROM aegis_authority.claim_connector_dispatch_outbox('tenant-a', session_user, 30);
   IF second_claim.execution_id <> 'outbox-exec-1'
      OR second_claim.lease_generation <> 2
      OR second_claim.lease_token = first_claim.lease_token THEN
@@ -1055,7 +1055,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT execution_id
-  FROM aegis_authority.claim_connector_dispatch_outbox('tenant-a', 'worker-race-a', 30);
+  FROM aegis_authority.claim_connector_dispatch_outbox('tenant-a', session_user, 30);
 SELECT pg_sleep(3);
 COMMIT;
 SQL
@@ -1066,7 +1066,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT execution_id
-  FROM aegis_authority.claim_connector_dispatch_outbox('tenant-a', 'worker-race-b', 30);
+  FROM aegis_authority.claim_connector_dispatch_outbox('tenant-a', session_user, 30);
 COMMIT;
 SQL
 second_pid=$!
