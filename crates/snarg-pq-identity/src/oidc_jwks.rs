@@ -478,7 +478,7 @@ mod tests {
                 // large chunked responses, obscuring the size-limit behavior.
                 let mut request = Vec::new();
                 let mut byte = [0_u8; 1];
-                while !request.ends_with(b"\\r\\n\\r\\n") {
+                while !request.ends_with(b"\r\n\r\n") {
                     match stream.read(&mut byte) {
                         Ok(0) | Err(_) => return,
                         Ok(_) => request.push(byte[0]),
