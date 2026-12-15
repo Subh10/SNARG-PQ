@@ -104,7 +104,7 @@ BEGIN
     END IF;
 
     IF jsonb_typeof(v_claims) <> 'object'
-       OR (SELECT count(*) FROM jsonb_object_keys(v_claims)) <> 10
+       OR (SELECT count(*) FROM jsonb_object_keys(v_claims)) <> 12
        OR v_claims->>'version' <> '1'
        OR v_claims->>'audience' <> 'snarg-pq-postgresql'
        OR coalesce(v_claims->>'tenant_id', '') = ''
@@ -202,13 +202,20 @@ CREATE POLICY tenant_records_isolation ON snarg_identity.tenant_records
 
 REVOKE ALL ON ALL TABLES IN SCHEMA snarg_identity FROM PUBLIC;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA snarg_identity FROM PUBLIC;
-GRANT USAGE ON SCHEMA snarg_identity TO PUBLIC;
-GRANT EXECUTE ON FUNCTION snarg_identity.issue_challenge() TO PUBLIC;
-GRANT EXECUTE ON FUNCTION snarg_identity.verify_assertion(bytea, bytea) TO PUBLIC;
-GRANT EXECUTE ON FUNCTION snarg_identity.current_tenant_id() TO PUBLIC;
+REVOKE ALL ON SCHEMA snarg_identity FROM PUBLIC;
 
--- The disposable test harness must explicitly provision runtime roles,
--- grant tenant_records DML, and insert trusted public keys as an admin.
+-- Two distinct least-privilege LOGIN roles make the runtime boundary explicit.
+-- A disposable CI database should connect as these roles, not SET ROLE from
+-- the owner session. Password/authentication setup belongs to the harness.
+CREATE ROLE snarg_runtime_a LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+CREATE ROLE snarg_runtime_b LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+GRANT USAGE ON SCHEMA snarg_identity TO snarg_runtime_a, snarg_runtime_b;
+GRANT EXECUTE ON FUNCTION snarg_identity.issue_challenge() TO snarg_runtime_a, snarg_runtime_b;
+GRANT EXECUTE ON FUNCTION snarg_identity.verify_assertion(bytea, bytea) TO snarg_runtime_a, snarg_runtime_b;
+GRANT SELECT, INSERT, UPDATE, DELETE ON snarg_identity.tenant_records TO snarg_runtime_a, snarg_runtime_b;
+
 -- Never grant runtime roles access to trusted_keys, challenges or bindings.
+-- Provision trust anchors as an administrative action. Keep signing private
+-- keys outside the database; the harness may use disposable test keys only.
 
 COMMIT;
