@@ -1,0 +1,60 @@
+name: PostgreSQL 16 pgsodium verifier runtime smoke
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/postgresql-pgsodium-verifier.yml"
+      - "experiments/rustls-hybrid-tls13/tests/pgsodium_signature_smoke.sql"
+      - "docs/security/**"
+  push:
+    branches:
+      - security/trusted-postgres-tenant-identity
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pgsodium-verifier-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pgsodium-signature-smoke:
+    name: Build pinned pgsodium and verify detached signatures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install PostgreSQL 16 and pgsodium build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential git libsodium-dev postgresql-16 \
+            postgresql-server-dev-16
+
+      - name: Build pinned pgsodium source
+        env:
+          PGSODIUM_COMMIT: a8b8a2739bab1f7a07445b1c911e2bd1abf67784
+        run: |
+          git clone https://github.com/michelp/pgsodium.git /tmp/pgsodium
+          git -C /tmp/pgsodium checkout --detach "$PGSODIUM_COMMIT"
+          test "$(git -C /tmp/pgsodium rev-parse HEAD)" = "$PGSODIUM_COMMIT"
+          make -C /tmp/pgsodium
+          sudo make -C /tmp/pgsodium install
+
+      - name: Start PostgreSQL and install extension
+        run: |
+          sudo pg_ctlcluster 16 main start
+          pg_config --version
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --command="CREATE DATABASE snarg_pgsodium_smoke"
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --command="CREATE EXTENSION pgsodium"
+
+      - name: Verify exact verifier API and signature behavior
+        run: |
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --file=experiments/rustls-hybrid-tls13/tests/pgsodium_signature_smoke.sql
