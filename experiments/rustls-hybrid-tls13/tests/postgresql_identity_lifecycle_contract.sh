@@ -219,4 +219,58 @@ END;
 $public_acl$;
 SQL
 
+
+# Resolve an already-authenticated issuer+subject tuple to its immutable principal.
+# This lookup does not authenticate the tuple or establish tenant membership.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+SET ROLE snarg_identity_lifecycle;
+DO $federated_resolution_contract$
+DECLARE
+  v_identity jsonb;
+BEGIN
+  v_identity := snarg_identity.resolve_federated_principal(
+    'https://issuer.example','subject-123'
+  );
+  IF v_identity->>'found' IS DISTINCT FROM 'true'
+     OR v_identity->>'principal_id' IS DISTINCT FROM '40000000-0000-4000-8000-000000000001'
+     OR v_identity->>'credential_class' IS DISTINCT FROM 'human'
+     OR v_identity->>'identity_state' IS DISTINCT FROM 'active'
+     OR v_identity->>'principal_state' IS DISTINCT FROM 'suspended' THEN
+    RAISE EXCEPTION 'federated identity resolution returned unexpected authority state';
+  END IF;
+
+  v_identity := snarg_identity.resolve_federated_principal(
+    'https://unknown-issuer.example','unknown-subject'
+  );
+  IF v_identity->>'found' IS DISTINCT FROM 'false' THEN
+    RAISE EXCEPTION 'unknown federation tuple must fail closed';
+  END IF;
+
+  v_identity := snarg_identity.resolve_federated_principal(NULL,'subject-123');
+  IF v_identity->>'found' IS DISTINCT FROM 'false' THEN
+    RAISE EXCEPTION 'null issuer must fail closed';
+  END IF;
+END;
+$federated_resolution_contract$;
+RESET ROLE;
+SQL
+
+# The resolver is not executable by PUBLIC.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+DO $resolver_public_acl$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM pg_proc p
+    CROSS JOIN LATERAL aclexplode(p.proacl) a
+    WHERE p.oid = 'snarg_identity.resolve_federated_principal(text,text)'::regprocedure
+      AND a.grantee = 0
+      AND a.privilege_type = 'EXECUTE'
+  ) THEN
+    RAISE EXCEPTION 'PUBLIC has EXECUTE on federated principal resolver';
+  END IF;
+END;
+$resolver_public_acl$;
+SQL
+
 echo "PostgreSQL tenant/principal lifecycle contract passed"
