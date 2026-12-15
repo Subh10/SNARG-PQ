@@ -25,6 +25,7 @@ use crate::broker::{
 use crate::{MembershipState, PrincipalKind, PrincipalState, TenantState};
 
 const SERVER_STATEMENT_TIMEOUT: &str = "4500ms";
+const POOL_ACQUIRE_DEADLINE: Duration = Duration::from_secs(1);
 const CLIENT_QUERY_DEADLINE: Duration = Duration::from_secs(5);
 
 /// A database-backed identity authority using the least-privilege
@@ -114,19 +115,29 @@ impl PostgresIdentityAuthority {
     async fn acquire_client(&self) -> Result<tokio::sync::MutexGuard<'_, Client>, AuthorityError> {
         let pool_len = self.clients.len();
         let start = self.next_client.fetch_add(1, Ordering::Relaxed) % pool_len;
-        for offset in 0..pool_len {
-            let index = (start + offset) % pool_len;
-            if !*self.health[index].borrow() {
-                continue;
+        let deadline = tokio::time::Instant::now() + POOL_ACQUIRE_DEADLINE;
+
+        loop {
+            for offset in 0..pool_len {
+                let index = (start + offset) % pool_len;
+                if !*self.health[index].borrow() {
+                    continue;
+                }
+                if let Ok(client) = self.clients[index].try_lock() {
+                    // A connection may fail between the initial health check
+                    // and acquiring its mutex. Never return a stale slot.
+                    if *self.health[index].borrow() {
+                        return Ok(client);
+                    }
+                }
             }
-            let client = self.clients[index].lock().await;
-            // The connection may have failed while this task waited for its
-            // mutex. Recheck health after acquiring the slot before use.
-            if *self.health[index].borrow() {
-                return Ok(client);
+
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                return Err(AuthorityError::Unavailable);
             }
+            tokio::time::sleep(Duration::from_millis(5).min(deadline - now)).await;
         }
-        Err(AuthorityError::Unavailable)
     }
 }
 

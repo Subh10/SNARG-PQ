@@ -72,7 +72,7 @@ must never be presented as proof of server cancellation.
 This adapter is not a deployable identity broker. Still required:
 
 1. Runtime tests for unhealthy-slot selection, all-slots-unhealthy behavior,
-   pool saturation, connection loss during an in-flight query, cancellation,
+   bounded pool-acquisition timeout under saturation, connection loss during an in-flight query, cancellation,
    and recovery. Do not automatically retry authorization against stale
    snapshots.
 2. Live PostgreSQL proof that `statement_timeout` cancels an overlong broker
