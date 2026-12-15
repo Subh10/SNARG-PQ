@@ -1,7 +1,9 @@
+use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
+use postgres_openssl::MakeTlsConnector;
 use snarg_pq_identity::broker::IdentityAuthority;
 use snarg_pq_identity::postgres_authority::PostgresIdentityAuthority;
 use std::str::FromStr;
-use tokio_postgres::Config;
+use tokio_postgres::{Config, config::SslMode, error::SqlState};
 
 #[tokio::test]
 async fn async_adapter_uses_restricted_tls_broker_and_read_functions() {
@@ -37,4 +39,59 @@ async fn async_adapter_uses_restricted_tls_broker_and_read_functions() {
             .is_none(),
         "unknown tenant/principal must not authorize"
     );
+}
+
+#[tokio::test]
+async fn broker_session_server_statement_timeout_cancels_and_recovers() {
+    let Ok(database_url) = std::env::var("BROKER_DATABASE_URL") else {
+        eprintln!("BROKER_DATABASE_URL is unset; skipping live PostgreSQL timeout test");
+        return;
+    };
+
+    let mut config = Config::from_str(&database_url).expect("valid BROKER_DATABASE_URL");
+    config.ssl_mode(SslMode::Require);
+    let mut builder = SslConnector::builder(SslMethod::tls_client()).expect("create TLS connector");
+    builder
+        .set_default_verify_paths()
+        .expect("load system trust roots");
+    builder.set_verify(SslVerifyMode::PEER);
+    let tls = MakeTlsConnector::new(builder.build());
+    let (client, connection) = config
+        .connect(tls)
+        .await
+        .expect("connect to PostgreSQL with peer-verified TLS");
+    let connection_task = tokio::spawn(async move {
+        let _ = connection.await;
+    });
+
+    client
+        .batch_execute("SET ROLE snarg_identity_broker")
+        .await
+        .expect("assume restricted broker capability role");
+    client
+        .query_one(
+            "SELECT set_config('statement_timeout', $1, false)",
+            &[&"4500ms"],
+        )
+        .await
+        .expect("apply server-side statement timeout");
+
+    let error = client
+        .query_one("SELECT pg_sleep(6)", &[])
+        .await
+        .expect_err("PostgreSQL must cancel a statement exceeding 4.5 seconds");
+    assert_eq!(
+        error.code(),
+        Some(&SqlState::QUERY_CANCELED),
+        "expected PostgreSQL SQLSTATE 57014, not a client-side timeout"
+    );
+
+    let row = client
+        .query_one("SELECT 1::INT4", &[])
+        .await
+        .expect("same broker connection remains usable after server cancellation");
+    let value: i32 = row.get(0);
+    assert_eq!(value, 1);
+
+    connection_task.abort();
 }
