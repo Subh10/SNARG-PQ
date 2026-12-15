@@ -27,9 +27,18 @@ membership automatically. Deployment automation must provision the broker
 credential and grant the minimum required role membership. The adapter
 requires only schema USAGE and EXECUTE on the two read functions.
 
+The adapter is native async (`tokio-postgres`) and uses a bounded set of
+independently authenticated connections. A per-connection health signal marks
+a connection unavailable when its driver future exits. Pool selection skips
+unhealthy connections and rechecks health after acquiring a connection lock.
+If no healthy connection is available, authorization fails closed. There is no
+automatic reconnect or request replay; connection recovery is a separate
+operational gate.
+
 ## Fail-closed mapping
 
-- SQL/network errors map to `AuthorityError::Unavailable`.
+- SQL/network errors and client-side query deadline expiry map to
+  `AuthorityError::Unavailable`.
 - Invalid JSON shape, unknown state values, invalid timestamps, zero membership
   versions, or tenant/principal response mismatches map to
   `AuthorityError::InvalidResponse`.
@@ -43,24 +52,28 @@ requires only schema USAGE and EXECUTE on the two read functions.
   deny a sub-second boundary interval, but cannot grant earlier than the
   configured start or later than the expiry.
 
-## Remaining production gates
+Both authority reads currently have a five-second client-side timeout. This
+bounds how long the caller waits, but does not by itself prove that PostgreSQL
+has stopped executing the statement when the client-side future is cancelled.
+A server-side `statement_timeout` and cancellation behavior still require
+explicit implementation and runtime verification.
 
-The adapter uses the synchronous postgres client. Do not call its blocking
-methods directly on an async executor thread; place authorization calls on a
-dedicated blocking worker pool or replace this adapter with an async pool before
-high-concurrency deployment.
+## Remaining production gates
 
 This adapter is not a deployable identity broker. Still required:
 
-1. Runtime integration tests against PostgreSQL 16 using the actual restricted
-   broker LOGIN and migration 0015 grants (including denial for direct table
-   access and execution of ungranted functions).
-2. Pool lifecycle, connection loss, statement timeout, retry and concurrency
-   tests. Do not automatically retry authorization against stale snapshots.
-3. A deployment-owned secret/KMS integration and credential rotation policy.
-4. Tenant membership authorization for administrative lifecycle operations,
+1. Runtime tests for unhealthy-slot selection, all-slots-unhealthy behavior,
+   pool saturation, connection loss during an in-flight query, cancellation,
+   and recovery. Do not automatically retry authorization against stale
+   snapshots.
+2. A verified server-side statement deadline, plus tests that distinguish
+   server cancellation from merely timing out the client future.
+3. Pool metrics, connection lifecycle/soak testing, and bounded recovery
+   behavior that never replays an authorization decision implicitly.
+4. A deployment-owned secret/KMS integration and credential rotation policy.
+5. Tenant membership authorization for administrative lifecycle operations,
    audit actor binding, and request-to-operation mapping in trusted server code.
-5. Integration of signed, transaction-bound tenant assertions with the
+6. Integration of signed, transaction-bound tenant assertions with the
    existing RLS policies and independent security review.
 
 Passing unit/CI tests does not establish production tenant isolation or
