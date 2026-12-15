@@ -1,6 +1,6 @@
 # PostgreSQL agent-authority migration (experimental)
 
-The PostgreSQL reference schema is an experimental DDL artifact, not yet connected to a production application service. The `postgresql-contract` job in `.github/workflows/ci.yml` applies migrations `0001`–`0010` in order across its disposable PostgreSQL 16 databases and exercises the base schema, tenant isolation, durable execution, provider ledger, verifier-profile allocation, model-policy registry, and certificate-identity immutability contracts. This CI coverage is not a production deployment.
+The PostgreSQL reference schema is an experimental DDL artifact, not yet connected to a production application service. The `postgresql-contract` job in `.github/workflows/ci.yml` runs `postgresql_migration_smoke.sh`, which applies migrations `0001`–`0007` and `0011`–`0014` in order to a disposable PostgreSQL 16 database. The job separately applies migrations `0008`–`0010` and runs their verifier-profile allocation, model-policy registry, and certificate-identity immutability contracts. This CI coverage is not a production deployment.
 
 ## Baseline
 
