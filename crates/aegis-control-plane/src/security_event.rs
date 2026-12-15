@@ -79,7 +79,9 @@ impl fmt::Display for ContractError {
                 "{field} must be a positive Unix timestamp in milliseconds"
             ),
             Self::PayloadTooLarge => f.write_str("event attributes exceed the 1 MiB limit"),
-            Self::InvalidDigest => f.write_str("evidence digest must be 64 lowercase hexadecimal characters"),
+            Self::InvalidDigest => {
+                f.write_str("evidence digest must be 64 lowercase hexadecimal characters")
+            }
         }
     }
 }
@@ -255,6 +257,9 @@ mod tests {
 
     #[test]
     fn serializes_severity_as_stable_snake_case() {
-        assert_eq!(serde_json::to_string(&SecuritySeverity::Critical).unwrap(), "\"critical\"");
+        assert_eq!(
+            serde_json::to_string(&SecuritySeverity::Critical).unwrap(),
+            "\"critical\""
+        );
     }
 }
