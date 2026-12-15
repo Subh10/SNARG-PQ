@@ -10,8 +10,8 @@ use std::sync::Mutex;
 
 use chrono::{DateTime, FixedOffset};
 use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
-use postgres::{Client, Config, Error as PostgresError};
 use postgres::config::SslMode;
+use postgres::{Client, Config, Error as PostgresError};
 use postgres_openssl::MakeTlsConnector;
 use serde::Deserialize;
 use serde_json::Value;
