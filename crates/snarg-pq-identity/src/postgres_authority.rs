@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use tokio::sync::{watch, Mutex};
+use tokio::sync::{Mutex, watch};
 
 use chrono::{DateTime, FixedOffset};
 use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
@@ -69,23 +69,32 @@ impl PostgresIdentityAuthority {
             connection_config.ssl_mode(SslMode::Require);
             let mut builder = SslConnector::builder(SslMethod::tls_client())
                 .map_err(|_| PostgresAuthorityConnectError::TlsConfiguration)?;
-            builder.set_default_verify_paths()
+            builder
+                .set_default_verify_paths()
                 .map_err(|_| PostgresAuthorityConnectError::TlsConfiguration)?;
             builder.set_verify(SslVerifyMode::PEER);
             let tls = MakeTlsConnector::new(builder.build());
-            let (client, connection) = connection_config.connect(tls).await
+            let (client, connection) = connection_config
+                .connect(tls)
+                .await
                 .map_err(PostgresAuthorityConnectError::Connection)?;
             let (health_tx, health_rx) = watch::channel(true);
             tokio::spawn(async move {
                 let _ = connection.await;
                 let _ = health_tx.send(false);
             });
-            client.batch_execute("SET ROLE snarg_identity_broker").await
+            client
+                .batch_execute("SET ROLE snarg_identity_broker")
+                .await
                 .map_err(PostgresAuthorityConnectError::Connection)?;
             clients.push(Mutex::new(client));
             health.push(health_rx);
         }
-        Ok(Self { clients, health, next_client: AtomicUsize::new(0) })
+        Ok(Self {
+            clients,
+            health,
+            next_client: AtomicUsize::new(0),
+        })
     }
 
     async fn acquire_client(&self) -> Result<tokio::sync::MutexGuard<'_, Client>, AuthorityError> {
@@ -260,7 +269,7 @@ impl IdentityAuthority for PostgresIdentityAuthority {
         tenant_id: &str,
         principal_id: &str,
     ) -> Result<Option<AuthorizationSnapshot>, AuthorityError> {
-        let client = self.client.lock().await;
+        let client = self.acquire_client().await?;
         let row = client
             .query_one(
                 "SELECT snarg_identity.get_authorization_snapshot($1::text::uuid, $2::text::uuid)",
