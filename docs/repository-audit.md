@@ -1,7 +1,7 @@
 # AEGIS-PQ Repository Audit
 
 **Audit snapshot:** 2026-12-04  
-**Repository:** `Subh10/Subh10-aegis-pq`  
+**Repository:** `Subh10/SNARG-PQ`  
 **Branch inspected:** `main`  
 **Inspected tree commit:** `641edb35a3ddc42d2e5d88eabfcefe41ba1ccb8d`  
 **Purpose:** Establish the existing implementation baseline before enterprise-platform changes.
