@@ -2,6 +2,10 @@
 
 **Continuous security intelligence for agentic threats, application risk, enterprise assets, and post-quantum cryptography.**
 
+**Product objective:** Build a unified platform with the combined strategic utility of SandboxAQ, Corma and Torq, designed from the ground up for sovereign institutions and large enterprises. SNARG-PQ aims to unite cryptographic and post-quantum intelligence, enterprise asset/security governance, AI-assisted application security, active security telemetry, agentic-threat detection and approval-controlled response in one evidence-first system. This is a strategic product objective—not a claim of current feature parity or completed implementation.
+
+SNARG-PQ is being built for environments with demanding requirements for sovereignty, tenant isolation, identity assurance, auditability, deployment control, data residency, operational resilience and human accountability. These requirements must shape the architecture, threat model, deployment model and release gates from the beginning.
+
 SNARG-PQ is being built as an integrated defensive security platform for organizations that need to understand what is exposed, detect suspicious activity as it unfolds, investigate incidents with verifiable evidence, and coordinate tightly governed response.
 
 Its product direction brings together four connected capabilities:
