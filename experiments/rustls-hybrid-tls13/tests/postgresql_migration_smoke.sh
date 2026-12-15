@@ -29,6 +29,8 @@ SQL
 
 ORCHESTRATION_AUDIT_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0011_orchestration_audit_persistence.sql"
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$ORCHESTRATION_AUDIT_MIGRATION"
+DISPATCH_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0012_connector_dispatch_idempotency_revocation.sql"
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$DISPATCH_MIGRATION"
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO aegis_authority.agents (
@@ -673,3 +675,127 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align --command="
 " | grep -qx t
 
 echo "Durable tenant-scoped orchestration audit persistence checks passed."
+
+
+# Durable connector dispatch: tenant isolation, idempotent replay, digest conflict,
+# and revocation/dispatch serialization boundary.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+GRANT SELECT ON aegis_authority.connector_dispatch_intents TO aegis_tenant_test;
+GRANT SELECT ON aegis_authority.connector_dispatch_revocations TO aegis_tenant_test;
+GRANT EXECUTE ON FUNCTION aegis_authority.record_connector_dispatch_intent(text, text, text, text, text, text, text, text, text, bytea) TO aegis_tenant_test;
+GRANT EXECUTE ON FUNCTION aegis_authority.revoke_connector_dispatch_scope(text, text, text, text, text, text, text) TO aegis_tenant_test;
+SQL
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx created
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.record_connector_dispatch_intent(
+ 'tenant-a', 'dispatch-exec-1', 'workflow-dispatch-a', '1.0.0', 'step-1',
+ 'local_evidence_reader', 'human:reviewer-a', 'approval-key-1',
+ 'dispatch-key-1', decode(repeat('ab', 32), 'hex')
+);
+COMMIT;
+SQL
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx replayed
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.record_connector_dispatch_intent(
+ 'tenant-a', 'dispatch-exec-retry', 'workflow-dispatch-a', '1.0.0', 'step-1',
+ 'local_evidence_reader', 'human:reviewer-a', 'approval-key-1',
+ 'dispatch-key-1', decode(repeat('ab', 32), 'hex')
+);
+COMMIT;
+SQL
+
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.record_connector_dispatch_intent(
+ 'tenant-a', 'dispatch-exec-conflict', 'workflow-dispatch-a', '1.0.0', 'step-1',
+ 'local_evidence_reader', 'human:reviewer-a', 'approval-key-1',
+ 'dispatch-key-1', decode(repeat('cd', 32), 'hex')
+);
+COMMIT;
+SQL
+then
+  echo "ERROR: connector dispatch idempotency key accepted a different request digest" >&2
+  exit 1
+fi
+
+# Revocation is durable and blocks any subsequent intent for the exact step scope.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.revoke_connector_dispatch_scope(
+ 'tenant-a', 'workflow-dispatch-a', '1.0.0', 'step-1',
+ 'human:security-admin', 'approval revoked by security review', 'revoke-key-1'
+);
+COMMIT;
+SQL
+
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.record_connector_dispatch_intent(
+ 'tenant-a', 'dispatch-exec-after-revoke', 'workflow-dispatch-a', '1.0.0', 'step-1',
+ 'local_evidence_reader', 'human:reviewer-a', 'approval-key-1',
+ 'dispatch-key-after-revoke', decode(repeat('ef', 32), 'hex')
+);
+COMMIT;
+SQL
+then
+  echo "ERROR: revoked connector dispatch scope unexpectedly accepted a new intent" >&2
+  exit 1
+fi
+
+# Tenant B cannot see tenant A's dispatch intent or revocation.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-b';
+SELECT count(*) FROM aegis_authority.connector_dispatch_intents
+ WHERE execution_id = 'dispatch-exec-1';
+ROLLBACK;
+SQL
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-b';
+SELECT count(*) FROM aegis_authority.connector_dispatch_revocations
+ WHERE workflow_id = 'workflow-dispatch-a';
+ROLLBACK;
+SQL
+
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-b';
+SELECT aegis_authority.record_connector_dispatch_intent(
+ 'tenant-a', 'cross-tenant-exec', 'workflow-dispatch-a', '1.0.0', 'step-1',
+ 'local_evidence_reader', 'human:reviewer-a', 'approval-key-1',
+ 'cross-tenant-key', decode(repeat('ab', 32), 'hex')
+);
+COMMIT;
+SQL
+then
+  echo "ERROR: connector dispatch function accepted mismatched tenant context" >&2
+  exit 1
+fi
+
+# Runtime role receives no direct write privileges on dispatch/revocation tables.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 'f|f|f|f'
+SELECT
+ has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_intents', 'INSERT'),
+ has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_intents', 'UPDATE'),
+ has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_revocations', 'INSERT'),
+ has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_revocations', 'DELETE');
+SQL
+
+echo "Durable tenant-scoped connector dispatch idempotency and revocation checks passed."
