@@ -7,6 +7,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 use tokio::sync::{Mutex, watch};
 
 use chrono::{DateTime, FixedOffset};
@@ -98,11 +99,21 @@ impl PostgresIdentityAuthority {
     }
 
     async fn acquire_client(&self) -> Result<tokio::sync::MutexGuard<'_, Client>, AuthorityError> {
-        let index = self.next_client.fetch_add(1, Ordering::Relaxed) % self.clients.len();
-        if !*self.health[index].borrow() {
-            return Err(AuthorityError::Unavailable);
+        let pool_len = self.clients.len();
+        let start = self.next_client.fetch_add(1, Ordering::Relaxed) % pool_len;
+        for offset in 0..pool_len {
+            let index = (start + offset) % pool_len;
+            if !*self.health[index].borrow() {
+                continue;
+            }
+            let client = self.clients[index].lock().await;
+            // The connection may have failed while this task waited for its
+            // mutex. Recheck health after acquiring the slot before use.
+            if *self.health[index].borrow() {
+                return Ok(client);
+            }
         }
-        Ok(self.clients[index].lock().await)
+        Err(AuthorityError::Unavailable)
     }
 }
 
@@ -214,13 +225,16 @@ impl IdentityAuthority for PostgresIdentityAuthority {
         subject: &str,
     ) -> Result<Option<FederatedPrincipal>, AuthorityError> {
         let client = self.acquire_client().await?;
-        let row = client
-            .query_one(
+        let row = tokio::time::timeout(
+            Duration::from_secs(5),
+            client.query_one(
                 "SELECT snarg_identity.resolve_federated_principal($1, $2)",
                 &[&issuer, &subject],
-            )
-            .await
-            .map_err(|_| AuthorityError::Unavailable)?;
+            ),
+        )
+        .await
+        .map_err(|_| AuthorityError::Unavailable)?
+        .map_err(|_| AuthorityError::Unavailable)?;
         let value: Value = row
             .try_get(0)
             .map_err(|_| AuthorityError::InvalidResponse)?;
@@ -270,13 +284,16 @@ impl IdentityAuthority for PostgresIdentityAuthority {
         principal_id: &str,
     ) -> Result<Option<AuthorizationSnapshot>, AuthorityError> {
         let client = self.acquire_client().await?;
-        let row = client
-            .query_one(
+        let row = tokio::time::timeout(
+            Duration::from_secs(5),
+            client.query_one(
                 "SELECT snarg_identity.get_authorization_snapshot($1::text::uuid, $2::text::uuid)",
                 &[&tenant_id, &principal_id],
-            )
-            .await
-            .map_err(|_| AuthorityError::Unavailable)?;
+            ),
+        )
+        .await
+        .map_err(|_| AuthorityError::Unavailable)?
+        .map_err(|_| AuthorityError::Unavailable)?;
         let value: Value = row
             .try_get(0)
             .map_err(|_| AuthorityError::InvalidResponse)?;
