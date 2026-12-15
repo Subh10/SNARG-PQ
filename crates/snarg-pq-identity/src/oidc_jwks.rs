@@ -486,25 +486,25 @@ mod tests {
     #[test]
     fn accepts_rsa_rs256_key_with_verify_operation() {
         let jwk =
-            jwk_with_metadata(r#",\"use\":\"sig\",\"alg\":\"RS256\",\"key_ops\":[\"verify\"]"#);
+            jwk_with_metadata(r#","use":"sig","alg":"RS256","key_ops":["verify"]"#);
         assert!(is_acceptable_rs256_signing_key(&jwk));
     }
 
     #[test]
     fn rejects_key_ops_without_verify() {
-        let jwk = jwk_with_metadata(r#",\"key_ops\":[\"sign\"]"#);
+        let jwk = jwk_with_metadata(r#","key_ops":["sign"]"#);
         assert!(!is_acceptable_rs256_signing_key(&jwk));
     }
 
     #[test]
     fn rejects_key_ops_for_encryption() {
-        let jwk = jwk_with_metadata(r#",\"use\":\"enc\",\"key_ops\":[\"encrypt\"]"#);
+        let jwk = jwk_with_metadata(r#","use":"enc","key_ops":["encrypt"]"#);
         assert!(!is_acceptable_rs256_signing_key(&jwk));
     }
 
     #[test]
     fn rejects_key_algorithm_conflicting_with_rs256() {
-        let jwk = jwk_with_metadata(r#",\"alg\":\"RS512\""#);
+        let jwk = jwk_with_metadata(r#","alg":"RS512""#);
         assert!(!is_acceptable_rs256_signing_key(&jwk));
     }
 
@@ -605,7 +605,7 @@ mod tests {
     async fn unknown_kid_forces_one_refresh_then_is_throttled() {
         let (_, old_jwks) = test_material();
         let (rotated_key, new_jwks_raw) = test_material();
-        let new_jwks = new_jwks_raw.replace("\"kid\":\"test-key\"", "\"kid\":\"rotated-key\"");
+        let new_jwks = new_jwks_raw.replace(""kid":"test-key"", ""kid":"rotated-key"");
         let old_response = http_response(
             "200 OK",
             "Content-Type: application/json\r\n",
@@ -681,11 +681,7 @@ mod tests {
             "Content-Type: application/json\r\n",
             jwks.as_bytes(),
         );
-        let unavailable = http_response(
-            "503 Service Unavailable",
-            "Content-Length: 0\r\n",
-            b"",
-        );
+        let unavailable = http_response("503 Service Unavailable", "Content-Length: 0\r\n", b"");
         let (url, requests) = spawn_http_responses(vec![good, unavailable]);
         let mut verifier = test_verifier();
         verifier.jwks_url = reqwest::Url::parse(&url).unwrap();
@@ -697,10 +693,7 @@ mod tests {
         ));
         // A second unknown kid during the cooldown must not trigger another
         // network request; the old JWKS remains fresh but cannot authorize it.
-        assert!(matches!(
-            verifier.jwks_for_kid("new-key-b").await,
-            Ok(_)
-        ));
+        assert!(matches!(verifier.jwks_for_kid("new-key-b").await, Ok(_)));
         assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
