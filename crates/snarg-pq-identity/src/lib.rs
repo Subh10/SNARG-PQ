@@ -7,19 +7,41 @@
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TenantState { Provisioning, Active, Suspended, Closed }
+pub enum TenantState {
+    Provisioning,
+    Active,
+    Suspended,
+    Closed,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PrincipalKind { Human, Service, Worker }
+pub enum PrincipalKind {
+    Human,
+    Service,
+    Worker,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PrincipalState { Pending, Active, Suspended, Revoked }
+pub enum PrincipalState {
+    Pending,
+    Active,
+    Suspended,
+    Revoked,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MembershipState { Pending, Active, Suspended, Revoked }
+pub enum MembershipState {
+    Pending,
+    Active,
+    Suspended,
+    Revoked,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RoleState { Active, Retired }
+pub enum RoleState {
+    Active,
+    Retired,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Tenant {
@@ -115,31 +137,22 @@ pub fn authorize(
     if request.now_unix < membership.valid_from_unix {
         return AuthorizationDecision::Deny(Denial::MembershipNotYetValid);
     }
-    if membership.valid_until_unix.is_some_and(|until| request.now_unix >= until) {
+    if membership
+        .valid_until_unix
+        .is_some_and(|until| request.now_unix >= until)
+    {
         return AuthorizationDecision::Deny(Denial::MembershipExpired);
     }
 
-    for role in roles {
-        if !membership.role_ids.contains(&role.id) {
-            continue;
-        }
-        if role.state != RoleState::Active {
-            continue;
-        }
-        match &role.scope {
-            RoleScope::Global => {}
-            RoleScope::Tenant(role_tenant) if role_tenant == &tenant.id => {}
-            RoleScope::Tenant(_) => continue,
-        }
-        if role.operations.contains(request.operation) {
-            return AuthorizationDecision::Allow;
-        }
-    }
-
-    let assigned_roles: Vec<&Role> = roles.iter()
+    let assigned_roles: Vec<&Role> = roles
+        .iter()
         .filter(|role| membership.role_ids.contains(&role.id))
         .collect();
-    if assigned_roles.iter().any(|role| role.state == RoleState::Retired) {
+
+    if assigned_roles
+        .iter()
+        .any(|role| role.state == RoleState::Retired)
+    {
         return AuthorizationDecision::Deny(Denial::RoleRetired);
     }
     if assigned_roles.iter().any(|role| {
@@ -147,6 +160,13 @@ pub fn authorize(
     }) {
         return AuthorizationDecision::Deny(Denial::RoleTenantMismatch);
     }
+
+    if assigned_roles.iter().any(|role| {
+        role.state == RoleState::Active && role.operations.contains(request.operation)
+    }) {
+        return AuthorizationDecision::Allow;
+    }
+
     AuthorizationDecision::Deny(Denial::OperationNotGranted)
 }
 
@@ -154,83 +174,152 @@ pub fn authorize(
 mod tests {
     use super::*;
 
-    fn fixture() -> (Tenant, Principal, Membership, Vec<Role>, AuthorizationRequest<'static>) {
-        let tenant = Tenant { id: "tenant-a".into(), state: TenantState::Active };
-        let principal = Principal { id: "user-1".into(), kind: PrincipalKind::Human, state: PrincipalState::Active };
+    fn fixture() -> (
+        Tenant,
+        Principal,
+        Membership,
+        Vec<Role>,
+        AuthorizationRequest<'static>,
+    ) {
+        let tenant = Tenant {
+            id: "tenant-a".into(),
+            state: TenantState::Active,
+        };
+        let principal = Principal {
+            id: "user-1".into(),
+            kind: PrincipalKind::Human,
+            state: PrincipalState::Active,
+        };
         let membership = Membership {
-            tenant_id: "tenant-a".into(), principal_id: "user-1".into(),
-            state: MembershipState::Active, valid_from_unix: 100,
-            valid_until_unix: Some(200), version: 1,
+            tenant_id: "tenant-a".into(),
+            principal_id: "user-1".into(),
+            state: MembershipState::Active,
+            valid_from_unix: 100,
+            valid_until_unix: Some(200),
+            version: 1,
             role_ids: ["security-reader".into()].into_iter().collect(),
         };
         let role = Role {
-            id: "security-reader".into(), scope: RoleScope::Tenant("tenant-a".into()),
-            state: RoleState::Active, operations: ["security.read".into()].into_iter().collect(),
+            id: "security-reader".into(),
+            scope: RoleScope::Tenant("tenant-a".into()),
+            state: RoleState::Active,
+            operations: ["security.read".into()].into_iter().collect(),
         };
-        let request = AuthorizationRequest { tenant_id: "tenant-a", principal_id: "user-1", operation: "security.read", now_unix: 150 };
+        let request = AuthorizationRequest {
+            tenant_id: "tenant-a",
+            principal_id: "user-1",
+            operation: "security.read",
+            now_unix: 150,
+        };
         (tenant, principal, membership, vec![role], request)
     }
 
     #[test]
     fn grants_matching_active_membership_and_operation() {
-        let (t,p,m,r,q) = fixture();
-        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Allow);
+        let (tenant, principal, membership, roles, request) = fixture();
+        assert_eq!(
+            authorize(&tenant, &principal, &membership, &roles, &request),
+            AuthorizationDecision::Allow
+        );
     }
 
     #[test]
     fn denies_suspended_tenant() {
-        let (mut t,p,m,r,q) = fixture(); t.state = TenantState::Suspended;
-        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::TenantNotActive));
+        let (mut tenant, principal, membership, roles, request) = fixture();
+        tenant.state = TenantState::Suspended;
+        assert_eq!(
+            authorize(&tenant, &principal, &membership, &roles, &request),
+            AuthorizationDecision::Deny(Denial::TenantNotActive)
+        );
     }
 
     #[test]
     fn denies_suspended_principal() {
-        let (t,mut p,m,r,q) = fixture(); p.state = PrincipalState::Suspended;
-        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::PrincipalNotActive));
+        let (tenant, mut principal, membership, roles, request) = fixture();
+        principal.state = PrincipalState::Suspended;
+        assert_eq!(
+            authorize(&tenant, &principal, &membership, &roles, &request),
+            AuthorizationDecision::Deny(Denial::PrincipalNotActive)
+        );
     }
 
     #[test]
     fn denies_cross_tenant_membership_binding() {
-        let (t,p,mut m,r,q) = fixture(); m.tenant_id = "tenant-b".into();
-        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::MembershipNotActive));
+        let (tenant, principal, mut membership, roles, request) = fixture();
+        membership.tenant_id = "tenant-b".into();
+        assert_eq!(
+            authorize(&tenant, &principal, &membership, &roles, &request),
+            AuthorizationDecision::Deny(Denial::MembershipNotActive)
+        );
     }
 
     #[test]
     fn denies_expired_membership_at_exclusive_end() {
-        let (t,p,m,r,mut q) = fixture(); q.now_unix = 200;
-        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::MembershipExpired));
+        let (tenant, principal, membership, roles, mut request) = fixture();
+        request.now_unix = 200;
+        assert_eq!(
+            authorize(&tenant, &principal, &membership, &roles, &request),
+            AuthorizationDecision::Deny(Denial::MembershipExpired)
+        );
     }
 
     #[test]
     fn denies_future_membership() {
-        let (t,p,mut m,r,q) = fixture(); m.valid_from_unix = 151;
-        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::MembershipNotYetValid));
+        let (tenant, principal, mut membership, roles, request) = fixture();
+        membership.valid_from_unix = 151;
+        assert_eq!(
+            authorize(&tenant, &principal, &membership, &roles, &request),
+            AuthorizationDecision::Deny(Denial::MembershipNotYetValid)
+        );
     }
 
     #[test]
     fn denies_role_scoped_to_another_tenant() {
-        let (t,p,m,mut r,q) = fixture(); r[0].scope = RoleScope::Tenant("tenant-b".into());
-        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::RoleTenantMismatch));
+        let (tenant, principal, membership, mut roles, request) = fixture();
+        roles[0].scope = RoleScope::Tenant("tenant-b".into());
+        assert_eq!(
+            authorize(&tenant, &principal, &membership, &roles, &request),
+            AuthorizationDecision::Deny(Denial::RoleTenantMismatch)
+        );
     }
 
     #[test]
-    fn denies_ungranted_operation_and_retired_role() {
-        let (t,p,m,mut r,mut q) = fixture(); q.operation = "security.delete";
-        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::OperationNotGranted));
-        r[0].state = RoleState::Retired; q.operation = "security.read";
-        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::OperationNotGranted));
+    fn denies_ungranted_operation() {
+        let (tenant, principal, membership, roles, mut request) = fixture();
+        request.operation = "security.delete";
+        assert_eq!(
+            authorize(&tenant, &principal, &membership, &roles, &request),
+            AuthorizationDecision::Deny(Denial::OperationNotGranted)
+        );
+    }
+
+    #[test]
+    fn denies_retired_role() {
+        let (tenant, principal, membership, mut roles, request) = fixture();
+        roles[0].state = RoleState::Retired;
+        assert_eq!(
+            authorize(&tenant, &principal, &membership, &roles, &request),
+            AuthorizationDecision::Deny(Denial::RoleRetired)
+        );
     }
 
     #[test]
     fn denies_role_not_assigned_to_membership() {
-        let (t,p,mut m,r,q) = fixture();
-        m.role_ids.clear();
-        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::OperationNotGranted));
+        let (tenant, principal, mut membership, roles, request) = fixture();
+        membership.role_ids.clear();
+        assert_eq!(
+            authorize(&tenant, &principal, &membership, &roles, &request),
+            AuthorizationDecision::Deny(Denial::OperationNotGranted)
+        );
     }
 
     #[test]
     fn denies_zero_membership_version() {
-        let (t,p,mut m,r,q) = fixture(); m.version = 0;
-        assert_eq!(authorize(&t,&p,&m,&r,&q), AuthorizationDecision::Deny(Denial::MembershipVersionInvalid));
+        let (tenant, principal, mut membership, roles, request) = fixture();
+        membership.version = 0;
+        assert_eq!(
+            authorize(&tenant, &principal, &membership, &roles, &request),
+            AuthorizationDecision::Deny(Denial::MembershipVersionInvalid)
+        );
     }
 }
