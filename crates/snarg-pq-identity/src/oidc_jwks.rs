@@ -148,7 +148,6 @@ impl OidcJwksVerifier {
         validation.validate_exp = true;
         validation.validate_nbf = true;
         validation.validate_aud = false;
-        validation.validate_iss = false;
         validation.leeway = self.policy.allowed_clock_skew_seconds as u64;
         validation.required_spec_claims = ["exp".to_owned()].into_iter().collect();
 
