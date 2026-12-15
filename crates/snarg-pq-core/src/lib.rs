@@ -45,6 +45,9 @@ pub mod orchestration_audit_log;
 /// Approval-bound, single-step connector authorization receipts.
 pub mod connector_authorization;
 
+/// Tenant-scoped, approval-bound metadata-only connector dispatch intents.
+pub mod connector_dispatch;
+
 /// Explicitly opted-in, bounded provider transport boundary for AI review.
 pub mod ai_provider;
 
