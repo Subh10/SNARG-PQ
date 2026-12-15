@@ -91,6 +91,25 @@ if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
   exit 1
 fi
 
+# Parent principal suspension must block subsequent role grants.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ SET ROLE snarg_identity_lifecycle;
+ SELECT snarg_identity.transition_principal(
+  '40000000-0000-4000-8000-000000000001',2,'suspended',NULL,
+  '30000000-0000-4000-8000-000000000016','suspend-principal');
+ RESET ROLE;
+"
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ SET ROLE snarg_identity_lifecycle;
+ SELECT snarg_identity.assign_membership_role(
+  '60000000-0000-4000-8000-000000000001',
+  '10000000-0000-4000-8000-000000000005',NULL,
+  '30000000-0000-4000-8000-000000000017','must-deny-suspended-principal');
+"; then
+  echo "ERROR: suspended principal received a new role grant" >&2
+  exit 1
+fi
+
 # Audit and lifecycle writes share a transaction: rollback removes both effects.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
