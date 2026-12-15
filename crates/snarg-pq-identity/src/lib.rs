@@ -42,6 +42,8 @@ pub struct Membership {
     pub valid_from_unix: i64,
     pub valid_until_unix: Option<i64>,
     pub version: u64,
+    /// Role IDs explicitly assigned to this membership by the authority store.
+    pub role_ids: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -118,6 +120,9 @@ pub fn authorize(
     }
 
     for role in roles {
+        if !membership.role_ids.contains(&role.id) {
+            continue;
+        }
         if role.state != RoleState::Active {
             continue;
         }
@@ -131,13 +136,15 @@ pub fn authorize(
         }
     }
 
-    let has_active_role = roles.iter().any(|role| role.state == RoleState::Active);
-    if has_active_role
-        && roles.iter().any(|role| {
-            role.state == RoleState::Active
-                && matches!(&role.scope, RoleScope::Tenant(scope) if scope != &tenant.id)
-        })
-    {
+    let assigned_roles: Vec<&Role> = roles.iter()
+        .filter(|role| membership.role_ids.contains(&role.id))
+        .collect();
+    if assigned_roles.iter().any(|role| role.state == RoleState::Retired) {
+        return AuthorizationDecision::Deny(Denial::RoleRetired);
+    }
+    if assigned_roles.iter().any(|role| {
+        matches!(&role.scope, RoleScope::Tenant(scope) if scope != &tenant.id)
+    }) {
         return AuthorizationDecision::Deny(Denial::RoleTenantMismatch);
     }
     AuthorizationDecision::Deny(Denial::OperationNotGranted)
@@ -154,6 +161,7 @@ mod tests {
             tenant_id: "tenant-a".into(), principal_id: "user-1".into(),
             state: MembershipState::Active, valid_from_unix: 100,
             valid_until_unix: Some(200), version: 1,
+            role_ids: ["security-reader".into()].into_iter().collect(),
         };
         let role = Role {
             id: "security-reader".into(), scope: RoleScope::Tenant("tenant-a".into()),
