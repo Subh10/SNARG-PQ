@@ -696,7 +696,7 @@ SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_dispatch_intent(
  'tenant-a', 'dispatch-exec-1', 'workflow-dispatch-a', '1.0.0', 'step-1',
- 'local_evidence_reader', 'human:reviewer-a', 'approval-key-1',
+ 'local_evidence_reader', session_user, 'approval-key-1',
  'dispatch-key-1', decode(repeat('ab', 32), 'hex')
 );
 COMMIT;
@@ -708,7 +708,7 @@ SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_dispatch_intent(
  'tenant-a', 'dispatch-exec-retry', 'workflow-dispatch-a', '1.0.0', 'step-1',
- 'local_evidence_reader', 'human:reviewer-a', 'approval-key-1',
+ 'local_evidence_reader', session_user, 'approval-key-1',
  'dispatch-key-1', decode(repeat('ab', 32), 'hex')
 );
 COMMIT;
@@ -720,7 +720,7 @@ SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_dispatch_intent(
  'tenant-a', 'dispatch-exec-conflict', 'workflow-dispatch-a', '1.0.0', 'step-1',
- 'local_evidence_reader', 'human:reviewer-a', 'approval-key-1',
+ 'local_evidence_reader', session_user, 'approval-key-1',
  'dispatch-key-1', decode(repeat('cd', 32), 'hex')
 );
 COMMIT;
@@ -748,7 +748,7 @@ SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_dispatch_intent(
  'tenant-a', 'dispatch-exec-after-revoke', 'workflow-dispatch-a', '1.0.0', 'step-1',
- 'local_evidence_reader', 'human:reviewer-a', 'approval-key-1',
+ 'local_evidence_reader', session_user, 'approval-key-1',
  'dispatch-key-after-revoke', decode(repeat('ef', 32), 'hex')
 );
 COMMIT;
@@ -783,7 +783,7 @@ SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT aegis_authority.record_connector_dispatch_intent(
  'tenant-a', 'cross-tenant-exec', 'workflow-dispatch-a', '1.0.0', 'step-1',
- 'local_evidence_reader', 'human:reviewer-a', 'approval-key-1',
+ 'local_evidence_reader', session_user, 'approval-key-1',
  'cross-tenant-key', decode(repeat('ab', 32), 'hex')
 );
 COMMIT;
@@ -883,7 +883,7 @@ SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_approval_decision(
  'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
- 'human:reviewer-a', 'approved', 'Reviewed and approved exact step.', 'approval-decision-key-1'
+ session_user, 'approved', 'Reviewed and approved exact step.', 'approval-decision-key-1'
 );
 COMMIT;
 SQL
@@ -1068,7 +1068,7 @@ SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.enqueue_approved_connector_dispatch(
  'tenant-a', 'outbox-exec-race', 'workflow-approval-a', '1.0.0',
- 'step-approve', 'ticket_draft', 'human:reviewer-a', 'approval-decision-key-1',
+ 'step-approve', 'ticket_draft', session_user, 'approval-decision-key-1',
  'outbox-dispatch-race-key', decode(repeat('57', 32), 'hex')
 );
 COMMIT;
