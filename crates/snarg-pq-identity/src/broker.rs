@@ -9,6 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 
+use async_trait::async_trait;
+
 use crate::{
     AuthorizationDecision, AuthorizationRequest, Membership, MembershipState, Principal,
     PrincipalKind, PrincipalState, Role, RoleScope, RoleState, Tenant, TenantState, authorize,
@@ -82,14 +84,15 @@ pub struct AuthorizationSnapshot {
 /// Implementations must use the restricted broker database role and the
 /// SECURITY DEFINER read functions. They must not infer membership from the
 /// identity provider or caller-controlled PostgreSQL tenant settings.
-pub trait IdentityAuthority {
-    fn resolve_federated_principal(
+#[async_trait]
+pub trait IdentityAuthority: Send + Sync {
+    async fn resolve_federated_principal(
         &self,
         issuer: &str,
         subject: &str,
     ) -> Result<Option<FederatedPrincipal>, AuthorityError>;
 
-    fn authorization_snapshot(
+    async fn authorization_snapshot(
         &self,
         tenant_id: &str,
         principal_id: &str,
@@ -129,7 +132,7 @@ pub enum BrokerError {
 ///
 /// This is the authorization half of the broker pipeline. Signing a
 /// transaction-bound database assertion is a separate, gated milestone.
-pub fn authorize_oidc_request(
+pub async fn authorize_oidc_request(
     identity: &VerifiedOidcIdentity,
     request: &BrokerAuthorizationRequest<'_>,
     authority: &(impl IdentityAuthority + ?Sized),
@@ -139,10 +142,10 @@ pub fn authorize_oidc_request(
         .map_err(|_| BrokerError::AuthorityResponseInvalid)?
         .as_secs();
     let now_unix = i64::try_from(now_unix).map_err(|_| BrokerError::AuthorityResponseInvalid)?;
-    authorize_oidc_request_at(identity, request, authority, now_unix)
+    authorize_oidc_request_at(identity, request, authority, now_unix).await
 }
 
-fn authorize_oidc_request_at(
+async fn authorize_oidc_request_at(
     identity: &VerifiedOidcIdentity,
     request: &BrokerAuthorizationRequest<'_>,
     authority: &impl IdentityAuthority,
@@ -154,6 +157,7 @@ fn authorize_oidc_request_at(
 
     let federated = authority
         .resolve_federated_principal(identity.issuer(), identity.subject())
+        .await
         .map_err(map_authority_error)?
         .ok_or(BrokerError::UnknownFederatedIdentity)?;
 
@@ -166,6 +170,7 @@ fn authorize_oidc_request_at(
 
     let snapshot = authority
         .authorization_snapshot(request.tenant_id, &federated.principal_id)
+        .await
         .map_err(map_authority_error)?
         .ok_or(BrokerError::TenantMembershipDenied)?;
 
@@ -255,8 +260,9 @@ mod tests {
         fail: bool,
     }
 
+    #[async_trait]
     impl IdentityAuthority for MockAuthority {
-        fn resolve_federated_principal(
+        async fn resolve_federated_principal(
             &self,
             issuer: &str,
             subject: &str,
@@ -270,7 +276,7 @@ mod tests {
             Ok(self.federated.clone())
         }
 
-        fn authorization_snapshot(
+        async fn authorization_snapshot(
             &self,
             tenant_id: &str,
             principal_id: &str,
@@ -331,8 +337,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn authorizes_active_membership_and_granted_operation() {
+    #[tokio::test]
+    async fn authorizes_active_membership_and_granted_operation() {
         let result = authorize_oidc_request_at(&identity(), &request(), &authority(), 150).await.unwrap();
         assert_eq!(result.tenant_id, "tenant-a");
         assert_eq!(result.principal_id, "principal-1");
@@ -364,7 +370,7 @@ mod tests {
         let mut store = authority();
         store.federated.as_mut().unwrap().credential_class = PrincipalKind::Worker;
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &request(), &store, 150),
+            authorize_oidc_request_at(&identity(), &request(), &store, 150).await,
             Err(BrokerError::UnsupportedCredentialClass)
         );
     }
@@ -390,7 +396,7 @@ mod tests {
         );
         req.operation = "security.respond";
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &req, &store, 150),
+            authorize_oidc_request_at(&identity(), &req, &store, 150).await,
             Err(BrokerError::TenantMembershipDenied)
         );
     }
@@ -432,7 +438,7 @@ mod tests {
         req.tenant_id = "tenant-a";
         req.operation = "";
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &req, &authority(), 150),
+            authorize_oidc_request_at(&identity(), &req, &authority(), 150).await,
             Err(BrokerError::InvalidRequest)
         );
     }
