@@ -6,15 +6,16 @@
 //! additionally configure a private CA when the database uses a private PKI.
 
 use std::collections::BTreeSet;
-use std::sync::Mutex;
+use tokio::sync::Mutex;
 
 use chrono::{DateTime, FixedOffset};
 use openssl::ssl::{SslConnector, SslMethod, SslVerifyMode};
-use postgres::config::SslMode;
-use postgres::{Client, Config, Error as PostgresError};
 use postgres_openssl::MakeTlsConnector;
 use serde::Deserialize;
 use serde_json::Value;
+
+use async_trait::async_trait;
+use tokio_postgres::{Client, Config, Error as PostgresError, config::SslMode};
 
 use crate::broker::{
     AuthorityError, AuthorityRole, AuthorizationSnapshot, FederatedPrincipal, IdentityAuthority,
@@ -39,7 +40,10 @@ impl PostgresIdentityAuthority {
     /// The supplied Config must identify the broker LOGIN that is a member of
     /// `snarg_identity_broker`. Do not use a superuser, table owner, or
     /// BYPASSRLS role. Configure a private trust root on the host when needed.
-    pub fn connect(config: &mut Config) -> Result<Self, PostgresAuthorityConnectError> {
+    pub async fn connect(config: &mut Config) -> Result<Self, PostgresAuthorityConnectError> {
+        // Do not permit tokio-postgres' default `prefer` mode to fall back to
+        // plaintext if the server refuses TLS.
+        config.ssl_mode(SslMode::Require);
         let mut builder = SslConnector::builder(SslMethod::tls_client())
             .map_err(|_| PostgresAuthorityConnectError::TlsConfiguration)?;
         builder
@@ -47,17 +51,19 @@ impl PostgresIdentityAuthority {
             .map_err(|_| PostgresAuthorityConnectError::TlsConfiguration)?;
         builder.set_verify(SslVerifyMode::PEER);
         let tls = MakeTlsConnector::new(builder.build());
-        // `prefer` can silently fall back to plaintext when the server rejects
-        // SSL. Require TLS so the peer-verifying connector is never bypassed.
-        config.ssl_mode(SslMode::Require);
-        let mut client = config
+        let (client, connection) = config
             .connect(tls)
+            .await
             .map_err(PostgresAuthorityConnectError::Connection)?;
+        tokio::spawn(async move {
+            let _ = connection.await;
+        });
         // Migration 0015 makes this capability role NOINHERIT. Explicitly
         // assume it on this dedicated connection; fail closed if the broker
         // LOGIN has not been granted membership.
         client
             .batch_execute("SET ROLE snarg_identity_broker")
+            .await
             .map_err(PostgresAuthorityConnectError::Connection)?;
         Ok(Self {
             client: Mutex::new(client),
@@ -165,21 +171,20 @@ fn conservative_epoch_seconds(value: &str, round_up: bool) -> Result<i64, Author
     }
 }
 
+#[async_trait]
 impl IdentityAuthority for PostgresIdentityAuthority {
-    fn resolve_federated_principal(
+    async fn resolve_federated_principal(
         &self,
         issuer: &str,
         subject: &str,
     ) -> Result<Option<FederatedPrincipal>, AuthorityError> {
-        let mut client = self
-            .client
-            .lock()
-            .map_err(|_| AuthorityError::Unavailable)?;
+        let client = self.client.lock().await;
         let row = client
             .query_one(
                 "SELECT snarg_identity.resolve_federated_principal($1, $2)",
                 &[&issuer, &subject],
             )
+            .await
             .map_err(|_| AuthorityError::Unavailable)?;
         let value: Value = row
             .try_get(0)
@@ -224,20 +229,18 @@ impl IdentityAuthority for PostgresIdentityAuthority {
         }))
     }
 
-    fn authorization_snapshot(
+    async fn authorization_snapshot(
         &self,
         tenant_id: &str,
         principal_id: &str,
     ) -> Result<Option<AuthorizationSnapshot>, AuthorityError> {
-        let mut client = self
-            .client
-            .lock()
-            .map_err(|_| AuthorityError::Unavailable)?;
+        let client = self.client.lock().await;
         let row = client
             .query_one(
                 "SELECT snarg_identity.get_authorization_snapshot($1::uuid, $2::uuid)",
                 &[&tenant_id, &principal_id],
             )
+            .await
             .map_err(|_| AuthorityError::Unavailable)?;
         let value: Value = row
             .try_get(0)
@@ -337,8 +340,8 @@ impl IdentityAuthority for PostgresIdentityAuthority {
 mod tests {
     use super::*;
 
-    #[test]
-    fn rounds_membership_boundaries_conservatively() {
+    #[tokio::test]
+    async fn rounds_membership_boundaries_conservatively() {
         assert_eq!(
             conservative_epoch_seconds("2026-01-01T00:00:00.000001+00:00", true).unwrap(),
             1767225601
@@ -353,16 +356,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn rejects_invalid_timestamp() {
+    #[tokio::test]
+    async fn rejects_invalid_timestamp() {
         assert_eq!(
             conservative_epoch_seconds("not-a-timestamp", true),
             Err(AuthorityError::InvalidResponse)
         );
     }
 
-    #[test]
-    fn rejects_unknown_authority_states() {
+    #[tokio::test]
+    async fn rejects_unknown_authority_states() {
         assert_eq!(
             parse_state("enabled", &[("active", PrincipalState::Active)]),
             Err(AuthorityError::InvalidResponse)

@@ -7,6 +7,8 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use async_trait::async_trait;
+
 use crate::{
     AuthorizationDecision, AuthorizationRequest, Membership, MembershipState, Principal,
     PrincipalKind, PrincipalState, Role, RoleScope, RoleState, Tenant, TenantState, authorize,
@@ -80,14 +82,15 @@ pub struct AuthorizationSnapshot {
 /// Implementations must use the restricted broker database role and the
 /// SECURITY DEFINER read functions. They must not infer membership from the
 /// identity provider or caller-controlled PostgreSQL tenant settings.
-pub trait IdentityAuthority {
-    fn resolve_federated_principal(
+#[async_trait]
+pub trait IdentityAuthority: Send + Sync {
+    async fn resolve_federated_principal(
         &self,
         issuer: &str,
         subject: &str,
     ) -> Result<Option<FederatedPrincipal>, AuthorityError>;
 
-    fn authorization_snapshot(
+    async fn authorization_snapshot(
         &self,
         tenant_id: &str,
         principal_id: &str,
@@ -127,23 +130,23 @@ pub enum BrokerError {
 ///
 /// This is the authorization half of the broker pipeline. Signing a
 /// transaction-bound database assertion is a separate, gated milestone.
-pub fn authorize_oidc_request(
+pub async fn authorize_oidc_request(
     identity: &VerifiedOidcIdentity,
     request: &BrokerAuthorizationRequest<'_>,
-    authority: &impl IdentityAuthority,
+    authority: &(impl IdentityAuthority + ?Sized),
 ) -> Result<AuthorizedPrincipal, BrokerError> {
     let now_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| BrokerError::AuthorityResponseInvalid)?
         .as_secs();
     let now_unix = i64::try_from(now_unix).map_err(|_| BrokerError::AuthorityResponseInvalid)?;
-    authorize_oidc_request_at(identity, request, authority, now_unix)
+    authorize_oidc_request_at(identity, request, authority, now_unix).await
 }
 
-fn authorize_oidc_request_at(
+async fn authorize_oidc_request_at<A: IdentityAuthority + ?Sized>(
     identity: &VerifiedOidcIdentity,
     request: &BrokerAuthorizationRequest<'_>,
-    authority: &impl IdentityAuthority,
+    authority: &A,
     now_unix: i64,
 ) -> Result<AuthorizedPrincipal, BrokerError> {
     if request.tenant_id.trim().is_empty() || request.operation.trim().is_empty() {
@@ -152,6 +155,7 @@ fn authorize_oidc_request_at(
 
     let federated = authority
         .resolve_federated_principal(identity.issuer(), identity.subject())
+        .await
         .map_err(map_authority_error)?
         .ok_or(BrokerError::UnknownFederatedIdentity)?;
 
@@ -164,6 +168,7 @@ fn authorize_oidc_request_at(
 
     let snapshot = authority
         .authorization_snapshot(request.tenant_id, &federated.principal_id)
+        .await
         .map_err(map_authority_error)?
         .ok_or(BrokerError::TenantMembershipDenied)?;
 
@@ -253,8 +258,9 @@ mod tests {
         fail: bool,
     }
 
+    #[async_trait]
     impl IdentityAuthority for MockAuthority {
-        fn resolve_federated_principal(
+        async fn resolve_federated_principal(
             &self,
             issuer: &str,
             subject: &str,
@@ -268,7 +274,7 @@ mod tests {
             Ok(self.federated.clone())
         }
 
-        fn authorization_snapshot(
+        async fn authorization_snapshot(
             &self,
             tenant_id: &str,
             principal_id: &str,
@@ -329,128 +335,130 @@ mod tests {
         }
     }
 
-    #[test]
-    fn authorizes_active_membership_and_granted_operation() {
-        let result = authorize_oidc_request_at(&identity(), &request(), &authority(), 150).unwrap();
+    #[tokio::test]
+    async fn authorizes_active_membership_and_granted_operation() {
+        let result = authorize_oidc_request_at(&identity(), &request(), &authority(), 150)
+            .await
+            .unwrap();
         assert_eq!(result.tenant_id, "tenant-a");
         assert_eq!(result.principal_id, "principal-1");
         assert_eq!(result.membership_version, 4);
     }
 
-    #[test]
-    fn denies_unknown_federated_identity() {
+    #[tokio::test]
+    async fn denies_unknown_federated_identity() {
         let mut store = authority();
         store.federated = None;
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &request(), &store, 150),
+            authorize_oidc_request_at(&identity(), &request(), &store, 150).await,
             Err(BrokerError::UnknownFederatedIdentity)
         );
     }
 
-    #[test]
-    fn denies_inactive_identity_and_principal() {
+    #[tokio::test]
+    async fn denies_inactive_identity_and_principal() {
         let mut store = authority();
         store.federated.as_mut().unwrap().identity_active = false;
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &request(), &store, 150),
+            authorize_oidc_request_at(&identity(), &request(), &store, 150).await,
             Err(BrokerError::InactiveFederatedIdentity)
         );
     }
 
-    #[test]
-    fn denies_workload_credentials_until_a_separate_verifier_exists() {
+    #[tokio::test]
+    async fn denies_workload_credentials_until_a_separate_verifier_exists() {
         let mut store = authority();
         store.federated.as_mut().unwrap().credential_class = PrincipalKind::Worker;
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &request(), &store, 150),
+            authorize_oidc_request_at(&identity(), &request(), &store, 150).await,
             Err(BrokerError::UnsupportedCredentialClass)
         );
     }
 
-    #[test]
-    fn denies_cross_tenant_requests() {
+    #[tokio::test]
+    async fn denies_cross_tenant_requests() {
         let store = authority();
         let mut req = request();
         req.tenant_id = "tenant-b";
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &req, &store, 150),
+            authorize_oidc_request_at(&identity(), &req, &store, 150).await,
             Err(BrokerError::TenantMembershipDenied)
         );
     }
 
-    #[test]
-    fn denies_expired_membership_and_ungranted_operation() {
+    #[tokio::test]
+    async fn denies_expired_membership_and_ungranted_operation() {
         let store = authority();
         let mut req = request();
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &req, &store, 200),
+            authorize_oidc_request_at(&identity(), &req, &store, 200).await,
             Err(BrokerError::TenantMembershipDenied)
         );
         req.operation = "security.respond";
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &req, &store, 150),
+            authorize_oidc_request_at(&identity(), &req, &store, 150).await,
             Err(BrokerError::TenantMembershipDenied)
         );
     }
 
-    #[test]
-    fn denies_dependency_outage() {
+    #[tokio::test]
+    async fn denies_dependency_outage() {
         let mut store = authority();
         store.fail = true;
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &request(), &store, 150),
+            authorize_oidc_request_at(&identity(), &request(), &store, 150).await,
             Err(BrokerError::AuthorityUnavailable)
         );
     }
 
-    #[test]
-    fn denies_role_scope_mismatch_and_inactive_tenant() {
+    #[tokio::test]
+    async fn denies_role_scope_mismatch_and_inactive_tenant() {
         let mut store = authority();
         store.snapshot.as_mut().unwrap().roles[0].scope_matches_requested_tenant = false;
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &request(), &store, 150),
+            authorize_oidc_request_at(&identity(), &request(), &store, 150).await,
             Err(BrokerError::TenantMembershipDenied)
         );
         store.snapshot.as_mut().unwrap().roles[0].scope_matches_requested_tenant = true;
         store.snapshot.as_mut().unwrap().tenant_state = TenantState::Suspended;
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &request(), &store, 150),
+            authorize_oidc_request_at(&identity(), &request(), &store, 150).await,
             Err(BrokerError::TenantMembershipDenied)
         );
     }
 
-    #[test]
-    fn rejects_empty_tenant_and_operation() {
+    #[tokio::test]
+    async fn rejects_empty_tenant_and_operation() {
         let mut req = request();
         req.tenant_id = " ";
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &req, &authority(), 150),
+            authorize_oidc_request_at(&identity(), &req, &authority(), 150).await,
             Err(BrokerError::InvalidRequest)
         );
         req.tenant_id = "tenant-a";
         req.operation = "";
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &req, &authority(), 150),
+            authorize_oidc_request_at(&identity(), &req, &authority(), 150).await,
             Err(BrokerError::InvalidRequest)
         );
     }
 
-    #[test]
-    fn rejects_authority_snapshot_principal_mismatch() {
+    #[tokio::test]
+    async fn rejects_authority_snapshot_principal_mismatch() {
         let mut store = authority();
         store.snapshot.as_mut().unwrap().principal_id = "principal-other".into();
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &request(), &store, 150),
+            authorize_oidc_request_at(&identity(), &request(), &store, 150).await,
             Err(BrokerError::TenantMembershipDenied)
         );
     }
 
-    #[test]
-    fn provider_roles_are_not_inferred_from_claims() {
+    #[tokio::test]
+    async fn provider_roles_are_not_inferred_from_claims() {
         let mut store = authority();
         store.snapshot.as_mut().unwrap().roles.clear();
         assert_eq!(
-            authorize_oidc_request_at(&identity(), &request(), &store, 150),
+            authorize_oidc_request_at(&identity(), &request(), &store, 150).await,
             Err(BrokerError::TenantMembershipDenied)
         );
     }
