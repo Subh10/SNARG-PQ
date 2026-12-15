@@ -485,8 +485,7 @@ mod tests {
 
     #[test]
     fn accepts_rsa_rs256_key_with_verify_operation() {
-        let jwk =
-            jwk_with_metadata(r#","use":"sig","alg":"RS256","key_ops":["verify"]"#);
+        let jwk = jwk_with_metadata(r#","use":"sig","alg":"RS256","key_ops":["verify"]"#);
         assert!(is_acceptable_rs256_signing_key(&jwk));
     }
 
