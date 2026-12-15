@@ -131,6 +131,7 @@ pub async fn list_applications(
     if !(1..=500).contains(&limit) {
         return Err(InventoryError::InvalidLimit);
     }
+    let tenant_id = session.context().tenant_id().to_owned();
 
     let rows = sqlx::query(
         "SELECT application_id, installation_id, external_id, display_name,
