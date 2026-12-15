@@ -11,6 +11,8 @@
 - The resolved identity must be active and map to a human principal. Service and worker credentials are denied until their own cryptographic verifiers and policy are implemented.
 - The authority adapter returns a narrow typed projection of the tenant/principal/membership/role snapshot.
 - Authorization checks active tenant, principal and membership state, validity interval, membership version, role state/scope, and exact requested operation.
+- Both OIDC time validation and membership validity use the broker process clock; callers cannot backdate authorization by supplying a timestamp.
+- The requested operation must be selected by trusted server-side route/policy mapping, never copied from an untrusted client field.
 - Missing identities, missing membership, malformed authority responses, and authority outages fail closed.
 - Caller-supplied subject, actor kind, role, issuer, and provider group claims are not accepted as authorization inputs.
 
