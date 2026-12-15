@@ -949,6 +949,17 @@ GRANT EXECUTE ON FUNCTION aegis_authority.retry_connector_dispatch_outbox(text, 
 GRANT SELECT ON aegis_authority.connector_dispatch_outbox TO aegis_tenant_test;
 SQL
 
+# The outbox is writable only through its SECURITY DEFINER contract functions.
+# Runtime workers must not be able to bypass approval, tenant checks, or lease fencing.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 'f|f|f|f'
+SELECT
+ has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_outbox', 'INSERT'),
+ has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_outbox', 'UPDATE'),
+ has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_outbox', 'DELETE'),
+ has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_outbox', 'TRUNCATE');
+SQL
+
+
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
