@@ -35,8 +35,11 @@ def provision(signing_key):
             )
 
 
-def make_assertion(cur, challenge, tenant, *, issued_at=None, expires_at=None, audience="snarg-pq-postgresql"):
+def make_assertion(cur, challenge, tenant, *, issued_at=None, expires_at=None,
+                   audience="snarg-pq-postgresql", issuer="ci-broker",
+                   key_id="ci-key", actor_type="human", nonce_override=None):
     nonce, pid, xid = challenge
+    nonce = nonce if nonce_override is None else nonce_override
     now = int(time.time())
     issued_at = now if issued_at is None else issued_at
     expires_at = now + 60 if expires_at is None else expires_at
@@ -44,13 +47,13 @@ def make_assertion(cur, challenge, tenant, *, issued_at=None, expires_at=None, a
     cur.execute(
         """SELECT jsonb_build_object(
              'version','1','audience',%s,
-             'tenant_id',%s,'subject_id',%s,'actor_type','human',
-             'issuer','ci-broker','key_id','ci-key',
+             'tenant_id',%s,'subject_id',%s,'actor_type',%s,
+             'issuer',%s,'key_id',%s,
              'issued_at',%s,'expires_at',%s,'backend_pid',%s,
              'transaction_id',%s,'nonce',%s
            )::text""",
-        (audience, tenant, f"ci-user-{tenant}", str(issued_at), str(expires_at),
-         str(pid), str(xid), nonce),
+        (audience, tenant, f"ci-user-{tenant}", actor_type, issuer, key_id,
+         str(issued_at), str(expires_at), str(pid), str(xid), nonce),
     )
     return cur.fetchone()[0].encode("utf-8")
 
@@ -91,6 +94,26 @@ def establish(conn, signing_key, tenant):
     )
     assert cur.fetchone()[0] is False, "same-transaction duplicate assertion was accepted"
     return cur, assertion, signature
+
+
+
+def assert_signed_rejected(signing_key, tenant, **claim_overrides):
+    """A correctly signed but policy-invalid assertion must fail closed."""
+    conn = connect("snarg_runtime_a")
+    conn.autocommit = False
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM snarg_identity.issue_challenge()")
+    challenge = cur.fetchone()
+    assertion = make_assertion(cur, challenge, tenant, **claim_overrides)
+    signature = signing_key.sign(assertion).signature
+    cur.execute(
+        "SELECT snarg_identity.verify_assertion(%s,%s)",
+        (Binary(assertion), Binary(signature)),
+    )
+    accepted = cur.fetchone()[0]
+    conn.rollback()
+    conn.close()
+    assert accepted is False, f"invalid signed claims were accepted: {claim_overrides}"
 
 
 def main():
@@ -263,6 +286,35 @@ def main():
     wrong_audience.rollback()
     wrong_audience.close()
 
+
+    # Correctly signed assertions with unknown trust metadata, future issuance,
+    # invalid actor type, or a nonce not issued by this transaction must fail.
+    assert_signed_rejected(signing_key, "tenant-a", issuer="untrusted-broker")
+    assert_signed_rejected(signing_key, "tenant-a", key_id="unknown-key")
+    assert_signed_rejected(
+        signing_key, "tenant-a", issued_at=int(time.time()) + 120
+    )
+    assert_signed_rejected(signing_key, "tenant-a", actor_type="administrator")
+    assert_signed_rejected(
+        signing_key, "tenant-a", nonce_override="00" * 32
+    )
+
+    # Even a valid signature over canonical JSONB that is not an object is invalid.
+    malformed = connect("snarg_runtime_a")
+    malformed.autocommit = False
+    malformed_cur = malformed.cursor()
+    malformed_cur.execute("SELECT * FROM snarg_identity.issue_challenge()")
+    malformed_cur.fetchone()
+    malformed_bytes = b"[]"
+    malformed_signature = signing_key.sign(malformed_bytes).signature
+    malformed_cur.execute(
+        "SELECT snarg_identity.verify_assertion(%s,%s)",
+        (Binary(malformed_bytes), Binary(malformed_signature)),
+    )
+    assert malformed_cur.fetchone()[0] is False, "non-object signed claims were accepted"
+    malformed.rollback()
+    malformed.close()
+
     # Signature tampering must fail closed in a fresh transaction.
     c = connect("snarg_runtime_a")
     c.autocommit = False
@@ -301,7 +353,7 @@ def main():
     revoked.close()
 
 
-    print("PASS: tenant read/write isolation, protected key registry, legacy-GUC resistance, same-connection tenant switch, replay rejection, rollback cleanup, tamper rejection")
+    print("PASS: tenant read/write isolation, protected authority tables, privilege escalation denial, legacy-GUC resistance, pooled connection switch, replay/rollback rejection, issuer/key/expiry/audience/actor/nonce validation, malformed-claim and signature rejection")
 
 
 if __name__ == "__main__":
