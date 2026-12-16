@@ -1,4 +1,4 @@
-//! AEGIS-PQ Research Lab.
+//! SNARG-PQ Research Lab.
 //!
 //! Experimental algorithms and prototypes belong here. This crate must not
 //! become a dependency of production crates without a documented security

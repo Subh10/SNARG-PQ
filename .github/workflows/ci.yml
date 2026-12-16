@@ -51,14 +51,14 @@ jobs:
         run: cargo test --workspace
       - name: Smoke test local Discover CLI and registry
         run: |
-          cargo build -p aegis-pq-core --bin aegis-pq-discover
+          cargo build -p snarg-pq-core --bin snarg-pq-discover
           python3 - <<'PY'
           import json
           import subprocess
           import tempfile
           from pathlib import Path
 
-          with tempfile.TemporaryDirectory(prefix="aegis-pq-fixture-") as directory:
+          with tempfile.TemporaryDirectory(prefix="snarg-pq-fixture-") as directory:
               root = Path(directory)
               member = root / "crates" / "app"
               member.mkdir(parents=True)
@@ -74,7 +74,7 @@ jobs:
                   encoding="utf-8",
               )
               result = subprocess.run(
-                  ["target/debug/aegis-pq-discover", "scan", directory],
+                  ["target/debug/snarg-pq-discover", "scan", directory],
                   check=True,
                   capture_output=True,
                   text=True,
@@ -93,7 +93,7 @@ jobs:
           assert findings["unknown-crypto-widget"]["evidence_path"] == "crates/app/Cargo.toml"
           print("Validated workspace member discovery, inherited dependency resolution, registry provenance, and unknown fallback")
 
-          with tempfile.TemporaryDirectory(prefix="aegis-pq-lock-") as graph_directory:
+          with tempfile.TemporaryDirectory(prefix="snarg-pq-lock-") as graph_directory:
               graph_root = Path(graph_directory)
               (graph_root / "src").mkdir()
               (graph_root / "src" / "lib.rs").write_text(
@@ -119,7 +119,7 @@ jobs:
                   encoding="utf-8",
               )
               graph_result = subprocess.run(
-                  ["target/debug/aegis-pq-discover", "scan", graph_directory],
+                  ["target/debug/snarg-pq-discover", "scan", graph_directory],
                   check=True,
                   capture_output=True,
                   text=True,
@@ -143,17 +143,17 @@ jobs:
               assert not any(item["package"] == "rsa" for item in source_findings)
               print("Validated lockfile graph and comment/string-aware source-reference evidence")
       - name: Lint ML-KEM HKDF integration feature
-        run: cargo clippy --workspace --all-targets --features aegis-pq-core/ml-kem-kdf -- -D warnings
+        run: cargo clippy --workspace --all-targets --features snarg-pq-core/ml-kem-kdf -- -D warnings
       - name: Test ML-KEM HKDF integration feature
-        run: cargo test --workspace --features aegis-pq-core/ml-kem-kdf
+        run: cargo test --workspace --features snarg-pq-core/ml-kem-kdf
       - name: Lint AES-GCM-SIV backend probe
-        run: cargo clippy --workspace --all-targets --features aegis-pq-core/ml-kem-aead -- -D warnings
+        run: cargo clippy --workspace --all-targets --features snarg-pq-core/ml-kem-aead -- -D warnings
       - name: Test AES-GCM-SIV backend probe
-        run: cargo test --workspace --features aegis-pq-core/ml-kem-aead
+        run: cargo test --workspace --features snarg-pq-core/ml-kem-aead
       - name: Test ML-KEM evaluation feature
-        run: cargo test --workspace --features aegis-pq-core/ml-kem-eval
+        run: cargo test --workspace --features snarg-pq-core/ml-kem-eval
       - name: Test NIST ML-KEM vector suite
-        run: cargo test --workspace --features aegis-pq-core/ml-kem-nist-vectors
+        run: cargo test --workspace --features snarg-pq-core/ml-kem-nist-vectors
 
   msrv:
     name: Minimum Rust version (1.87)
@@ -167,13 +167,13 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
       - name: Test ML-KEM HKDF integration feature on MSRV
-        run: cargo test --workspace --features aegis-pq-core/ml-kem-kdf
+        run: cargo test --workspace --features snarg-pq-core/ml-kem-kdf
       - name: Test AES-GCM-SIV backend probe on MSRV
-        run: cargo test --workspace --features aegis-pq-core/ml-kem-aead
+        run: cargo test --workspace --features snarg-pq-core/ml-kem-aead
       - name: Test ML-KEM evaluation feature on MSRV
-        run: cargo test --workspace --features aegis-pq-core/ml-kem-eval
+        run: cargo test --workspace --features snarg-pq-core/ml-kem-eval
       - name: Test NIST ML-KEM vector suite on MSRV
-        run: cargo test --workspace --features aegis-pq-core/ml-kem-nist-vectors
+        run: cargo test --workspace --features snarg-pq-core/ml-kem-nist-vectors
 
   postgresql-contract:
     name: PostgreSQL migrations, tenant isolation, provider ledger

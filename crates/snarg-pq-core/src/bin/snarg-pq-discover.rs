@@ -3,11 +3,11 @@
 //! This CLI does not execute Cargo or repository code. It emits evidence, not
 //! runtime-use, vulnerability, compliance, or quantum-safety conclusions.
 
-use aegis_pq_core::cargo::{lockfile_findings, parse_lockfile_graph};
-use aegis_pq_core::classification_registry::{REGISTRY_VERSION, apply_registry};
-use aegis_pq_core::inventory::InventoryFinding;
-use aegis_pq_core::source::parse_rust_source;
-use aegis_pq_core::workspace::{parse_workspace, workspace_package_names};
+use snarg_pq_core::cargo::{lockfile_findings, parse_lockfile_graph};
+use snarg_pq_core::classification_registry::{REGISTRY_VERSION, apply_registry};
+use snarg_pq_core::inventory::InventoryFinding;
+use snarg_pq_core::source::parse_rust_source;
+use snarg_pq_core::workspace::{parse_workspace, workspace_package_names};
 use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -18,7 +18,7 @@ fn main() -> ExitCode {
     match run(env::args_os().skip(1).collect()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("aegis-pq-discover: {message}");
+            eprintln!("snarg-pq-discover: {message}");
             ExitCode::from(2)
         }
     }
@@ -30,7 +30,7 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<(), String> {
         return Ok(());
     }
     if args.len() != 2 || args[0] != "scan" {
-        return Err("expected: aegis-pq-discover scan <workspace-directory> (or --help)".into());
+        return Err("expected: snarg-pq-discover scan <workspace-directory> (or --help)".into());
     }
 
     let requested_root = PathBuf::from(&args[1]);
@@ -175,10 +175,10 @@ fn scan_rust_sources(root: &std::path::Path) -> Result<Vec<InventoryFinding>, St
 
 fn print_help() {
     println!(
-        "AEGIS-PQ Discover — local Cargo evidence inventory
+        "SNARG-PQ Discover — local Cargo evidence inventory
 
 USAGE:
-    aegis-pq-discover scan <workspace-directory>
+    snarg-pq-discover scan <workspace-directory>
 
 BEHAVIOR:
     Reads Cargo.lock when present; otherwise reads the root and bounded workspace member Cargo.toml files.

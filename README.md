@@ -1,14 +1,14 @@
-# AEGIS-PQ
+# SNARG-PQ
 
 **Inventory post-quantum and classical cryptography dependencies in Rust projects.**
 
-AEGIS-PQ is an early-stage, Rust-first project. Its GitHub Action inventories selected cryptography dependency names in Rust workspaces, while its opt-in ML-KEM-768 evaluation track includes pinned NIST vectors and independent OpenSSL interoperability tests.
+SNARG-PQ is an early-stage, Rust-first project. Its GitHub Action inventories selected cryptography dependency names in Rust workspaces, while its opt-in ML-KEM-768 evaluation track includes pinned NIST vectors and independent OpenSSL interoperability tests.
 
 > **Security status:** The GitHub Action is a dependency inventory, not a cryptographic audit or quantum-safety certification. The ML-KEM code is an evaluation integration, not a stable production cryptographic API. Do not use this repository as a production cryptographic service or to protect real data.
 
 ## GitHub Action: Rust PQC Inventory
 
-Use AEGIS-PQ to inventory recognized post-quantum packages and selected classical public-key cryptography dependencies in a Rust repository.
+Use SNARG-PQ to inventory recognized post-quantum packages and selected classical public-key cryptography dependencies in a Rust repository.
 
 ```yaml
 name: PQC dependency inventory
@@ -54,7 +54,7 @@ For a report artifact, add `actions/upload-artifact` to your workflow using the 
 Build and run the read-only Rust CLI against a Cargo project:
 
 ```bash
-cargo run -p aegis-pq-core --bin aegis-pq-discover -- scan /path/to/rust-project > aegis-pq-report.json
+cargo run -p snarg-pq-core --bin snarg-pq-discover -- scan /path/to/rust-project > snarg-pq-report.json
 ```
 
 The CLI prefers `Cargo.lock` and falls back to the root `Cargo.toml` plus bounded workspace member manifests. JSON is written to stdout; a concise scan summary is written to stderr. It does not invoke Cargo, execute project code, or write into the scanned repository. Manifest fallback supports explicit workspace members and one-level trailing-wildcard patterns such as `crates/*`, `[workspace.dependencies]` inheritance via `workspace = true`, and normal, development, build, and target-specific dependency tables. Excluded members are skipped. It does not invoke Cargo, execute project code, or write into the scanned repository. Lockfiles are limited to 64 MiB; each manifest is limited to 4 MiB and workspace discovery to 2,000 members. Symlinks resolving outside the scan root are rejected.
@@ -63,8 +63,8 @@ The CLI prefers `Cargo.lock` and falls back to the root `Cargo.toml` plus bounde
 
 ## Project pillars
 
-- **AEGIS-PQ Core** — developer-facing cryptographic abstractions and standards-based algorithm integrations.
-- **AEGIS-PQ Trust** — future certificate, identity, PKI, and HSM/KMS integration work.
+- **SNARG-PQ Core** — developer-facing cryptographic abstractions and standards-based algorithm integrations.
+- **SNARG-PQ Trust** — future certificate, identity, PKI, and HSM/KMS integration work.
 - **AEGIS Research Lab** — experimental algorithms and reproducible research isolated from production paths.
 
 ## Cryptographic direction
@@ -83,8 +83,8 @@ These are test results for the covered cases, not ACVP validation, FIPS 140 vali
 Enable evaluation tests locally with:
 
 ```bash
-cargo test --workspace --features aegis-pq-core/ml-kem-eval
-cargo test --workspace --features aegis-pq-core/ml-kem-nist-vectors
+cargo test --workspace --features snarg-pq-core/ml-kem-eval
+cargo test --workspace --features snarg-pq-core/ml-kem-nist-vectors
 ```
 
 Do not enable the test-only `ml-kem-nist-vectors` feature in production builds.
@@ -102,7 +102,7 @@ Rust 1.87 is the minimum supported toolchain. Python 3.11+ is required for the i
 
 ## Enterprise product direction
 
-The next product milestone is **AEGIS-PQ Discover**, an evidence-based cryptographic inventory engine for Rust repositories. The repository audit, MVP specification, and staged architecture are documented in [docs/repository-audit.md](docs/repository-audit.md), [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md), and [docs/architecture.md](docs/architecture.md). Enterprise capabilities are planned incrementally; they are not yet implemented in this repository.
+The next product milestone is **SNARG-PQ Discover**, an evidence-based cryptographic inventory engine for Rust repositories. The repository audit, MVP specification, and staged architecture are documented in [docs/repository-audit.md](docs/repository-audit.md), [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md), and [docs/architecture.md](docs/architecture.md). Enterprise capabilities are planned incrementally; they are not yet implemented in this repository.
 
 ## Security and project status
 
