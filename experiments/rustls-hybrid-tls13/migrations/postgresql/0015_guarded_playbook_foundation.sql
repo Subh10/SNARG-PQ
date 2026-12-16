@@ -23,6 +23,23 @@ CREATE INDEX playbook_definitions_active_idx
  ON aegis_authority.playbook_definitions (tenant_id, playbook_key, version DESC)
  WHERE status = 'active';
 
+CREATE FUNCTION aegis_authority.enforce_playbook_definition_create()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, aegis_authority
+AS $
+BEGIN
+ IF NEW.status <> 'draft' OR NEW.created_by <> session_user THEN
+  RAISE EXCEPTION 'playbook versions must be created as drafts by the authenticated login'
+   USING ERRCODE = '42501';
+ END IF;
+ RETURN NEW;
+END;
+$;
+REVOKE ALL ON FUNCTION aegis_authority.enforce_playbook_definition_create() FROM PUBLIC;
+CREATE TRIGGER playbook_definition_create_guard
+ BEFORE INSERT ON aegis_authority.playbook_definitions
+ FOR EACH ROW EXECUTE FUNCTION aegis_authority.enforce_playbook_definition_create();
+
 CREATE TABLE aegis_authority.playbook_run_requests (
  tenant_id text NOT NULL CHECK (length(tenant_id) BETWEEN 1 AND 200),
  run_id uuid NOT NULL,
