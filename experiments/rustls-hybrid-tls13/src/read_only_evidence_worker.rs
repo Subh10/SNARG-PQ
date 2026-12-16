@@ -71,22 +71,35 @@ pub fn sanitize_evidence(
     let mut output = String::with_capacity(input.len().min(policy.max_output_bytes));
     let mut redaction_count = 0usize;
 
-    for token in input.split_inclusive(char::is_whitespace) {
-        let trimmed = token.trim_end_matches(char::is_whitespace);
-        let suffix = &token[trimmed.len()..];
-        let lower = trimmed.to_ascii_lowercase();
-        let sensitive = ["api_key=", "apikey=", "token=", "secret=", "password=", "authorization: bearer "]
+    // Process one line at a time so multi-word forms such as
+    // "Authorization: Bearer <credential>" are detected as a single value.
+    for line in input.split_inclusive('\\n') {
+        let line_without_newline = line.strip_suffix('\\n').unwrap_or(line);
+        let lower = line_without_newline.to_ascii_lowercase();
+        let markers = [
+            "authorization: bearer ",
+            "api_key=",
+            "apikey=",
+            "token=",
+            "secret=",
+            "password=",
+        ];
+        let found = markers
             .iter()
-            .any(|marker| lower.contains(marker));
-        if sensitive {
-            let split = trimmed.find(['=', ':']).map(|i| i + 1).unwrap_or(trimmed.len());
-            output.push_str(&trimmed[..split]);
+            .filter_map(|marker| lower.find(marker).map(|index| (index, marker)))
+            .min_by_key(|(index, _)| *index);
+
+        if let Some((index, marker)) = found {
+            let value_start = index + marker.len();
+            output.push_str(&line_without_newline[..value_start]);
             output.push_str("[REDACTED]");
             redaction_count += 1;
         } else {
-            output.push_str(trimmed);
+            output.push_str(line_without_newline);
         }
-        output.push_str(suffix);
+        if line.ends_with('\\n') {
+            output.push('\\n');
+        }
         if output.len() > policy.max_output_bytes {
             return Err("sanitized evidence exceeds configured output byte limit");
         }
@@ -119,7 +132,7 @@ mod tests {
 
     #[test]
     fn redacts_credentials_and_returns_digest_not_original_evidence() {
-        let input = b"service=ok\napi_key=sk-example\nauthorization: Bearer abc123\n";
+        let input = b"service=ok\\napi_key=sk-example\\nauthorization: Bearer abc123\\n";
         let result = sanitize_evidence(input, &EvidenceReadPolicy::default()).unwrap();
         assert_eq!(result.redaction_count, 2);
         assert!(!result.sanitized_text.contains("sk-example"));
