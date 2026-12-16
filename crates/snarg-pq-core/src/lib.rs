@@ -24,6 +24,46 @@ pub mod security_intelligence;
 /// Guardrails for optional AI-assisted security review drafts.
 pub mod ai_review;
 
+/// Offline benchmark for deterministic validation of AI security-review drafts.
+pub mod ai_review_benchmark;
+
+/// Versioned, human-reviewed quality scoring for AI security-review evaluations.
+pub mod ai_review_quality;
+
+/// Versioned, dry-run-only AI security playbook planning.
+pub mod ai_playbook;
+
+/// Approval-gated, dry-run security orchestration workflow contracts.
+pub mod security_orchestration;
+
+/// Human decision lifecycle for approval-gated orchestration plans.
+pub mod approval_lifecycle;
+
+/// Bounded, ordered in-memory audit history for orchestration events.
+pub mod orchestration_audit_log;
+
+/// Approval-bound, single-step connector authorization receipts.
+pub mod connector_authorization;
+
+/// Explicitly opted-in, bounded provider transport boundary for AI review.
+pub mod ai_provider;
+
+/// Privacy-minimized usage, latency, token, and estimated-cost telemetry for AI providers.
+pub mod ai_provider_telemetry;
+
+/// Zeroizing credential container and application-owned secret-source contract.
+/// Enable with the ai-provider-secrets feature.
+#[cfg(feature = "ai-provider-secrets")]
+pub mod ai_provider_secrets;
+
+// HTTPS-only provider adapter boundary; requires explicit secret handling.
+#[cfg(feature = "ai-provider-secrets")]
+pub mod ai_provider_https;
+
+/// Opt-in OpenRouter Chat Completions adapter; uses application-owned HTTPS transport.
+#[cfg(feature = "ai-provider-secrets")]
+pub mod ai_provider_openrouter;
+
 /// Read-only Cargo manifest and lockfile parsing.
 pub mod cargo;
 
@@ -60,9 +100,8 @@ pub mod ml_kem_kdf;
 
 /// Feature-gated AES-256-GCM-SIV authenticated-encryption API.
 ///
-/// Enable with ml-kem-aead. This primitive does not provide peer
-/// authentication, replay protection, protocol framing, or a complete
-/// secure-messaging protocol.
+/// This primitive does not provide peer authentication, replay protection,
+/// protocol framing, or a complete secure-messaging protocol.
 #[cfg(feature = "ml-kem-aead")]
 pub mod ml_kem_aead;
 

@@ -24,6 +24,8 @@ ml-kem-api = ["dep:ml-kem", "dep:zeroize"]
 ml-kem-eval = ["ml-kem-api"]
 ml-kem-kdf = ["ml-kem-api", "dep:aws-lc-rs"]
 ml-kem-aead = ["ml-kem-kdf", "dep:aes-gcm-siv", "dep:aes", "dep:polyval"]
+# Enables zeroizing, non-serializable provider credential handling.
+ai-provider-secrets = ["dep:zeroize"]
 # Deterministic encapsulation exists only for official vector tests.
 # Never enable this feature in production builds.
 ml-kem-nist-vectors = ["ml-kem-eval", "ml-kem/hazmat"]
