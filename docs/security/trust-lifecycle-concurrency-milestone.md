@@ -1,6 +1,6 @@
 # Trust lifecycle concurrency milestone
 
-Status: **integrated implementation; all 7 exact-head workflow runs pass on PR #119 head `4122b94f2b690da7aa72f4860a2353825fbfa305`; broader lifecycle review, cross-entity race coverage, and independent security review remain**. Historical PR #113 evidence is identified separately below.
+Status: **integrated implementation; all 7 exact-head workflow runs pass on PR #119 head `d60d4bf2411c2f18e092a07d1d627eba6fba16ce`, and all 7 exact-head workflow runs pass on PR #120 code-and-migration head `d498eac70de052bcfb652fc6342a8c443d0891ab`; broader lifecycle review, cross-entity race coverage, and independent security review remain**. Historical PR #113 evidence is identified separately below.
 
 ## Scope
 
@@ -30,7 +30,9 @@ The baseline includes revocation-wins dispatch-gate tests for verifier profile, 
 
 The issuer dispatch-first test holds the later execution-intent row as a deterministic barrier, starts authenticated dispatch, verifies dispatch is waiting on that row after acquiring earlier authorization locks, and then starts authorized issuer revocation. The test verifies revocation is blocked behind dispatch's issuer `FOR SHARE` lock; releasing the intent barrier allows dispatch to commit first, after which the authorized revocation commits.
 
-This demonstrates issuer-level dispatch-first serialization. PR #119 adds `concurrent_verifier_profile_revocation_waits_for_dispatch_linearization`, using the same deterministic execution-intent barrier and the authorized verifier-profile lifecycle API. All 7 applicable workflows passed on PR #119 exact head `4122b94f2b690da7aa72f4860a2353825fbfa305`. Dispatch-first ordering for every lifecycle entity is not yet demonstrated.
+This demonstrates issuer-level dispatch-first serialization. PR #119 adds `concurrent_verifier_profile_revocation_waits_for_dispatch_linearization`, using the same deterministic execution-intent barrier and the authorized verifier-profile lifecycle API. All 7 applicable workflows passed on PR #119 exact current head `d60d4bf2411c2f18e092a07d1d627eba6fba16ce` (run IDs are recorded in `ENGINEERING_PHASE_RELEASE_READINESS.md`). Dispatch-first ordering for every lifecycle entity is not yet demonstrated.
+
+The verified worker claim now also requires the invocation binding environment to equal the active agent environment. PR #119 adds a PostgreSQL regression case for a `production` binding attached to an agent in `test`; that mismatched service principal is denied a claim. This is claim-time environment isolation, not production worker ingress.
 
 ## Authorized lifecycle API requirements
 
@@ -88,7 +90,7 @@ Denied dispatch should leave the intent `leased`, create no provider-attempt rec
 - [ ] Broaden cross-entity lifecycle API / dispatch race coverage.
 - [ ] Implement a provider-attempt ledger and provider transport boundary before adding denied-dispatch ledger/transport assertions; neither exists in this experiment.
 - [x] Add explicit CI invocations for verifier-profile and workload lifecycle PostgreSQL test modules.
-- [x] Run all 7 required workflows successfully on PR #119 exact head `4122b94f2b690da7aa72f4860a2353825fbfa305` (CI `49179181893`, Marketplace Action `49179181887`, Released Action install smoke `49179181951`, feature isolation `49179181950`, API fuzz smoke `49179181875`, Rustls hybrid TLS `49179181913`, OpenSSL ML-KEM `49179181880`).
+- [x] Run all 7 required workflows successfully on PR #119 exact head `d60d4bf2411c2f18e092a07d1d627eba6fba16ce`.
 - [ ] Complete independent security review before merge.
 
 ## Historical implementation evidence (PR #113)
@@ -97,4 +99,4 @@ Denied dispatch should leave the intent `leased`, create no provider-attempt rec
 
 The original PR #113 PostgreSQL-backed suite covers activation of all three entity types, action-specific denial, cross-tenant denial, one-way transitions, certificate activation timestamp, disable/revoke transitions for all entity types, same-row concurrent issuer-writer conflict, row-version progression, successful-transition audit counts, audit-failure rollback, issuer dispatch-first serialization, and rejection of expired issuer/certificate records or certificates with disabled parent issuers/workloads. Its seven workflows passed on original PR #113 head `0da6ab9dee521fefe3a4ec4802b0dca6427b7dfe`.
 
-The integrated PR #119 carries this work forward on top of the verified worker-lease API. Keep PR #119 draft and unmerged pending the outstanding review and tests. This work does not establish production PKI operations, production deployment readiness, or independent security assurance.
+The integrated PR #119 carries this work forward on top of the verified worker-lease API. PR #120 adds lease-renewal and policy-digest hardening in its cumulative diff. Its exact code-and-migration head `d498eac70de052bcfb652fc6342a8c443d0891ab` passed all seven applicable workflows, including PostgreSQL migration contract and bounded API fuzz campaigns (run IDs: `49198815481`, `49198815444`, `49198815443`, `49198815424`, `49198815452`, `49198815458`, `49198815445`). The PostgreSQL job applied migration 0009 and passed model-policy lifecycle/tenant-isolation and durable execution repository tests. The migration explicitly requires `pgcrypto` in `public`; deployment must provide the necessary extension-install privilege or preinstall it. These automated results do not replace review of canonical JSONB digest behavior in all application writers, lease-renewal lock ordering/races, broader lifecycle coverage, or independent security review. Keep both PRs draft and unmerged pending the outstanding review. This work does not establish production PKI operations, production deployment readiness, or independent security assurance.

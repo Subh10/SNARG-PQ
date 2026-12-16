@@ -72,8 +72,8 @@ BEGIN
         EXECUTE format('ALTER TABLE aegis_authority.%I FORCE ROW LEVEL SECURITY', table_name);
         EXECUTE format(
             'CREATE POLICY tenant_isolation ON aegis_authority.%I
-             USING (tenant_id = nullif(current_setting(''aegis.tenant_id'', true), ''''))
-             WITH CHECK (tenant_id = nullif(current_setting(''aegis.tenant_id'', true), ''''))',
+             USING (tenant_id = nullif(current_setting(''snarg.tenant_id'', true), ''''))
+             WITH CHECK (tenant_id = nullif(current_setting(''snarg.tenant_id'', true), ''''))',
             table_name
         );
     END LOOP;

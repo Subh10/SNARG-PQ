@@ -5,7 +5,25 @@ BEGIN;
 
 -- pgcrypto supplies a database-side SHA-256 check so direct SQL writes cannot
 -- persist a digest that does not match the canonical JSONB representation.
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public;
+
+-- The CHECK constraint below deliberately resolves public.digest. An existing
+-- pgcrypto installation in another schema must not silently leave that call
+-- unresolved or bind it to a different function at migration time.
+DO $extension_schema$
+DECLARE installed_schema text;
+BEGIN
+    SELECT n.nspname INTO installed_schema
+      FROM pg_extension e
+      JOIN pg_namespace n ON n.oid = e.extnamespace
+     WHERE e.extname = 'pgcrypto';
+    IF installed_schema IS DISTINCT FROM 'public' THEN
+        RAISE EXCEPTION
+          'pgcrypto must be installed in schema public for migration 0009 (found: %)',
+          coalesce(installed_schema, '<not installed>');
+    END IF;
+END;
+$extension_schema$;
 
 CREATE TABLE aegis_authority.agent_model_policies (
     tenant_id text NOT NULL,
@@ -245,8 +263,8 @@ BEGIN
         EXECUTE format('ALTER TABLE aegis_authority.%I FORCE ROW LEVEL SECURITY', table_name);
         EXECUTE format(
             'CREATE POLICY tenant_isolation ON aegis_authority.%I
-             USING (tenant_id = nullif(current_setting(''aegis.tenant_id'', true), ''''))
-             WITH CHECK (tenant_id = nullif(current_setting(''aegis.tenant_id'', true), ''''))',
+             USING (tenant_id = nullif(current_setting(''snarg.tenant_id'', true), ''''))
+             WITH CHECK (tenant_id = nullif(current_setting(''snarg.tenant_id'', true), ''''))',
             table_name
         );
     END LOOP;

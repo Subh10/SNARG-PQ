@@ -85,7 +85,7 @@ SQL
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE aegis_allocator_test;
-SELECT set_config('aegis.tenant_id', 'tenant-a', true);
+SELECT set_config('snarg.tenant_id', 'tenant-a', true);
 SELECT set_config('aegis.actor_subject_id', 'human:registrar-a', true);
 SELECT * FROM aegis_authority.reserve_workload_verifier_profile_version(
  'root-profile', 'issuer-a', 'prod', decode(repeat('aa', 32), 'hex'),
@@ -117,7 +117,7 @@ SQL
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE aegis_allocator_test;
-SELECT set_config('aegis.tenant_id', 'tenant-a', true);
+SELECT set_config('snarg.tenant_id', 'tenant-a', true);
 SELECT set_config('aegis.actor_subject_id', 'human:registrar-a', true);
 SELECT * FROM aegis_authority.reserve_workload_verifier_profile_version(
  'root-profile', 'issuer-a', 'prod', decode(repeat('aa', 32), 'hex'),
@@ -135,7 +135,7 @@ SQL
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 7
 BEGIN;
 SET LOCAL ROLE aegis_allocator_test;
-SELECT set_config('aegis.tenant_id', 'tenant-a', true);
+SELECT set_config('snarg.tenant_id', 'tenant-a', true);
 SELECT set_config('aegis.actor_subject_id', 'human:registrar-a', true);
 SELECT allocated_version
 FROM aegis_authority.reserve_workload_verifier_profile_version(
@@ -150,7 +150,7 @@ SQL
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE aegis_allocator_test;
-SELECT set_config('aegis.tenant_id', 'tenant-a', true);
+SELECT set_config('snarg.tenant_id', 'tenant-a', true);
 INSERT INTO aegis_authority.workload_verifier_profiles (
  tenant_id, profile_id, profile_version, version_reservation_id,
  issuer_id, environment, trust_anchor_sha256, status, not_before,
@@ -174,7 +174,7 @@ for slot in 1 2; do
   psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align >"${tmpdir}/${slot}.out" <<SQL &
 BEGIN;
 SET LOCAL ROLE aegis_allocator_test;
-SELECT set_config('aegis.tenant_id', 'tenant-a', true);
+SELECT set_config('snarg.tenant_id', 'tenant-a', true);
 SELECT set_config('aegis.actor_subject_id', 'human:parallel', true);
 SELECT allocated_version
 FROM aegis_authority.reserve_workload_verifier_profile_version(
@@ -193,7 +193,7 @@ printf '1\n2\n' | diff - "${tmpdir}/versions"
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
 BEGIN;
 SET LOCAL ROLE aegis_allocator_test;
-SET LOCAL aegis.tenant_id = 'tenant-b';
+SET LOCAL snarg.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.workload_verifier_profile_version_reservations
  WHERE tenant_id='tenant-a';
 ROLLBACK;
@@ -203,7 +203,7 @@ SQL
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE aegis_allocator_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
+SET LOCAL snarg.tenant_id = 'tenant-a';
 UPDATE aegis_authority.workload_verifier_profile_version_reservations
  SET profile_version = 99
  WHERE tenant_id='tenant-a' AND profile_id='root-profile' AND profile_version=6;
@@ -217,7 +217,7 @@ fi
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE aegis_allocator_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
+SET LOCAL snarg.tenant_id = 'tenant-a';
 DELETE FROM aegis_authority.workload_verifier_profile_version_reservations
  WHERE tenant_id='tenant-a' AND profile_id='root-profile' AND profile_version=6;
 COMMIT;
@@ -230,7 +230,7 @@ fi
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE aegis_allocator_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
+SET LOCAL snarg.tenant_id = 'tenant-a';
 UPDATE aegis_authority.workload_verifier_profile_counters
  SET highest_version = highest_version - 1
  WHERE tenant_id='tenant-a' AND profile_id='root-profile';
