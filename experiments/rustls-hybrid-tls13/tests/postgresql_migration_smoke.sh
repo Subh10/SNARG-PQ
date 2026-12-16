@@ -201,7 +201,7 @@ fi
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 1
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
+SET LOCAL snarg.tenant_id = 'tenant-a';
 SELECT count(*) FROM aegis_authority.workload_verifier_profiles
  WHERE profile_id = 'profile-prod-root-a' AND profile_version = 1 AND status = 'active';
 ROLLBACK;
@@ -210,7 +210,7 @@ SQL
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-b';
+SET LOCAL snarg.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.workload_verifier_profiles
  WHERE profile_id = 'profile-prod-root-a';
 ROLLBACK;
@@ -230,7 +230,7 @@ fi
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 1
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
+SET LOCAL snarg.tenant_id = 'tenant-a';
 SELECT count(*) FROM aegis_authority.workload_certificates
  WHERE certificate_id = 'cert-a' AND status = 'active';
 ROLLBACK;
@@ -239,7 +239,7 @@ SQL
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-b';
+SET LOCAL snarg.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.workload_certificates
  WHERE certificate_id = 'cert-a';
 ROLLBACK;
@@ -249,7 +249,7 @@ SQL
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
+SET LOCAL snarg.tenant_id = 'tenant-a';
 INSERT INTO aegis_authority.workload_trust_issuers (
  tenant_id, issuer_id, environment, trust_domain, issuer_name,
  certificate_fingerprint, status, not_before, not_after, created_by
@@ -322,7 +322,7 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align --command="
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 1
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
+SET LOCAL snarg.tenant_id = 'tenant-a';
 SELECT count(*) FROM aegis_authority.agents WHERE agent_id = 'agent-a';
 ROLLBACK;
 SQL
@@ -330,7 +330,7 @@ SQL
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
-SELECT set_config('aegis.tenant_id', 'tenant-a', true);
+SELECT set_config('snarg.tenant_id', 'tenant-a', true);
 INSERT INTO aegis_authority.agents (
  tenant_id, agent_id, display_name, purpose, owner_subject_id,
  agent_type, environment, status, model_policy_id
@@ -482,7 +482,7 @@ SQL
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 1
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
+SET LOCAL snarg.tenant_id = 'tenant-a';
 SELECT count(*) FROM aegis_authority.tool_provider_attempts
  WHERE execution_id = '00000000-0000-4000-8000-000000000001';
 ROLLBACK;
@@ -491,7 +491,7 @@ SQL
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-b';
+SET LOCAL snarg.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.tool_provider_attempts
  WHERE execution_id = '00000000-0000-4000-8000-000000000001';
 ROLLBACK;
