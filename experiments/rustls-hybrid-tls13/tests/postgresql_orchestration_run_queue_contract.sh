@@ -17,6 +17,20 @@ VALUES ('snarg_test_tenant_a_worker','tenant-a',true)
 ON CONFLICT (database_role) DO UPDATE SET tenant_id=EXCLUDED.tenant_id,enabled=true;
 SQL
 
+# The approved decision cannot be replayed against another workflow step.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ SET SESSION AUTHORIZATION snarg_test_tenant_a;
+ SET ROLE snarg_tenant_runtime;
+ INSERT INTO aegis_authority.orchestration_run_requests
+ (tenant_id,run_id,workflow_id,workflow_version,approval_id,step_id,action_proposal,action_digest)
+ VALUES ('tenant-a','00000000-0000-4000-8000-000000000799','workflow-a','1.0.0',
+ '00000000-0000-4000-8000-000000000602','different-step',
+ '{\"action\":\"collect_evidence\"}',decode(repeat('aa',32),'hex'));
+"; then
+ echo "ERROR: approval was reused for a different workflow step" >&2
+ exit 1
+fi
+
 # Tenant A requester creates an approved run request bound to the immutable approval.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 SET SESSION AUTHORIZATION snarg_test_tenant_a;
