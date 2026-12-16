@@ -39,6 +39,10 @@ The executable contract scripts are `../tests/postgresql_migration_smoke.sh`, `.
 
 Composite tenant-aware foreign keys are used for every agent-owned record. The schema deliberately does not accept tenant or actor identity from model output.
 
+## Tenant identity security warning
+
+Migration `0003` currently uses the transaction-local custom setting `snarg.tenant_id` as a transitional RLS test context. PostgreSQL runtime roles that can execute arbitrary SQL can set this custom GUC themselves; therefore it is forgeable and **does not provide a production tenant-isolation boundary**. The migration smoke test validates policy mechanics only, not resistance to a malicious tenant-capable SQL session. Do not deploy this schema as a multi-tenant security boundary until RLS derives tenant identity from a trusted, non-forgeable database-authenticated principal (for example, tenant-specific LOGIN roles mapped through a protected lookup), and adversarial cross-tenant tests pass.
+
 ## Deployment requirements before use
 
 1. Apply through a versioned migration runner in a disposable PostgreSQL 14+ test database first; inspect the actual server version and migration plan.
