@@ -163,7 +163,7 @@ for table in agent_model_policies agent_model_policy_revisions agent_model_polic
   psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --quiet --tuples-only --no-align <<SQL | grep -qx "$expected_rows"
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
+SET LOCAL snarg.tenant_id = 'tenant-a';
 SELECT count(*) FROM aegis_authority.${table} WHERE tenant_id = 'tenant-a';
 ROLLBACK;
 SQL
@@ -171,7 +171,7 @@ SQL
   psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --quiet --tuples-only --no-align <<SQL | grep -qx 0
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-b';
+SET LOCAL snarg.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.${table} WHERE tenant_id = 'tenant-a';
 ROLLBACK;
 SQL
@@ -202,7 +202,7 @@ fi
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
+SET LOCAL snarg.tenant_id = 'tenant-a';
 INSERT INTO aegis_authority.agent_model_policies (
  tenant_id, policy_id, display_name, owner_subject_id, status
 ) VALUES ('tenant-b', 'policy-cross-tenant', 'Must be denied', 'human:owner-b', 'active');
