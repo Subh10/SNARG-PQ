@@ -24,6 +24,7 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 8. `0008_verifier_profile_version_reservations.sql` — durable profile-version reservations.
 9. `0009_agent_model_policy_registry.sql` — tenant-scoped model-policy identities, immutable revisions, agent bindings, append-only audit, and row-level security. It does not enable runtime policy enforcement or backfill legacy policy IDs.
 10. `0010_workload_certificate_identity_immutable.sql` — database-enforced immutability of certificate identity, issuer/workload parent references, SAN, fingerprint, serial and certificate validity bounds. Operational registration windows remain lifecycle-mutable. Certificate rotation must create a new row.
+11. `0011_trusted_tenant_database_identity.sql` — replaces GUC-based RLS with a protected mapping from authenticated PostgreSQL `session_user` to tenant identity across all tenant-owned tables.
 
 The executable contract scripts are `../tests/postgresql_migration_smoke.sh`, `../tests/postgresql_verifier_profile_allocation.sh`, `../tests/postgresql_model_policy_smoke.sh`, and `../tests/postgresql_certificate_identity_contract.sh`. The CI workflow is `../../../../.github/workflows/ci.yml`.
 
@@ -38,6 +39,14 @@ The executable contract scripts are `../tests/postgresql_migration_smoke.sh`, `.
 - `tool_provider_observations`: append-only response/webhook/reconciliation evidence with tenant-scoped webhook event deduplication.
 
 Composite tenant-aware foreign keys are used for every agent-owned record. The schema deliberately does not accept tenant or actor identity from model output.
+
+## Trusted tenant database identity (migration 0011)
+
+Migration `0011` replaces every earlier `tenant_isolation` policy with a policy backed by `aegis_authority.current_tenant_id()`. The resolver is `SECURITY DEFINER`, has a pinned search path, is owned by a dedicated `NOLOGIN` / `NOBYPASSRLS` role, and reads a protected `tenant_database_role_map`. Runtime roles receive neither mapping-table access nor ownership/DDL privileges. The resolver keys exclusively on PostgreSQL `session_user`, so `SET ROLE` to a shared `NOLOGIN` runtime role does not change tenant identity. Unmapped or disabled login roles resolve to NULL and RLS fails closed.
+
+Provision one distinct PostgreSQL LOGIN role per tenant and insert its role name and tenant ID into `tenant_database_role_map` using a deployment/security-admin connection. Tenant login roles may be granted membership in a shared `NOLOGIN` runtime role; do not share a LOGIN credential across tenants. Rotate/revoke tenant credentials and drain matching pooled connections when access is withdrawn. The migration requires a deployment role with permission to create/alter roles and tables; run it through privileged deployment automation, not the application runtime.
+
+The `snarg.tenant_id` custom GUC remains only as transitional application context for legacy routines and diagnostics. It is caller-settable and is not consulted by the final RLS policies. It must never be treated as authenticated tenant identity. Actor-subject context GUCs are likewise not authentication evidence.
 
 ## Tenant identity security warning
 
