@@ -133,6 +133,13 @@ BEGIN
   WHERE e.tenant_id = v_tenant_id
     AND e.producer_id = v_event.producer_id
     AND e.event_type = v_rule.event_type
+    AND (CASE e.severity
+      WHEN 'debug' THEN 0 WHEN 'info' THEN 1 WHEN 'notice' THEN 2
+      WHEN 'warning' THEN 3 WHEN 'error' THEN 4 WHEN 'critical' THEN 5
+    END) >= (CASE v_rule.minimum_severity
+      WHEN 'debug' THEN 0 WHEN 'info' THEN 1 WHEN 'notice' THEN 2
+      WHEN 'warning' THEN 3 WHEN 'error' THEN 4 WHEN 'critical' THEN 5
+    END)
     AND e.received_at >= clock_timestamp() - make_interval(secs => v_rule.window_seconds);
 
   IF v_match_count < v_rule.threshold_count THEN
