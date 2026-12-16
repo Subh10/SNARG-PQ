@@ -37,7 +37,7 @@ RESET SESSION AUTHORIZATION;
 SQL
 
 # Packet contains stable evidence metadata, never the raw event payload.
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 'true|true|true|1'
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 't|t|t|1'
 SET SESSION AUTHORIZATION snarg_test_tenant_a;
 SET ROLE snarg_tenant_runtime;
 WITH packet AS (
