@@ -248,7 +248,7 @@ SET search_path = pg_catalog, aegis_authority
 SET row_security = on
 AS $$
 DECLARE
-    v_tenant_id text := nullif(current_setting('aegis.tenant_id', true), '');
+    v_tenant_id text := nullif(current_setting('snarg.tenant_id', true), '');
     v_actor text := nullif(current_setting('aegis.actor_subject_id', true), '');
     v_version bigint;
     v_reservation_id uuid;
@@ -363,20 +363,20 @@ CREATE TRIGGER workload_verifier_profile_requires_reservation
 ALTER TABLE aegis_authority.workload_verifier_profile_counters ENABLE ROW LEVEL SECURITY;
 ALTER TABLE aegis_authority.workload_verifier_profile_counters FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON aegis_authority.workload_verifier_profile_counters
-    USING (tenant_id = nullif(current_setting('aegis.tenant_id', true), ''))
-    WITH CHECK (tenant_id = nullif(current_setting('aegis.tenant_id', true), ''));
+    USING (tenant_id = nullif(current_setting('snarg.tenant_id', true), ''))
+    WITH CHECK (tenant_id = nullif(current_setting('snarg.tenant_id', true), ''));
 
 ALTER TABLE aegis_authority.workload_verifier_profile_version_reservations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE aegis_authority.workload_verifier_profile_version_reservations FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON aegis_authority.workload_verifier_profile_version_reservations
-    USING (tenant_id = nullif(current_setting('aegis.tenant_id', true), ''))
-    WITH CHECK (tenant_id = nullif(current_setting('aegis.tenant_id', true), ''));
+    USING (tenant_id = nullif(current_setting('snarg.tenant_id', true), ''))
+    WITH CHECK (tenant_id = nullif(current_setting('snarg.tenant_id', true), ''));
 
 ALTER TABLE aegis_authority.workload_verifier_profile_reservation_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE aegis_authority.workload_verifier_profile_reservation_events FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON aegis_authority.workload_verifier_profile_reservation_events
-    USING (tenant_id = nullif(current_setting('aegis.tenant_id', true), ''))
-    WITH CHECK (tenant_id = nullif(current_setting('aegis.tenant_id', true), ''));
+    USING (tenant_id = nullif(current_setting('snarg.tenant_id', true), ''))
+    WITH CHECK (tenant_id = nullif(current_setting('snarg.tenant_id', true), ''));
  
 -- SECURITY DEFINER routines are owned by a dedicated non-login, non-BYPASSRLS
 -- role. FORCE ROW LEVEL SECURITY therefore remains effective inside them.
