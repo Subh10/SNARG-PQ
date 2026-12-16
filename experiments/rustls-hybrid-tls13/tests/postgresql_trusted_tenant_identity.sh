@@ -26,6 +26,7 @@ $roles$;
 GRANT snarg_test_runtime TO snarg_test_tenant_a, snarg_test_tenant_b, snarg_test_unmapped;
 GRANT USAGE ON SCHEMA aegis_authority TO snarg_test_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA aegis_authority TO snarg_test_runtime;
+REVOKE ALL ON aegis_authority.tenant_database_role_map FROM snarg_test_runtime;
 
 INSERT INTO aegis_authority.tenant_database_role_map (database_role, tenant_id)
 VALUES ('snarg_test_tenant_a', 'tenant-a'), ('snarg_test_tenant_b', 'tenant-b')
@@ -47,7 +48,7 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | gr
 SET SESSION AUTHORIZATION snarg_test_tenant_a;
 SET ROLE snarg_test_runtime;
 SET snarg.tenant_id = 'tenant-b';
-SELECT count(*) FROM aegis_authority.agents;
+SELECT count(*) FROM aegis_authority.agents WHERE agent_id IN ('identity-a', 'identity-b');
 RESET ROLE;
 RESET SESSION AUTHORIZATION;
 SQL
