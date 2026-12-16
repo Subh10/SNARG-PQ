@@ -11,7 +11,7 @@ BEGIN
   CREATE ROLE snarg_test_tenant_a_approver LOGIN PASSWORD 'snarg_test_approver_only';
  END IF;
 END;
-$;
+$$;
 -- Match the production tenant-login contract: each tenant login may assume
 -- the shared NOLOGIN runtime role while session_user remains the login.
 GRANT snarg_tenant_runtime TO snarg_test_tenant_a_approver;
