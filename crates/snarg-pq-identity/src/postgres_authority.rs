@@ -552,21 +552,20 @@ mod pool_acquisition_tests {
         let clients: Vec<Mutex<()>> = Vec::new();
         let health: Vec<watch::Receiver<bool>> = Vec::new();
         let next = AtomicUsize::new(0);
-        assert!(acquire_healthy_slot(&clients, &health, &next, Duration::ZERO)
-            .await
-            .is_err());
+        assert!(
+            acquire_healthy_slot(&clients, &health, &next, Duration::ZERO)
+                .await
+                .is_err()
+        );
 
         let (client, _) = healthy_slot();
         let (health_tx, health_rx) = watch::channel(true);
         drop(health_tx);
-        assert!(acquire_healthy_slot(
-            &[client],
-            &[],
-            &next,
-            Duration::ZERO
-        )
-        .await
-        .is_err());
+        assert!(
+            acquire_healthy_slot(&[client], &[], &next, Duration::ZERO)
+                .await
+                .is_err()
+        );
         drop(health_rx);
     }
 
@@ -590,5 +589,4 @@ mod pool_acquisition_tests {
         drop(second);
         drop((first_tx, second_tx));
     }
-
 }
