@@ -42,6 +42,12 @@ RESET ROLE;
 RESET SESSION AUTHORIZATION;
 SQL
 
+# A caller cannot replace the action proposal declared by the active version.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="SET SESSION AUTHORIZATION snarg_test_tenant_a; SET ROLE snarg_tenant_runtime; INSERT INTO aegis_authority.playbook_run_requests (tenant_id,run_id,playbook_id,request_reason,proposed_actions,evidence_digest) VALUES ('tenant-a','00000000-0000-4000-8000-000000000405','00000000-0000-4000-8000-000000000401','tampered proposal','[{\"kind\":\"disable_agent\"}]',decode(repeat('43',32),'hex'));"; then
+ echo "ERROR: run request accepted actions outside its playbook definition" >&2
+ exit 1
+fi
+
 # The requester cannot approve their own request.
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="SET SESSION AUTHORIZATION snarg_test_tenant_a; SET ROLE snarg_tenant_runtime; INSERT INTO aegis_authority.playbook_run_approvals (tenant_id,approval_id,run_id,decision,decision_reason) VALUES ('tenant-a','00000000-0000-4000-8000-000000000403','00000000-0000-4000-8000-000000000402','approved','self approval must fail');"; then
  echo "ERROR: requester approved their own playbook run" >&2
