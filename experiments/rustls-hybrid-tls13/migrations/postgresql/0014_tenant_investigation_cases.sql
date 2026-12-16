@@ -82,12 +82,12 @@ GRANT SELECT, INSERT (tenant_id, activity_id, case_id, action, details)
 CREATE FUNCTION aegis_authority.touch_investigation_case_updated_at()
 RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog, aegis_authority
-AS $
+AS $$
 BEGIN
  NEW.updated_at := clock_timestamp();
  RETURN NEW;
 END;
-$;
+$$;
 REVOKE ALL ON FUNCTION aegis_authority.touch_investigation_case_updated_at() FROM PUBLIC;
 CREATE TRIGGER investigation_case_updated_at
  BEFORE UPDATE ON aegis_authority.investigation_cases
