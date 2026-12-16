@@ -1,6 +1,6 @@
 # SNARG-PQ PostgreSQL Tenant Identity Boundary (M1)
 
-**Status:** Architecture decision recorded; implementation and deployment validation pending  
+**Status:** Trusted session-identity migration and adversarial CI contract committed on PR #120; CI validation, pool integration, and deployment validation pending  
 **Scope:** Experimental PostgreSQL agent-authority schema  
 **Applies to:** PostgreSQL 14+  
 **Security posture:** This document is a design decision, not evidence of production readiness.
@@ -22,7 +22,7 @@ A protected mapping associates each tenant login role with exactly one tenant ID
 - pin `search_path` to trusted schemas (or fully qualify every object);
 - read `session_user`, never caller-controlled text or `current_user`;
 - return no tenant for an unmapped login and thereby fail closed;
-- have PUBLIC execution revoked and execution granted only to the required runtime role;
+- have PUBLIC execution revoked and execution granted only to the shared `NOLOGIN` runtime role;
 - have no dynamic SQL and expose no mapping-write operation.
 
 The mapping table is writable only by a deployment/security-administration identity. Runtime roles receive no direct SELECT or DML privileges on it. The function owner must not be a superuser, table owner of tenant data, or a role available to application logins.
@@ -46,11 +46,11 @@ If operational constraints require a single shared database login, this design c
 
 ## Required implementation and acceptance tests
 
-1. Add a protected role-to-tenant mapping and a fail-closed `session_user` lookup function with hardened ownership, privileges, and search path.
-2. Replace GUC-only policies for all tenant-owned tables in a versioned migration; ensure `USING` and `WITH CHECK` use the same identity function.
-3. Verify unmapped logins see zero rows and cannot insert/update rows for any tenant.
-4. Verify tenant A cannot read, update, delete, or insert tenant B rows, including by changing the legacy tenant-context setting and other custom GUCs.
-5. Verify `SET ROLE` to the common runtime role does not change the resolved tenant; verify tenant A cannot `SET ROLE` to tenant B's login.
+1. [x] Add a protected role-to-tenant mapping and a fail-closed `session_user` lookup function with hardened ownership, privileges, and search path (migration `0011`; exact-head CI still pending).
+2. [x] Replace GUC-only policies for all tenant-owned tables in a versioned migration; ensure `USING` and `WITH CHECK` use the same identity function (migration `0011`; exact-head CI still pending).
+3. [ ] Verify unmapped logins see zero rows and cannot insert/update rows for any tenant (adversarial test added; execution pending).
+4. [ ] Verify tenant A cannot read, update, delete, or insert tenant B rows, including by changing `snarg.tenant_id` and other custom GUCs (adversarial test added; execution pending).
+5. [ ] Verify `SET ROLE` to the common runtime role does not change the resolved tenant; verify tenant A cannot `SET ROLE` to tenant B's login (adversarial test added; execution pending).
 6. Verify a shared/unmapped login fails closed, and table owners, migration roles, and superusers are excluded from runtime tests rather than mistaken for protected runtime identities.
 7. Verify connection-pool reuse cannot carry tenant A's authenticated identity into tenant B's request; test separate tenant pools and revocation/drain behavior.
 8. Verify runtime roles cannot read or modify the mapping table, replace the lookup function, alter policies, or assume privileged roles.
