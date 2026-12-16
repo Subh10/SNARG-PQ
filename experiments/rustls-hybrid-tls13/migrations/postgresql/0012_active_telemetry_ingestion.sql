@@ -61,7 +61,9 @@ CREATE POLICY telemetry_outbox_tenant_isolation ON aegis_authority.telemetry_out
 
 REVOKE ALL ON aegis_authority.telemetry_events FROM PUBLIC;
 REVOKE ALL ON aegis_authority.telemetry_outbox FROM PUBLIC;
-GRANT SELECT, INSERT ON aegis_authority.telemetry_events TO snarg_tenant_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON aegis_authority.telemetry_events TO snarg_tenant_runtime;
+-- UPDATE/DELETE are granted so the append-only trigger is the enforced control;
+-- runtime roles still cannot bypass the trigger or own/alter the table.
 GRANT SELECT, INSERT, UPDATE ON aegis_authority.telemetry_outbox TO snarg_tenant_runtime;
 
 CREATE FUNCTION aegis_authority.reject_telemetry_event_mutation()
