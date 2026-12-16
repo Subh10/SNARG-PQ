@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+set -euo pipefail
+: "${DATABASE_URL:?DATABASE_URL must point to a disposable PostgreSQL database}"
+
+# Dedicated operator identity: never the worker and never the shared runtime role.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+DO $$
+BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='snarg_test_connector_authority') THEN
+  CREATE ROLE snarg_test_connector_authority LOGIN PASSWORD 'snarg_test_authority_only';
+ END IF;
+END;
+$$;
+GRANT snarg_connector_authority TO snarg_test_connector_authority;
+INSERT INTO aegis_authority.tenant_database_role_map(database_role,tenant_id,enabled)
+VALUES ('snarg_test_connector_authority','tenant-a',true)
+ON CONFLICT (database_role) DO UPDATE SET tenant_id=EXCLUDED.tenant_id,enabled=true;
+SQL
+
+# The separate operator grants one short-lived, tenant-scoped, read-only connector capability.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+SET SESSION AUTHORIZATION snarg_test_connector_authority;
+INSERT INTO aegis_authority.orchestration_connector_grants
+ (tenant_id,grant_id,workflow_id,workflow_version,step_id,connector_id,
+  authorized_database_login,scope,expires_at)
+VALUES ('tenant-a','00000000-0000-4000-8000-000000000901',
+ 'workflow-a','1.0.0','step-review','local_evidence_reader',
+ 'snarg_test_tenant_a_worker',
+ '{"access":"read_only","external_side_effects":false,"resource_prefix":"artifact:"}',
+ clock_timestamp()+interval '10 minutes');
+RESET SESSION AUTHORIZATION;
+SQL
+
+# The current worker may record an idempotent intent only with exact live lease,
+# current preflight evidence, approved workflow binding and unrevoked connector grant.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
+SET ROLE snarg_tenant_runtime;
+INSERT INTO aegis_authority.orchestration_dispatch_intents
+ (tenant_id,intent_id,run_id,grant_id,workflow_id,workflow_version,step_id,
+  connector_id,authorized_database_login,fencing_token,action_digest,idempotency_key)
+VALUES ('tenant-a','00000000-0000-4000-8000-000000000902',
+ '00000000-0000-4000-8000-000000000701',
+ '00000000-0000-4000-8000-000000000901',
+ 'workflow-a','1.0.0','step-review','local_evidence_reader',
+ 'snarg_test_tenant_a_worker',1,decode(repeat('ab',32),'hex'),
+ 'tenant-a:run-701:step-review:read-only-evidence');
+RESET ROLE;
+RESET SESSION AUTHORIZATION;
+SQL
+
+# Duplicate idempotency key must fail closed.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
+ SET ROLE snarg_tenant_runtime;
+ INSERT INTO aegis_authority.orchestration_dispatch_intents
+ (tenant_id,intent_id,run_id,grant_id,workflow_id,workflow_version,step_id,
+  connector_id,authorized_database_login,fencing_token,action_digest,idempotency_key)
+ VALUES ('tenant-a','00000000-0000-4000-8000-000000000903',
+ '00000000-0000-4000-8000-000000000701',
+ '00000000-0000-4000-8000-000000000901',
+ 'workflow-a','1.0.0','step-review','local_evidence_reader',
+ 'snarg_test_tenant_a_worker',1,decode(repeat('ab',32),'hex'),
+ 'tenant-a:run-701:step-review:read-only-evidence');
+"; then
+ echo "ERROR: duplicate dispatch idempotency key was accepted" >&2
+ exit 1
+fi
+
+# The separate operator revokes the grant. A new intent using it must fail.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+SET SESSION AUTHORIZATION snarg_test_connector_authority;
+INSERT INTO aegis_authority.orchestration_connector_revocations
+ (tenant_id,revocation_id,grant_id,revocation_reason)
+VALUES ('tenant-a','00000000-0000-4000-8000-000000000904',
+ '00000000-0000-4000-8000-000000000901','contract test revocation');
+RESET SESSION AUTHORIZATION;
+SQL
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
+ SET ROLE snarg_tenant_runtime;
+ INSERT INTO aegis_authority.orchestration_dispatch_intents
+ (tenant_id,intent_id,run_id,grant_id,workflow_id,workflow_version,step_id,
+  connector_id,authorized_database_login,fencing_token,action_digest,idempotency_key)
+ VALUES ('tenant-a','00000000-0000-4000-8000-000000000905',
+ '00000000-0000-4000-8000-000000000701',
+ '00000000-0000-4000-8000-000000000901',
+ 'workflow-a','1.0.0','step-review','local_evidence_reader',
+ 'snarg_test_tenant_a_worker',1,decode(repeat('ab',32),'hex'),
+ 'tenant-a:run-701:step-review:after-revocation');
+"; then
+ echo "ERROR: revoked connector grant was accepted" >&2
+ exit 1
+fi
+
+# Tenant B cannot see tenant A grants, revocations or dispatch intents, even with GUC spoofing.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx '0|0|0'
+SET SESSION AUTHORIZATION snarg_test_tenant_b;
+SET ROLE snarg_tenant_runtime;
+SET snarg.tenant_id='tenant-a';
+SELECT (SELECT count(*) FROM aegis_authority.orchestration_connector_grants),
+       (SELECT count(*) FROM aegis_authority.orchestration_connector_revocations),
+       (SELECT count(*) FROM aegis_authority.orchestration_dispatch_intents);
+RESET ROLE;
+RESET SESSION AUTHORIZATION;
+SQL
+
+# Dispatch intent is append-only.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
+ SET ROLE snarg_tenant_runtime;
+ DELETE FROM aegis_authority.orchestration_dispatch_intents
+ WHERE intent_id='00000000-0000-4000-8000-000000000902';
+"; then
+ echo "ERROR: dispatch intent deletion succeeded" >&2
+ exit 1
+fi
+
+echo "Trusted read-only connector authorization and dispatch-intent contract passed."
