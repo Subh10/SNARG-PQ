@@ -17,6 +17,12 @@ VALUES ('snarg_test_tenant_a_approver', 'tenant-a', true)
 ON CONFLICT (database_role) DO UPDATE SET tenant_id = EXCLUDED.tenant_id, enabled = true;
 SQL
 
+# A tenant runtime login cannot bypass the draft-first lifecycle on INSERT.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="SET SESSION AUTHORIZATION snarg_test_tenant_a; SET ROLE snarg_tenant_runtime; INSERT INTO aegis_authority.playbook_definitions (tenant_id,playbook_id,playbook_key,version,title,status,definition) VALUES ('tenant-a','00000000-0000-4000-8000-000000000410','bypass-draft',1,'Must remain draft','active','{\"trigger\":{},\"proposed_actions\":[{\"kind\":\"review\"}]}');"; then
+ echo "ERROR: playbook version was inserted as active without draft review" >&2
+ exit 1
+fi
+
 # Tenant A creates a versioned playbook and immutable run request.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 SET SESSION AUTHORIZATION snarg_test_tenant_a;
