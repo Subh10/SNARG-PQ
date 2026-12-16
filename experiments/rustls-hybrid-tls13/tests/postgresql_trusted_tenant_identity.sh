@@ -39,7 +39,25 @@ INSERT INTO aegis_authority.agents (
 ON CONFLICT (tenant_id, agent_id) DO NOTHING;
 SQL
 
-# Tenant A remains tenant A after attempting to forge the old/new custom GUC.
+# All 21 tenant-owned tables must use both USING and WITH CHECK with the trusted resolver.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align --command="
+  SELECT count(*)
+    FROM pg_policies
+   WHERE schemaname = 'aegis_authority'
+     AND policyname = 'tenant_identity_isolation'
+     AND qual LIKE '%current_tenant_id%'
+     AND with_check LIKE '%current_tenant_id%';
+" | grep -qx 21
+
+# The runtime role can call the resolver but cannot read its mapping table.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align --command="
+  SELECT has_function_privilege('snarg_tenant_runtime',
+           'aegis_authority.current_tenant_id()', 'EXECUTE')
+     AND NOT has_table_privilege('snarg_tenant_runtime',
+           'aegis_authority.tenant_database_role_map', 'SELECT');
+" | grep -qx t
+
+# Tenant A remains tenant A after attempting to forge the custom GUC.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 1
 SET SESSION AUTHORIZATION snarg_test_tenant_a;
 SET ROLE snarg_tenant_runtime;
