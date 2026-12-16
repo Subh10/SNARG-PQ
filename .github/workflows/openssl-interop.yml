@@ -17,6 +17,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install OpenSSL build prerequisites
         run: |
+          # The hosted runner may include third-party apt feeds that are temporarily
+          # unavailable. They are not needed for this isolated OpenSSL build.
+          for source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+            if [ -f "$source" ] && grep -q "packages.microsoft.com" "$source"; then
+              sudo mv "$source" "${source}.disabled"
+            fi
+          done
           sudo apt-get update
           sudo apt-get install --yes build-essential git perl python3
       - name: Fetch pinned OpenSSL source

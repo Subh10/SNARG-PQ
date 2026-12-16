@@ -6,6 +6,24 @@
 /// Evidence-oriented inventory model shared by discovery tools.
 pub mod inventory;
 
+/// Normalized, evidence-linked cryptographic posture assets.
+pub mod posture;
+
+/// Versioned, provenance-backed post-quantum algorithm standards registry.
+pub mod crypto_registry;
+
+/// Evidence-gated linkage from explicit algorithm identifiers to standards metadata.
+pub mod crypto_evidence;
+
+/// Deterministic, evidence-backed application-security observations.
+pub mod appsec;
+
+/// Explainable correlation and review prioritization for security observations.
+pub mod security_intelligence;
+
+/// Guardrails for optional AI-assisted security review drafts.
+pub mod ai_review;
+
 /// Read-only Cargo manifest and lockfile parsing.
 pub mod cargo;
 
