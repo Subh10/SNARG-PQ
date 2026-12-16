@@ -25,8 +25,9 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 9. `0009_agent_model_policy_registry.sql` — tenant-scoped model-policy identities, immutable revisions, agent bindings, append-only audit, and row-level security. It does not enable runtime policy enforcement or backfill legacy policy IDs.
 10. `0010_workload_certificate_identity_immutable.sql` — database-enforced immutability of certificate identity, issuer/workload parent references, SAN, fingerprint, serial and certificate validity bounds. Operational registration windows remain lifecycle-mutable. Certificate rotation must create a new row.
 11. `0011_trusted_tenant_database_identity.sql` — replaces GUC-based RLS with a protected mapping from authenticated PostgreSQL `session_user` to tenant identity across all tenant-owned tables.
+12. `0012_active_telemetry_ingestion.sql` — adds tenant-scoped append-only telemetry events and a transactional outbox using the authenticated-session RLS resolver.
 
-The executable contract scripts are `../tests/postgresql_migration_smoke.sh`, `../tests/postgresql_verifier_profile_allocation.sh`, `../tests/postgresql_model_policy_smoke.sh`, and `../tests/postgresql_certificate_identity_contract.sh`. The CI workflow is `../../../../.github/workflows/ci.yml`.
+The executable contract scripts include `../tests/postgresql_trusted_tenant_identity.sh` and `../tests/postgresql_active_telemetry.sh` alongside the migration, verifier-profile, and certificate-identity contracts. The CI workflow is `../../../../.github/workflows/ci.yml`.
 
 ## Tables
 
@@ -65,6 +66,6 @@ Migration `0003` establishes the initial GUC-based RLS policy only so the histor
 
 ## Explicit limitations
 
-This migration does not implement authentication middleware, agent credential issuance, caller-to-agent policy evaluation, tool execution, rate limiting, approval verification, durable idempotency/outbox, tamper-evident external audit retention, or production secrets management. The append-only trigger blocks ordinary row UPDATE/DELETE, but database owners/superusers can alter triggers or privileges; external audit protection and administrative separation remain deployment responsibilities.
+This migration does not implement authentication middleware, agent credential issuance, producer authorization/registration, an ingestion API, payload canonicalization/digest verification, replay-conflict response handling, an outbox dispatcher/worker, detection rules, SIEM/SOAR integrations, tool execution, rate limiting, approval verification, tamper-evident external audit retention, or production secrets management. The append-only trigger blocks ordinary row UPDATE/DELETE, but database owners/superusers can alter triggers or privileges; external audit protection and administrative separation remain deployment responsibilities.
 
 No production readiness, security certification, defence accreditation, or dual-database support is implied.
