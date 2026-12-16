@@ -45,6 +45,35 @@ CREATE TABLE aegis_authority.playbook_run_requests (
 CREATE INDEX playbook_run_requests_case_idx
  ON aegis_authority.playbook_run_requests (tenant_id, case_id, requested_at DESC);
 
+CREATE FUNCTION aegis_authority.validate_playbook_run_request()
+RETURNS trigger LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = pg_catalog, aegis_authority
+AS $
+DECLARE
+ v_status text;
+ v_actions jsonb;
+BEGIN
+ SELECT status, definition->'proposed_actions'
+ INTO v_status, v_actions
+ FROM aegis_authority.playbook_definitions
+ WHERE tenant_id = NEW.tenant_id AND playbook_id = NEW.playbook_id;
+ IF v_status IS DISTINCT FROM 'active' THEN
+  RAISE EXCEPTION 'playbook must be active for run request'
+   USING ERRCODE = '55000';
+ END IF;
+ IF NEW.proposed_actions IS DISTINCT FROM v_actions THEN
+  RAISE EXCEPTION 'run proposal must exactly match the approved playbook definition'
+   USING ERRCODE = '23514';
+ END IF;
+ RETURN NEW;
+END;
+$;
+REVOKE ALL ON FUNCTION aegis_authority.validate_playbook_run_request() FROM PUBLIC;
+CREATE TRIGGER playbook_run_request_definition_guard
+ BEFORE INSERT ON aegis_authority.playbook_run_requests
+ FOR EACH ROW EXECUTE FUNCTION aegis_authority.validate_playbook_run_request();
+
 -- Approval is a separate, append-only decision. A different database login
 -- must approve/reject a request; the request itself never becomes executable.
 CREATE TABLE aegis_authority.playbook_run_approvals (
