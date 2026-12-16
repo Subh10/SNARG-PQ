@@ -133,26 +133,31 @@ BEGIN
   ),
   'evidence', COALESCE((
    SELECT jsonb_agg(jsonb_build_object(
-    'alert_id', a.alert_id,
-    'alert_severity', a.severity,
-    'alert_status', a.status,
-    'occurrence_count', a.occurrence_count,
-    'producer_id', e.producer_id,
-    'event_id', e.event_id,
-    'event_type', te.event_type,
-    'event_severity', te.severity,
-    'received_at', te.received_at,
-    'payload_digest_sha256', encode(te.payload_digest, 'hex')
-   ) ORDER BY te.received_at DESC)
-   FROM aegis_authority.investigation_case_evidence e
-   JOIN aegis_authority.telemetry_alerts a
-    ON a.tenant_id = e.tenant_id AND a.alert_id = e.alert_id
-   JOIN aegis_authority.telemetry_events te
-    ON te.tenant_id = e.tenant_id
-   AND te.producer_id = e.producer_id AND te.event_id = e.event_id
-   WHERE e.tenant_id = v_tenant_id AND e.case_id = c.case_id
-   ORDER BY te.received_at DESC
-   LIMIT 100
+    'alert_id', evidence.alert_id,
+    'alert_severity', evidence.alert_severity,
+    'alert_status', evidence.alert_status,
+    'occurrence_count', evidence.occurrence_count,
+    'producer_id', evidence.producer_id,
+    'event_id', evidence.event_id,
+    'event_type', evidence.event_type,
+    'event_severity', evidence.event_severity,
+    'received_at', evidence.received_at,
+    'payload_digest_sha256', encode(evidence.payload_digest, 'hex')
+   ) ORDER BY evidence.received_at DESC)
+   FROM (
+    SELECT a.alert_id, a.severity AS alert_severity, a.status AS alert_status,
+     a.occurrence_count, e.producer_id, e.event_id, te.event_type,
+     te.severity AS event_severity, te.received_at, te.payload_digest
+    FROM aegis_authority.investigation_case_evidence e
+    JOIN aegis_authority.telemetry_alerts a
+     ON a.tenant_id = e.tenant_id AND a.alert_id = e.alert_id
+    JOIN aegis_authority.telemetry_events te
+     ON te.tenant_id = e.tenant_id
+    AND te.producer_id = e.producer_id AND te.event_id = e.event_id
+    WHERE e.tenant_id = v_tenant_id AND e.case_id = c.case_id
+    ORDER BY te.received_at DESC
+    LIMIT 100
+   ) AS evidence
   ), '[]'::jsonb)
  ) INTO v_packet
  FROM aegis_authority.investigation_cases c
