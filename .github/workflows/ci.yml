@@ -254,3 +254,7 @@ jobs:
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0014_tenant_investigation_cases.sql
       - name: Test tenant-isolated investigation cases and evidence packets
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_investigation_contract.sh
+      - name: Apply guarded playbook foundation migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0015_guarded_playbook_foundation.sql
+      - name: Test tenant-isolated guarded playbook approvals and evidence
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_guarded_playbook_contract.sh
