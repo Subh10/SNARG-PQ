@@ -266,3 +266,7 @@ jobs:
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0017_trusted_orchestration_run_queue.sql
       - name: Test trusted approval-bound orchestration run queue and leases
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_orchestration_run_queue_contract.sh
+      - name: Apply trusted orchestration preflight gate migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0018_trusted_orchestration_preflight_gate.sql
+      - name: Test trusted orchestration pre-execution revalidation gate
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_orchestration_preflight_gate.sh
