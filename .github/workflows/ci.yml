@@ -250,3 +250,7 @@ jobs:
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0013_tenant_detection_and_alerts.sql
       - name: Test tenant-isolated detection and alert evidence
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_detection_contract.sh
+      - name: Apply tenant investigation case migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0014_tenant_investigation_cases.sql
+      - name: Test tenant-isolated investigation cases and evidence packets
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_investigation_contract.sh
