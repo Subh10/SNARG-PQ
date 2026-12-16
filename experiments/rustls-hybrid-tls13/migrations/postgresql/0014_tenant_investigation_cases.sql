@@ -69,9 +69,29 @@ $$;
 REVOKE ALL ON aegis_authority.investigation_cases FROM PUBLIC;
 REVOKE ALL ON aegis_authority.investigation_case_evidence FROM PUBLIC;
 REVOKE ALL ON aegis_authority.investigation_case_activity FROM PUBLIC;
-GRANT SELECT, INSERT, UPDATE ON aegis_authority.investigation_cases TO snarg_tenant_runtime;
-GRANT SELECT, INSERT ON aegis_authority.investigation_case_evidence TO snarg_tenant_runtime;
-GRANT SELECT, INSERT ON aegis_authority.investigation_case_activity TO snarg_tenant_runtime;
+GRANT SELECT ON aegis_authority.investigation_cases TO snarg_tenant_runtime;
+GRANT INSERT (tenant_id, case_id, title, status, priority, assigned_to)
+ ON aegis_authority.investigation_cases TO snarg_tenant_runtime;
+GRANT UPDATE (title, status, priority, assigned_to)
+ ON aegis_authority.investigation_cases TO snarg_tenant_runtime;
+GRANT SELECT, INSERT (tenant_id, case_id, alert_id, producer_id, event_id)
+ ON aegis_authority.investigation_case_evidence TO snarg_tenant_runtime;
+GRANT SELECT, INSERT (tenant_id, activity_id, case_id, action, details)
+ ON aegis_authority.investigation_case_activity TO snarg_tenant_runtime;
+
+CREATE FUNCTION aegis_authority.touch_investigation_case_updated_at()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, aegis_authority
+AS $
+BEGIN
+ NEW.updated_at := clock_timestamp();
+ RETURN NEW;
+END;
+$;
+REVOKE ALL ON FUNCTION aegis_authority.touch_investigation_case_updated_at() FROM PUBLIC;
+CREATE TRIGGER investigation_case_updated_at
+ BEFORE UPDATE ON aegis_authority.investigation_cases
+ FOR EACH ROW EXECUTE FUNCTION aegis_authority.touch_investigation_case_updated_at();
 
 CREATE FUNCTION aegis_authority.reject_investigation_activity_mutation()
 RETURNS trigger LANGUAGE plpgsql
