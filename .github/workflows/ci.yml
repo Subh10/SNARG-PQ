@@ -200,6 +200,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
       - name: Apply migrations and test tenant/provider-ledger contracts
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_migration_smoke.sh
+      - name: Test canonical tenant authority foundation migration
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_tenant_authority_foundation.sh
       - name: Apply verifier-profile version reservation migration
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0008_verifier_profile_version_reservations.sql
       - name: Create isolated verifier allocator database
