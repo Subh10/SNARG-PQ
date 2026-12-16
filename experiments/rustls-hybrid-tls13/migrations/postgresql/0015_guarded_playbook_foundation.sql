@@ -115,7 +115,7 @@ REVOKE ALL ON aegis_authority.playbook_run_requests FROM PUBLIC;
 REVOKE ALL ON aegis_authority.playbook_run_approvals FROM PUBLIC;
 GRANT SELECT, INSERT (tenant_id, playbook_id, playbook_key, version, title, status, definition)
  ON aegis_authority.playbook_definitions TO snarg_tenant_runtime;
-GRANT UPDATE (title, status, definition)
+GRANT UPDATE (status)
  ON aegis_authority.playbook_definitions TO snarg_tenant_runtime;
 GRANT SELECT, INSERT (tenant_id, run_id, playbook_id, case_id, request_reason, proposed_actions, evidence_digest)
  ON aegis_authority.playbook_run_requests TO snarg_tenant_runtime;
@@ -132,6 +132,35 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION aegis_authority.reject_playbook_evidence_mutation() FROM PUBLIC;
+
+CREATE FUNCTION aegis_authority.enforce_playbook_status_transition()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, aegis_authority
+AS $
+BEGIN
+ IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+    OR NEW.playbook_id IS DISTINCT FROM OLD.playbook_id
+    OR NEW.playbook_key IS DISTINCT FROM OLD.playbook_key
+    OR NEW.version IS DISTINCT FROM OLD.version
+    OR NEW.title IS DISTINCT FROM OLD.title
+    OR NEW.definition IS DISTINCT FROM OLD.definition
+    OR NEW.created_by IS DISTINCT FROM OLD.created_by
+    OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+  RAISE EXCEPTION 'playbook definition versions are immutable'
+   USING ERRCODE = '55000';
+ END IF;
+ IF NOT ((OLD.status = 'draft' AND NEW.status = 'active')
+      OR (OLD.status = 'active' AND NEW.status = 'disabled')) THEN
+  RAISE EXCEPTION 'invalid playbook lifecycle transition'
+   USING ERRCODE = '55000';
+ END IF;
+ RETURN NEW;
+END;
+$;
+REVOKE ALL ON FUNCTION aegis_authority.enforce_playbook_status_transition() FROM PUBLIC;
+CREATE TRIGGER playbook_definition_status_transition
+ BEFORE UPDATE ON aegis_authority.playbook_definitions
+ FOR EACH ROW EXECUTE FUNCTION aegis_authority.enforce_playbook_status_transition();
 CREATE TRIGGER playbook_run_requests_append_only
  BEFORE UPDATE OR DELETE ON aegis_authority.playbook_run_requests
  FOR EACH ROW EXECUTE FUNCTION aegis_authority.reject_playbook_evidence_mutation();
