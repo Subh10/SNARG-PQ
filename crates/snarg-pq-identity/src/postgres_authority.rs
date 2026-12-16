@@ -124,7 +124,6 @@ impl PostgresIdentityAuthority {
     }
 }
 
-
 async fn acquire_healthy_slot<'a, T>(
     clients: &'a [Mutex<T>],
     health: &[watch::Receiver<bool>],
@@ -468,7 +467,6 @@ mod tests {
         );
     }
 }
-
 
 #[cfg(test)]
 mod pool_acquisition_tests {
