@@ -259,7 +259,8 @@ GRANT SELECT ON aegis_authority.orchestration_workflows,
 GRANT INSERT (tenant_id,grant_id,workflow_id,workflow_version,step_id,
   connector_id,authorized_database_login,scope,expires_at)
   ON aegis_authority.orchestration_connector_grants TO snarg_connector_authority;
-GRANT SELECT ON aegis_authority.orchestration_connector_grants
+GRANT SELECT ON aegis_authority.orchestration_workflows,
+  aegis_authority.orchestration_connector_grants
   TO snarg_connector_authority;
 GRANT INSERT (tenant_id,revocation_id,grant_id,revocation_reason)
   ON aegis_authority.orchestration_connector_revocations TO snarg_connector_authority;
