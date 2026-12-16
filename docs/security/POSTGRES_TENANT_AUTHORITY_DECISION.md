@@ -26,6 +26,21 @@ The identity broker will:
 
 A tenant identifier supplied by a client is a requested resource selector only. It is never proof of membership. Unknown, suspended, disabled, expired, or unauthorized identities fail closed.
 
+## Initial provisioning model
+
+The initial shared-SaaS release will use an **audited platform-admin control-plane workflow** for tenant creation and membership administration.
+
+- Only a separately authenticated and explicitly authorized platform administrator may create a tenant or initiate/approve initial membership provisioning through the control plane.
+- Platform administration is distinct from tenant-owner and tenant-admin permissions. A platform administrator does not become a member of every tenant and receives no implicit tenant data access.
+- Each provisioning or lifecycle operation records the authenticated administrator/principal, target tenant and principal, requested change, outcome, timestamp, and a reason or change reference. Secrets and bearer credentials must not be recorded.
+- The control plane uses a dedicated, narrowly scoped provisioning service identity. Application request roles and ordinary broker lookup identities cannot write tenant authority records or assume the provisioning identity.
+- The initial release does not provide self-service tenant creation, implicit first-user administrator elevation, or unaudited direct SQL administration. Any tenant-owner invitation/approval workflow must be explicitly authorized and audited before it is exposed.
+- Tenant suspension, principal deactivation, membership revocation, and grant removal must prevent new broker assertions after the authority transaction commits. Short assertion lifetimes and verifier policy bound already-issued authorization.
+- SCIM, directory synchronization, and automated OIDC group mapping are later provisioning adapters, not alternate authorities. When introduced, they must be explicitly configured, authenticated, least-privilege, idempotent, auditable, and governed by deterministic mapping and revocation rules.
+- Emergency or break-glass access is not an implicit bypass. It requires a separately reviewed, strongly authenticated, time-bounded, and fully audited workflow before implementation.
+
+This is the initial product provisioning policy, not a claim that its control-plane implementation already exists.
+
 ## Conceptual authority model
 
 The schema design must represent at least these entities and relationships. This is a logical contract, not production SQL or a finalized migration.
@@ -47,13 +62,11 @@ Required integrity properties:
 ## Provisioning and federation boundary
 
 PostgreSQL remains canonical even when provisioning is automated:
-- A trusted control-plane administrator or explicitly configured provisioning integration creates tenants and memberships.
+- The initial trusted control-plane administrator workflow described above creates tenants and provisions memberships.
 - OIDC group or organization claims may be inputs to a separately configured, auditable mapping policy; they are not automatically treated as SNARG-PQ grants.
 - SCIM or directory synchronization may be added as a provisioning adapter. It must use an authenticated, least-privilege service identity, idempotent operations, explicit mapping rules, and revocation semantics.
-- Invitations, initial tenant-owner bootstrap, support access, and emergency recovery require separate reviewed workflows. No default tenant, implicit first-user administrator, or hidden cross-tenant support bypass is permitted.
-- The initial deployment must document who can create a tenant, who can invite or approve members, how external groups map to permissions, and how an outage or conflicting provisioning event is handled.
-
-These workflows are intentionally not guessed by this ADR. They are required design inputs before production DDL and broker endpoints are implemented.
+- Invitations, tenant-owner bootstrap, support access, and emergency recovery require separate reviewed workflows. No default tenant, implicit first-user administrator, or hidden cross-tenant support bypass is permitted.
+- The initial deployment must document platform-admin authorization, the control-plane workflow, membership approval semantics, and how an outage or conflicting provisioning event is handled.
 
 ## Database and broker trust boundaries
 
@@ -68,7 +81,7 @@ These workflows are intentionally not guessed by this ADR. They are required des
 
 ## Implementation sequence
 
-1. Review this authority contract and explicitly decide the initial tenant bootstrap, membership administration, invitation, federation/group mapping, and emergency-access workflows.
+1. Implement and threat-model the audited platform-admin provisioning control-plane boundary, including separation from tenant roles and narrowly scoped database permissions.
 2. Define and review versioned PostgreSQL authority DDL, constraints, indexes, ownership, grants, RLS, audit events, and migration/rollback strategy.
 3. Implement credential validation adapters for the selected OIDC and workload identity profiles. Keep identity-provider-specific code behind interfaces; do not hard-code a single vendor.
 4. Implement the membership/grant repository and broker authorization decision. Add negative tests for missing membership, suspended tenant/principal, expired/revoked membership, and insufficient operation scope.
@@ -95,4 +108,4 @@ This decision is implemented only when:
 
 **Costs and operational requirements:** PostgreSQL authority availability becomes part of the broker's authorization path; provisioning and lifecycle workflows must be built; broker lookups and authority changes require careful caching/revocation semantics; migration and deployment sequencing is security-sensitive.
 
-**Non-goals:** this ADR does not claim the broker, authority schema, KMS/HSM integration, production verifier, migration conversion, or production tenant isolation is implemented. PR #179 remains an experimental verifier PoC and must remain draft/unmerged pending all production gates.
+**Non-goals:** this ADR does not claim the broker, authority schema, provisioning control plane, KMS/HSM integration, production verifier, migration conversion, or production tenant isolation is implemented. PR #179 remains an experimental verifier PoC and must remain draft/unmerged pending all production gates.
