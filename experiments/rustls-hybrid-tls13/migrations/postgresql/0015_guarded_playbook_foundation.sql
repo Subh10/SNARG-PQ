@@ -49,7 +49,7 @@ CREATE FUNCTION aegis_authority.validate_playbook_run_request()
 RETURNS trigger LANGUAGE plpgsql
 SECURITY INVOKER
 SET search_path = pg_catalog, aegis_authority
-AS $
+AS $$
 DECLARE
  v_status text;
  v_actions jsonb;
@@ -68,7 +68,7 @@ BEGIN
  END IF;
  RETURN NEW;
 END;
-$;
+$$;
 REVOKE ALL ON FUNCTION aegis_authority.validate_playbook_run_request() FROM PUBLIC;
 CREATE TRIGGER playbook_run_request_definition_guard
  BEFORE INSERT ON aegis_authority.playbook_run_requests
@@ -136,7 +136,7 @@ REVOKE ALL ON FUNCTION aegis_authority.reject_playbook_evidence_mutation() FROM 
 CREATE FUNCTION aegis_authority.enforce_playbook_status_transition()
 RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog, aegis_authority
-AS $
+AS $$
 BEGIN
  IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
     OR NEW.playbook_id IS DISTINCT FROM OLD.playbook_id
@@ -156,7 +156,7 @@ BEGIN
  END IF;
  RETURN NEW;
 END;
-$;
+$$;
 REVOKE ALL ON FUNCTION aegis_authority.enforce_playbook_status_transition() FROM PUBLIC;
 CREATE TRIGGER playbook_definition_status_transition
  BEFORE UPDATE ON aegis_authority.playbook_definitions
