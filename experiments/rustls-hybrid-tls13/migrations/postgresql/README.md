@@ -1,6 +1,6 @@
 # PostgreSQL agent-authority migration (experimental)
 
-The PostgreSQL reference schema is an experimental DDL artifact, not yet connected to a production application service. The `postgresql-contract` job in `.github/workflows/ci.yml` applies migrations `0001`–`0014` in order across its disposable PostgreSQL 16 database and exercises the base schema, tenant identity, active telemetry event store, tenant isolation, durable execution, provider ledger, verifier-profile allocation, model-policy registry, and certificate-identity immutability contracts. This CI coverage is not a production deployment.
+The PostgreSQL reference schema is an experimental DDL artifact, not yet connected to a production application service. The `postgresql-contract` job in `.github/workflows/ci.yml` applies migrations `0001`–`0015` in order across its disposable PostgreSQL 16 database and exercises the base schema, tenant identity, active telemetry event store, tenant isolation, durable execution, provider ledger, verifier-profile allocation, model-policy registry, and certificate-identity immutability contracts. This CI coverage is not a production deployment.
 
 ## Baseline
 
@@ -28,8 +28,9 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 12. `0012_active_telemetry_ingestion.sql` — adds tenant-scoped append-only telemetry events and a transactional outbox using the authenticated-session RLS resolver.
 13. `0013_tenant_detection_and_alerts.sql` — adds bounded deterministic event rules, tenant-scoped alerts, event-linked evidence, and an invoker-rights evaluator using the same trusted RLS resolver.
 14. `0014_tenant_investigation_cases.sql` — adds tenant-scoped investigation cases, composite-FK alert evidence links, append-only analyst activity, and a metadata-only SECURITY INVOKER investigation packet builder. See [`docs/INVESTIGATION_EVIDENCE_CONTRACT.md`](../../../../docs/INVESTIGATION_EVIDENCE_CONTRACT.md) for the M4 trust boundary and AI/response limitations.
+15. `0015_guarded_playbook_foundation.sql` — adds immutable tenant-scoped playbook versions, guarded run requests, exact proposal-to-definition binding, and append-only two-person approval evidence. It deliberately does not execute actions. See [`docs/GUARDED_PLAYBOOK_EVIDENCE_CONTRACT.md`](../../../../docs/GUARDED_PLAYBOOK_EVIDENCE_CONTRACT.md).
 
-The executable contract scripts include `../tests/postgresql_trusted_tenant_identity.sh` and `../tests/postgresql_active_telemetry.sh`, `../tests/postgresql_detection_contract.sh`, `../tests/postgresql_investigation_contract.sh`, alongside the migration, verifier-profile, and certificate-identity contracts. The CI workflow is `../../../../.github/workflows/ci.yml`.
+The executable contract scripts include `../tests/postgresql_trusted_tenant_identity.sh` and `../tests/postgresql_active_telemetry.sh`, `../tests/postgresql_detection_contract.sh`, `../tests/postgresql_investigation_contract.sh`, alongside the migration, verifier-profile, and certificate-identity contracts. M5 adds `../tests/postgresql_guarded_playbook_contract.sh`. The CI workflow is `../../../../.github/workflows/ci.yml`.
 
 ## Tables
 
@@ -71,3 +72,7 @@ Migration `0003` establishes the initial GUC-based RLS policy only so the histor
 This migration does not implement authentication middleware, agent credential issuance, producer authorization/registration, an ingestion API, payload canonicalization/digest verification, replay-conflict response handling, an outbox dispatcher/worker, streaming detection workers, alert routing, SIEM/SOAR integrations, tool execution, rate limiting, approval verification, tamper-evident external audit retention, or production secrets management. Migration 0014 also does not implement analyst identity/authorization middleware, a case lifecycle API, an LLM investigation service, or autonomous response. The append-only trigger blocks ordinary row UPDATE/DELETE, but database owners/superusers can alter triggers or privileges; external audit protection and administrative separation remain deployment responsibilities.
 
 No production readiness, security certification, defence accreditation, or dual-database support is implied.
+
+## Guarded playbook foundation (migration 0015)
+
+Migration 0015 stores versioned playbook definitions, immutable run requests, and append-only approval evidence. Runtime playbook lifecycle is one-way (`draft → active → disabled`), run proposals must exactly match an active definition, and a distinct authenticated database login must approve/reject a request. Approval is not execution: no action executor or autonomous response path is included. See [`docs/GUARDED_PLAYBOOK_EVIDENCE_CONTRACT.md`](../../../../docs/GUARDED_PLAYBOOK_EVIDENCE_CONTRACT.md).
