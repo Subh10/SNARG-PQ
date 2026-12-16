@@ -35,6 +35,9 @@ SET search_path = pg_catalog, aegis_authority
 AS $$
 DECLARE
     v_decision text;
+    v_approval_workflow_id text;
+    v_approval_workflow_version text;
+    v_approval_step_id text;
     v_workflow jsonb;
     v_status text;
 BEGIN
@@ -45,11 +48,17 @@ BEGIN
         RAISE EXCEPTION 'run requests must be created pending by the authenticated login'
           USING ERRCODE = '42501';
       END IF;
-      SELECT d.decision INTO v_decision
+      SELECT d.decision, r.workflow_id, r.workflow_version, r.step_id
+        INTO v_decision, v_approval_workflow_id, v_approval_workflow_version, v_approval_step_id
         FROM aegis_authority.orchestration_approval_decisions d
+        JOIN aegis_authority.orchestration_approval_requests r
+          ON r.tenant_id = d.tenant_id AND r.approval_id = d.approval_id
        WHERE d.tenant_id = NEW.tenant_id AND d.approval_id = NEW.approval_id;
-      IF v_decision IS DISTINCT FROM 'approved' THEN
-        RAISE EXCEPTION 'run request requires an approved human decision'
+      IF v_decision IS DISTINCT FROM 'approved'
+         OR v_approval_workflow_id IS DISTINCT FROM NEW.workflow_id
+         OR v_approval_workflow_version IS DISTINCT FROM NEW.workflow_version
+         OR v_approval_step_id IS DISTINCT FROM NEW.step_id THEN
+        RAISE EXCEPTION 'run request requires an approved decision for the exact workflow version and step'
           USING ERRCODE = '42501';
       END IF;
       SELECT w.workflow, w.status INTO v_workflow, v_status
