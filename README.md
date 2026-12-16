@@ -102,7 +102,7 @@ Rust 1.87 is the minimum supported toolchain. Python 3.11+ is required for the i
 
 ## Enterprise product direction
 
-The next product milestone is **AEGIS-PQ Discover**, an evidence-based cryptographic inventory engine for Rust repositories. The repository audit, MVP specification, and staged architecture are documented in [docs/repository-audit.md](docs/repository-audit.md), [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md), and [docs/architecture.md](docs/architecture.md). Enterprise capabilities are planned incrementally; they are not yet implemented in this repository.
+The next product milestone is **AEGIS-PQ Discover**, an evidence-based cryptographic inventory engine for Rust repositories. The broader enterprise strategy now includes a separately gated **Frontier Defensive Intelligence** track: a model-ready security context and evaluation platform that begins with approved external models and may later support specialized AEGIS-PQ defensive models. This is a roadmap objective, not a claim that such a model currently exists. See [the Frontier Defensive Intelligence roadmap](docs/FRONTIER_DEFENSIVE_INTELLIGENCE_ROADMAP.md) and [the enterprise MVP architecture](docs/AEGIS_ENTERPRISE_MVP_ARCHITECTURE.md). The repository audit, MVP specification, and staged architecture are documented in [docs/repository-audit.md](docs/repository-audit.md), [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md), and [docs/architecture.md](docs/architecture.md). Enterprise capabilities are planned incrementally; they are not yet implemented in this repository.
 
 ## Security and project status
 
