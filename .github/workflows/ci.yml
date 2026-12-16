@@ -262,3 +262,7 @@ jobs:
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0016_trusted_orchestration_persistence.sql
       - name: Test trusted tenant-isolated orchestration persistence
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_orchestration_persistence_contract.sh
+      - name: Apply trusted orchestration run queue migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0017_trusted_orchestration_run_queue.sql
+      - name: Test trusted approval-bound orchestration run queue and leases
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_orchestration_run_queue_contract.sh
