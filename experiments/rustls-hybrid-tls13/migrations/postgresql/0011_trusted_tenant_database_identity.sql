@@ -16,6 +16,8 @@ $roles$;
 ALTER ROLE snarg_tenant_identity_owner
     NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
 
+GRANT USAGE, CREATE ON SCHEMA aegis_authority TO snarg_tenant_identity_owner;
+
 CREATE TABLE aegis_authority.tenant_database_role_map (
     database_role name PRIMARY KEY,
     tenant_id text NOT NULL CHECK (length(tenant_id) BETWEEN 1 AND 200),
@@ -43,6 +45,7 @@ $function$;
 
 ALTER FUNCTION aegis_authority.current_tenant_id()
     OWNER TO snarg_tenant_identity_owner;
+REVOKE CREATE ON SCHEMA aegis_authority FROM snarg_tenant_identity_owner;
 REVOKE ALL ON FUNCTION aegis_authority.current_tenant_id() FROM PUBLIC;
 GRANT USAGE ON SCHEMA aegis_authority TO PUBLIC;
 GRANT EXECUTE ON FUNCTION aegis_authority.current_tenant_id() TO PUBLIC;
