@@ -258,3 +258,7 @@ jobs:
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0015_guarded_playbook_foundation.sql
       - name: Test tenant-isolated guarded playbook approvals and evidence
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_guarded_playbook_contract.sh
+      - name: Apply trusted orchestration persistence migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0016_trusted_orchestration_persistence.sql
+      - name: Test trusted tenant-isolated orchestration persistence
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_orchestration_persistence_contract.sh
