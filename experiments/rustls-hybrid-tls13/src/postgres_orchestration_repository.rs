@@ -95,7 +95,7 @@ impl TrustedPostgresOrchestrationRepository {
     }
 
     /// Append one audit event. Database uniqueness enforces durable idempotency.
-    pub async fn append_audit_event(&self, event: &OrchestrationAuditEvent) -> Result<Uuid, sqlx::Error> {
+    pub async fn append_audit_event(&self, workflow_version: &str, event: &OrchestrationAuditEvent) -> Result<Uuid, sqlx::Error> {
         let event_id = Uuid::new_v4();
         let mut tx = self.begin_verified().await?;
         sqlx::query(
@@ -106,7 +106,7 @@ impl TrustedPostgresOrchestrationRepository {
         .bind(&self.expected_tenant_id)
         .bind(event_id)
         .bind(&event.workflow_id)
-        .bind(SECURITY_ORCHESTRATION_VERSION)
+        .bind(workflow_version)
         .bind(audit_kind_name(event.kind))
         .bind(&event.step_id)
         .bind(&event.actor_id)
@@ -183,8 +183,6 @@ impl TrustedPostgresOrchestrationRepository {
         Ok(decision_id)
     }
 }
-
-const SECURITY_ORCHESTRATION_VERSION: &str = "1.0.0";
 
 fn protocol_error(message: &str) -> sqlx::Error {
     sqlx::Error::Protocol(message.to_owned())
