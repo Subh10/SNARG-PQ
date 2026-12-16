@@ -151,6 +151,8 @@ BEGIN
     ON te.tenant_id = e.tenant_id
    AND te.producer_id = e.producer_id AND te.event_id = e.event_id
    WHERE e.tenant_id = v_tenant_id AND e.case_id = c.case_id
+   ORDER BY te.received_at DESC
+   LIMIT 100
   ), '[]'::jsonb)
  ) INTO v_packet
  FROM aegis_authority.investigation_cases c
