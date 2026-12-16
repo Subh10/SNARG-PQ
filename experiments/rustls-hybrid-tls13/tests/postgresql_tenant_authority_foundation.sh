@@ -96,15 +96,21 @@ if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
 fi
 
 # PUBLIC receives no table privileges.
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 'f|f|f|f|f|f|f'
-SELECT
- has_table_privilege('public', 'aegis_authority.tenants', 'SELECT'),
- has_table_privilege('public', 'aegis_authority.principals', 'SELECT'),
- has_table_privilege('public', 'aegis_authority.principal_identity_bindings', 'SELECT'),
- has_table_privilege('public', 'aegis_authority.tenant_memberships', 'SELECT'),
- has_table_privilege('public', 'aegis_authority.authorization_grants', 'SELECT'),
- has_table_privilege('public', 'aegis_authority.tenant_invitations', 'SELECT'),
- has_table_privilege('public', 'aegis_authority.tenant_authority_audit_events', 'SELECT');
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
+SELECT count(*)
+FROM pg_class AS relation
+JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+CROSS JOIN LATERAL aclexplode(
+    COALESCE(relation.relacl, acldefault('r', relation.relowner))
+) AS privilege
+WHERE namespace.nspname = 'aegis_authority'
+  AND relation.relname IN (
+    'tenants', 'principals', 'principal_identity_bindings',
+    'tenant_memberships', 'authorization_grants', 'tenant_invitations',
+    'tenant_authority_audit_events'
+  )
+  AND privilege.grantee = 0
+  AND privilege.privilege_type = 'SELECT';
 SQL
 
 echo "Tenant authority foundation migration contracts passed."
