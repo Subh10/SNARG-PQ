@@ -1,6 +1,6 @@
 # PostgreSQL agent-authority migration (experimental)
 
-The PostgreSQL reference schema is an experimental DDL artifact, not yet connected to a production application service. The `postgresql-contract` job in `.github/workflows/ci.yml` applies migrations `0001`–`0012` in order across its disposable PostgreSQL 16 database and exercises the base schema, tenant identity, active telemetry event store, tenant isolation, durable execution, provider ledger, verifier-profile allocation, model-policy registry, and certificate-identity immutability contracts. This CI coverage is not a production deployment.
+The PostgreSQL reference schema is an experimental DDL artifact, not yet connected to a production application service. The `postgresql-contract` job in `.github/workflows/ci.yml` applies migrations `0001`–`0013` in order across its disposable PostgreSQL 16 database and exercises the base schema, tenant identity, active telemetry event store, tenant isolation, durable execution, provider ledger, verifier-profile allocation, model-policy registry, and certificate-identity immutability contracts. This CI coverage is not a production deployment.
 
 ## Baseline
 
@@ -26,8 +26,9 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 10. `0010_workload_certificate_identity_immutable.sql` — database-enforced immutability of certificate identity, issuer/workload parent references, SAN, fingerprint, serial and certificate validity bounds. Operational registration windows remain lifecycle-mutable. Certificate rotation must create a new row.
 11. `0011_trusted_tenant_database_identity.sql` — replaces GUC-based RLS with a protected mapping from authenticated PostgreSQL `session_user` to tenant identity across all tenant-owned tables.
 12. `0012_active_telemetry_ingestion.sql` — adds tenant-scoped append-only telemetry events and a transactional outbox using the authenticated-session RLS resolver.
+13. `0013_tenant_detection_and_alerts.sql` — adds bounded deterministic event rules, tenant-scoped alerts, event-linked evidence, and an invoker-rights evaluator using the same trusted RLS resolver.
 
-The executable contract scripts include `../tests/postgresql_trusted_tenant_identity.sh` and `../tests/postgresql_active_telemetry.sh` alongside the migration, verifier-profile, and certificate-identity contracts. The CI workflow is `../../../../.github/workflows/ci.yml`.
+The executable contract scripts include `../tests/postgresql_trusted_tenant_identity.sh` and `../tests/postgresql_active_telemetry.sh`, `../tests/postgresql_detection_contract.sh`, alongside the migration, verifier-profile, and certificate-identity contracts. The CI workflow is `../../../../.github/workflows/ci.yml`.
 
 ## Tables
 
@@ -66,6 +67,6 @@ Migration `0003` establishes the initial GUC-based RLS policy only so the histor
 
 ## Explicit limitations
 
-This migration does not implement authentication middleware, agent credential issuance, producer authorization/registration, an ingestion API, payload canonicalization/digest verification, replay-conflict response handling, an outbox dispatcher/worker, detection rules, SIEM/SOAR integrations, tool execution, rate limiting, approval verification, tamper-evident external audit retention, or production secrets management. The append-only trigger blocks ordinary row UPDATE/DELETE, but database owners/superusers can alter triggers or privileges; external audit protection and administrative separation remain deployment responsibilities.
+This migration does not implement authentication middleware, agent credential issuance, producer authorization/registration, an ingestion API, payload canonicalization/digest verification, replay-conflict response handling, an outbox dispatcher/worker, streaming detection workers, alert routing, SIEM/SOAR integrations, tool execution, rate limiting, approval verification, tamper-evident external audit retention, or production secrets management. The append-only trigger blocks ordinary row UPDATE/DELETE, but database owners/superusers can alter triggers or privileges; external audit protection and administrative separation remain deployment responsibilities.
 
 No production readiness, security certification, defence accreditation, or dual-database support is implied.
