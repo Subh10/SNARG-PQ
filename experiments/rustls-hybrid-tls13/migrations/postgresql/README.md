@@ -27,7 +27,7 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 11. `0011_trusted_tenant_database_identity.sql` — replaces GUC-based RLS with a protected mapping from authenticated PostgreSQL `session_user` to tenant identity across all tenant-owned tables.
 12. `0012_active_telemetry_ingestion.sql` — adds tenant-scoped append-only telemetry events and a transactional outbox using the authenticated-session RLS resolver.
 13. `0013_tenant_detection_and_alerts.sql` — adds bounded deterministic event rules, tenant-scoped alerts, event-linked evidence, and an invoker-rights evaluator using the same trusted RLS resolver.
-14. `0014_tenant_investigation_cases.sql` — adds tenant-scoped investigation cases, composite-FK alert evidence links, append-only analyst activity, and a metadata-only SECURITY INVOKER investigation packet builder.
+14. `0014_tenant_investigation_cases.sql` — adds tenant-scoped investigation cases, composite-FK alert evidence links, append-only analyst activity, and a metadata-only SECURITY INVOKER investigation packet builder. See [`docs/INVESTIGATION_EVIDENCE_CONTRACT.md`](../../../../docs/INVESTIGATION_EVIDENCE_CONTRACT.md) for the M4 trust boundary and AI/response limitations.
 
 The executable contract scripts include `../tests/postgresql_trusted_tenant_identity.sh` and `../tests/postgresql_active_telemetry.sh`, `../tests/postgresql_detection_contract.sh`, `../tests/postgresql_investigation_contract.sh`, alongside the migration, verifier-profile, and certificate-identity contracts. The CI workflow is `../../../../.github/workflows/ci.yml`.
 
