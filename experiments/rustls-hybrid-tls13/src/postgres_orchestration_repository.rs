@@ -311,8 +311,8 @@ mod tests {
         assert!(validate_security_workflow(&workflow()).is_ok());
     }
 
-    #[test]
-    fn rejects_wrong_database_identity_binding_at_construction() {
+    #[tokio::test]
+    async fn rejects_wrong_database_identity_binding_at_construction() {
         let pool = PgPool::connect_lazy("postgres://unused:unused@localhost/unused").unwrap();
         assert!(TrustedPostgresOrchestrationRepository::new(pool, " ".into(), "tenant-a".into()).is_err());
     }
