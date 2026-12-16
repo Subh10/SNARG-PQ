@@ -22,8 +22,7 @@ $roles$;
 
 GRANT snarg_tenant_runtime TO snarg_test_tenant_a, snarg_test_tenant_b, snarg_test_unmapped;
 GRANT USAGE ON SCHEMA aegis_authority TO snarg_tenant_runtime;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA aegis_authority TO snarg_tenant_runtime;
-REVOKE ALL ON aegis_authority.tenant_database_role_map FROM snarg_tenant_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON aegis_authority.agents TO snarg_tenant_runtime;
 
 INSERT INTO aegis_authority.tenant_database_role_map (database_role, tenant_id)
 VALUES ('snarg_test_tenant_a', 'tenant-a'), ('snarg_test_tenant_b', 'tenant-b')
