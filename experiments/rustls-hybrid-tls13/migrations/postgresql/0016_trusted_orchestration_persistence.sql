@@ -222,7 +222,7 @@ BEGIN
         RAISE EXCEPTION 'approval request does not exist'
             USING ERRCODE = '23503';
     END IF;
-    IF v_requester = session_user OR NEW.decided_by = session_user THEN
+    IF v_requester = session_user THEN
         RAISE EXCEPTION 'requester cannot approve or reject their own request'
             USING ERRCODE = '42501';
     END IF;
