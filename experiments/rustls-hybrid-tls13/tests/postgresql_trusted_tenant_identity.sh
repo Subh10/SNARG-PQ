@@ -66,20 +66,24 @@ then
   exit 1
 fi
 
-# Tenant A cannot read, update, or delete Tenant B's row, and cannot assume B's login.
+# Tenant A cannot read, update, or delete Tenant B's row.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
 SET SESSION AUTHORIZATION snarg_test_tenant_a;
 SET ROLE snarg_tenant_runtime;
-UPDATE aegis_authority.agents SET display_name = 'tampered' WHERE agent_id = 'identity-b';
-SELECT count(*) FROM aegis_authority.agents WHERE agent_id = 'identity-b' AND display_name = 'tampered';
-RESET ROLE;
-RESET SESSION AUTHORIZATION;
-SQL
+DO $assert$
+DECLARE changed integer;
+BEGIN
+    UPDATE aegis_authority.agents
+       SET display_name = 'tampered'
+     WHERE agent_id = 'identity-b';
+    GET DIAGNOSTICS changed = ROW_COUNT;
+    IF changed <> 0 THEN RAISE EXCEPTION 'Tenant A updated Tenant B row'; END IF;
 
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
-SET SESSION AUTHORIZATION snarg_test_tenant_a;
-SET ROLE snarg_tenant_runtime;
-DELETE FROM aegis_authority.agents WHERE agent_id = 'identity-b';
+    DELETE FROM aegis_authority.agents WHERE agent_id = 'identity-b';
+    GET DIAGNOSTICS changed = ROW_COUNT;
+    IF changed <> 0 THEN RAISE EXCEPTION 'Tenant A deleted Tenant B row'; END IF;
+END;
+$assert$;
 SELECT count(*) FROM aegis_authority.agents WHERE agent_id = 'identity-b';
 RESET ROLE;
 RESET SESSION AUTHORIZATION;
