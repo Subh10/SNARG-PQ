@@ -8,9 +8,6 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 -- SET SESSION AUTHORIZATION to exercise the same session_user value.
 DO $roles$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'snarg_test_runtime') THEN
-        CREATE ROLE snarg_test_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
-    END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'snarg_test_tenant_a') THEN
         CREATE ROLE snarg_test_tenant_a NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
     END IF;
@@ -23,10 +20,10 @@ BEGIN
 END;
 $roles$;
 
-GRANT snarg_test_runtime TO snarg_test_tenant_a, snarg_test_tenant_b, snarg_test_unmapped;
-GRANT USAGE ON SCHEMA aegis_authority TO snarg_test_runtime;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA aegis_authority TO snarg_test_runtime;
-REVOKE ALL ON aegis_authority.tenant_database_role_map FROM snarg_test_runtime;
+GRANT snarg_tenant_runtime TO snarg_test_tenant_a, snarg_test_tenant_b, snarg_test_unmapped;
+GRANT USAGE ON SCHEMA aegis_authority TO snarg_tenant_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA aegis_authority TO snarg_tenant_runtime;
+REVOKE ALL ON aegis_authority.tenant_database_role_map FROM snarg_tenant_runtime;
 
 INSERT INTO aegis_authority.tenant_database_role_map (database_role, tenant_id)
 VALUES ('snarg_test_tenant_a', 'tenant-a'), ('snarg_test_tenant_b', 'tenant-b')
@@ -46,7 +43,7 @@ SQL
 # Tenant A remains tenant A after attempting to forge the old/new custom GUC.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 1
 SET SESSION AUTHORIZATION snarg_test_tenant_a;
-SET ROLE snarg_test_runtime;
+SET ROLE snarg_tenant_runtime;
 SET snarg.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.agents WHERE agent_id IN ('identity-a', 'identity-b');
 RESET ROLE;
@@ -56,7 +53,7 @@ SQL
 # Tenant A cannot insert a row for Tenant B, even after setting the GUC to B.
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 SET SESSION AUTHORIZATION snarg_test_tenant_a;
-SET ROLE snarg_test_runtime;
+SET ROLE snarg_tenant_runtime;
 SET snarg.tenant_id = 'tenant-b';
 INSERT INTO aegis_authority.agents (
     tenant_id, agent_id, display_name, purpose, owner_subject_id,
@@ -69,10 +66,34 @@ then
   exit 1
 fi
 
+# Tenant A cannot read, update, or delete Tenant B's row, and cannot assume B's login.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
+SET SESSION AUTHORIZATION snarg_test_tenant_a;
+SET ROLE snarg_tenant_runtime;
+UPDATE aegis_authority.agents SET display_name = 'tampered' WHERE agent_id = 'identity-b';
+SELECT count(*) FROM aegis_authority.agents WHERE agent_id = 'identity-b' AND display_name = 'tampered';
+RESET ROLE;
+RESET SESSION AUTHORIZATION;
+SQL
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
+SET SESSION AUTHORIZATION snarg_test_tenant_a;
+SET ROLE snarg_tenant_runtime;
+DELETE FROM aegis_authority.agents WHERE agent_id = 'identity-b';
+SELECT count(*) FROM aegis_authority.agents WHERE agent_id = 'identity-b';
+RESET ROLE;
+RESET SESSION AUTHORIZATION;
+SQL
+
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="SET SESSION AUTHORIZATION snarg_test_tenant_a; SET ROLE snarg_test_tenant_b;"; then
+  echo "ERROR: Tenant A assumed Tenant B's database login role" >&2
+  exit 1
+fi
+
 # An unmapped database identity fails closed for reads and writes.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
 SET SESSION AUTHORIZATION snarg_test_unmapped;
-SET ROLE snarg_test_runtime;
+SET ROLE snarg_tenant_runtime;
 SELECT count(*) FROM aegis_authority.agents;
 RESET ROLE;
 RESET SESSION AUTHORIZATION;
@@ -80,7 +101,7 @@ SQL
 
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 SET SESSION AUTHORIZATION snarg_test_unmapped;
-SET ROLE snarg_test_runtime;
+SET ROLE snarg_tenant_runtime;
 INSERT INTO aegis_authority.agents (
     tenant_id, agent_id, display_name, purpose, owner_subject_id,
     agent_type, environment, status, model_policy_id
@@ -95,18 +116,18 @@ fi
 # Tenant B resolves independently and sees only its own row.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 1
 SET SESSION AUTHORIZATION snarg_test_tenant_b;
-SET ROLE snarg_test_runtime;
+SET ROLE snarg_tenant_runtime;
 SELECT count(*) FROM aegis_authority.agents;
 RESET ROLE;
 RESET SESSION AUTHORIZATION;
 SQL
 
 # Runtime cannot read the protected role-to-tenant mapping or replace its resolver.
-if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="SET SESSION AUTHORIZATION snarg_test_tenant_a; SET ROLE snarg_test_runtime; SELECT * FROM aegis_authority.tenant_database_role_map;"; then
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="SET SESSION AUTHORIZATION snarg_test_tenant_a; SET ROLE snarg_tenant_runtime; SELECT * FROM aegis_authority.tenant_database_role_map;"; then
   echo "ERROR: runtime role read protected tenant identity mapping" >&2
   exit 1
 fi
-if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="SET SESSION AUTHORIZATION snarg_test_tenant_a; SET ROLE snarg_test_runtime; CREATE OR REPLACE FUNCTION aegis_authority.current_tenant_id() RETURNS text LANGUAGE sql AS 'SELECT ''tenant-b''';"; then
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="SET SESSION AUTHORIZATION snarg_test_tenant_a; SET ROLE snarg_tenant_runtime; CREATE OR REPLACE FUNCTION aegis_authority.current_tenant_id() RETURNS text LANGUAGE sql AS 'SELECT ''tenant-b''';"; then
   echo "ERROR: runtime role replaced the tenant identity resolver" >&2
   exit 1
 fi
