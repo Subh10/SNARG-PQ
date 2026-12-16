@@ -9,7 +9,7 @@ use snarg_pq_core::{
     approval_lifecycle::{ApprovalDecisionRecord, ApprovalRequest},
     security_orchestration::{
         ApprovalDecision, ConnectorKind, OrchestrationAuditEvent, OrchestrationAuditKind,
-        OrchestrationTrigger, SecurityWorkflow, validate_security_workflow,
+        OrchestrationTrigger, SecurityWorkflow, validate_orchestration_audit_event, validate_security_workflow,
     },
 };
 use serde_json::{Value, json};
@@ -98,6 +98,8 @@ impl TrustedPostgresOrchestrationRepository {
 
     /// Append one audit event. Database uniqueness enforces durable idempotency.
     pub async fn append_audit_event(&self, workflow_version: &str, event: &OrchestrationAuditEvent) -> Result<Uuid, sqlx::Error> {
+        validate_orchestration_audit_event(event)
+            .map_err(|_| protocol_error("audit event failed core validation"))?;
         let event_id = Uuid::new_v4();
         let mut tx = self.begin_verified().await?;
         sqlx::query(
@@ -167,11 +169,28 @@ impl TrustedPostgresOrchestrationRepository {
         if record.reason.trim().is_empty() || record.idempotency_key.trim().is_empty() {
             return Err(protocol_error("decision reason and idempotency key must be non-empty"));
         }
+        if record.decided_at_unix == 0 {
+            return Err(protocol_error("approval decision timestamp must be non-zero"));
+        }
         let decision_id = Uuid::new_v4();
         let mut tx = self.begin_verified().await?;
+        let (workflow_id, workflow_version, step_id): (String, String, String) = sqlx::query_as(
+            "SELECT workflow_id, workflow_version, step_id
+             FROM aegis_authority.orchestration_approval_requests
+             WHERE tenant_id=$1 AND approval_id=$2"
+        )
+        .bind(&self.expected_tenant_id)
+        .bind(approval_id)
+        .fetch_one(&mut *tx).await?;
+        if record.workflow_id != workflow_id
+            || record.workflow_version != workflow_version
+            || record.step_id != step_id
+        {
+            return Err(protocol_error("approval decision does not match its persisted request"));
+        }
         sqlx::query(
-            "INSERT INTO aegis_authority.orchestration_approval_decisions \
-             (tenant_id,decision_id,approval_id,decision,decision_reason,idempotency_key) \
+            "INSERT INTO aegis_authority.orchestration_approval_decisions
+             (tenant_id,decision_id,approval_id,decision,decision_reason,idempotency_key)
              VALUES ($1,$2,$3,$4,$5,$6)"
         )
         .bind(&self.expected_tenant_id)
