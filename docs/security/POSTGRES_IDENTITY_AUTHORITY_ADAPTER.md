@@ -61,11 +61,13 @@ database/role defaults and connection-pooler behavior must be validated in
 deployment. The server setting bounds statement execution, not time spent
 waiting to acquire an application pool slot or establish a connection.
 
-The server-side setting is now configured, but end-to-end cancellation remains
-a validation gate: a live PostgreSQL test must deliberately exceed the
-deadline, observe SQLSTATE `57014` (query canceled), and prove the same
-connection can execute a subsequent authorized read. A client timeout alone
-must never be presented as proof of server cancellation.
+The live PostgreSQL integration test deliberately exceeds the 4.5-second
+server deadline, observes SQLSTATE `57014` (query canceled), and proves the
+same restricted broker connection can execute a subsequent query. This
+validates server-side cancellation and connection usability in the CI
+PostgreSQL environment; deployment-specific pooler and production load
+behavior still require validation. A client timeout alone must never be
+presented as proof of server cancellation.
 
 ## Remaining production gates
 
