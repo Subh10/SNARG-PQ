@@ -47,6 +47,8 @@ impl TrustedPostgresOrchestrationRepository {
 
     async fn begin_verified(&self) -> Result<Transaction<'_, Postgres>, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
+        sqlx::query("SET LOCAL ROLE snarg_tenant_runtime")
+            .execute(&mut *tx).await?;
         let (database_login, tenant_id): (String, Option<String>) = sqlx::query_as(
             "SELECT session_user::text, aegis_authority.current_tenant_id()"
         ).fetch_one(&mut *tx).await?;
