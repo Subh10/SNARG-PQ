@@ -1,5 +1,7 @@
--- Enforce tenant isolation in PostgreSQL for the AEGIS authority and execution tables.
--- The application must set aegis.tenant_id transaction-locally from verified auth context.
+-- Enforce tenant isolation in PostgreSQL for the SNARG-PQ authority and execution tables.
+-- TRANSITIONAL TEST/PROTOTYPE POLICY ONLY: snarg.tenant_id is caller-settable and is NOT an authenticated tenant identity.
+-- Do not treat this GUC-based policy as a production tenant security boundary.
+-- Production RLS must derive tenant identity from a trusted database-authenticated principal.
 -- Apply after 0002_durable_tool_execution.sql.
 BEGIN;
 
@@ -26,8 +28,8 @@ BEGIN
         );
         EXECUTE format(
             'CREATE POLICY tenant_isolation ON aegis_authority.%I
-             USING (tenant_id = nullif(current_setting(''aegis.tenant_id'', true), ''''))
-             WITH CHECK (tenant_id = nullif(current_setting(''aegis.tenant_id'', true), ''''))',
+             USING (tenant_id = nullif(current_setting(''snarg.tenant_id'', true), ''''))
+             WITH CHECK (tenant_id = nullif(current_setting(''snarg.tenant_id'', true), ''''))',
             table_name
         );
     END LOOP;
