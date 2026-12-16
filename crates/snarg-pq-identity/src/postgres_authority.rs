@@ -528,4 +528,67 @@ mod pool_acquisition_tests {
         assert!(started.elapsed() >= Duration::from_millis(30));
         assert!(started.elapsed() < Duration::from_millis(250));
     }
+    #[tokio::test]
+    async fn returns_unavailable_when_all_slots_are_unhealthy() {
+        let (first, _) = healthy_slot();
+        let (second, _) = healthy_slot();
+        let (first_tx, first_health) = watch::channel(false);
+        let (second_tx, second_health) = watch::channel(false);
+        drop((first_tx, second_tx));
+        let clients = vec![first, second];
+        let health = vec![first_health, second_health];
+        let next = AtomicUsize::new(0);
+        let started = tokio::time::Instant::now();
+
+        let result =
+            acquire_healthy_slot(&clients, &health, &next, Duration::from_millis(20)).await;
+
+        assert!(result.is_err());
+        assert!(started.elapsed() < Duration::from_millis(100));
+    }
+
+    #[tokio::test]
+    async fn rejects_empty_or_mismatched_pool_metadata() {
+        let clients: Vec<Mutex<()>> = Vec::new();
+        let health: Vec<watch::Receiver<bool>> = Vec::new();
+        let next = AtomicUsize::new(0);
+        assert!(acquire_healthy_slot(&clients, &health, &next, Duration::ZERO)
+            .await
+            .is_err());
+
+        let (client, _) = healthy_slot();
+        let (health_tx, health_rx) = watch::channel(true);
+        drop(health_tx);
+        assert!(acquire_healthy_slot(
+            &[client],
+            &[],
+            &next,
+            Duration::ZERO
+        )
+        .await
+        .is_err());
+        drop(health_rx);
+    }
+
+    #[tokio::test]
+    async fn rotates_starting_slot_across_successful_acquisitions() {
+        let clients = vec![Mutex::new(0usize), Mutex::new(1usize)];
+        let (first_tx, first_health) = watch::channel(true);
+        let (second_tx, second_health) = watch::channel(true);
+        let health = vec![first_health, second_health];
+        let next = AtomicUsize::new(0);
+
+        let first = acquire_healthy_slot(&clients, &health, &next, Duration::from_millis(20))
+            .await
+            .expect("first slot should be available");
+        assert_eq!(*first, 0);
+        drop(first);
+        let second = acquire_healthy_slot(&clients, &health, &next, Duration::from_millis(20))
+            .await
+            .expect("second slot should be available");
+        assert_eq!(*second, 1);
+        drop(second);
+        drop((first_tx, second_tx));
+    }
+
 }
