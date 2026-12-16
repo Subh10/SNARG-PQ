@@ -217,8 +217,7 @@ DECLARE
 BEGIN
     SELECT requested_by INTO v_requester
       FROM aegis_authority.orchestration_approval_requests
-     WHERE tenant_id = NEW.tenant_id AND approval_id = NEW.approval_id
-     FOR UPDATE;
+     WHERE tenant_id = NEW.tenant_id AND approval_id = NEW.approval_id;
     IF v_requester IS NULL THEN
         RAISE EXCEPTION 'approval request does not exist'
             USING ERRCODE = '23503';
