@@ -34,7 +34,7 @@ VALUES
   '00000000-0000-4000-8000-000000000401',
   '00000000-0000-4000-8000-000000000303',
   'Analyst requested a review of suspicious agent activity',
-  '[{"kind":"request_credential_review","target":"agent:m4-test"}]',
+  '[ {"kind":"request_credential_review"} ]',
   decode(repeat('42',32),'hex'));
 RESET ROLE;
 RESET SESSION AUTHORIZATION;
