@@ -25,8 +25,10 @@ INSERT INTO aegis_authority.playbook_definitions
  (tenant_id,playbook_id,playbook_key,version,title,status,definition)
 VALUES
  ('tenant-a','00000000-0000-4000-8000-000000000401','isolate-suspicious-agent',1,
-  'Propose suspicious agent isolation','active',
+  'Propose suspicious agent isolation','draft',
   '{"trigger":{"event_type":"agent.invocation.failed"},"proposed_actions":[{"kind":"request_credential_review"}]}');
+UPDATE aegis_authority.playbook_definitions SET status='active'
+ WHERE playbook_id='00000000-0000-4000-8000-000000000401';
 INSERT INTO aegis_authority.playbook_run_requests
  (tenant_id,run_id,playbook_id,case_id,request_reason,proposed_actions,evidence_digest)
 VALUES
