@@ -50,7 +50,7 @@ The `snarg.tenant_id` custom GUC remains only as transitional application contex
 
 ## Tenant identity security warning
 
-Migration `0003` currently uses the transaction-local custom setting `snarg.tenant_id` as a transitional RLS test context. PostgreSQL runtime roles that can execute arbitrary SQL can set this custom GUC themselves; therefore it is forgeable and **does not provide a production tenant-isolation boundary**. The migration smoke test validates policy mechanics only, not resistance to a malicious tenant-capable SQL session. Do not deploy this schema as a multi-tenant security boundary until RLS derives tenant identity from a trusted, non-forgeable database-authenticated principal (for example, tenant-specific LOGIN roles mapped through a protected lookup), and adversarial cross-tenant tests pass.
+Migration `0003` establishes the initial GUC-based RLS policy only so the historical migration chain remains reproducible. Migration `0011` replaces those policies across all tenant-owned tables with the trusted `session_user` resolver described above. The pre-0011 smoke tests validate the historical migration mechanics; the post-0011 adversarial contract verifies that changing `snarg.tenant_id` cannot change the authenticated tenant. Do not use the schema as a production multi-tenant boundary until CI passes on the final migration chain and the service uses tenant-specific database credentials or an equivalently trusted database identity gateway.
 
 ## Deployment requirements before use
 
