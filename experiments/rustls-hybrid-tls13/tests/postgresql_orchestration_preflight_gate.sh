@@ -28,7 +28,7 @@ if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  VALUES ('tenant-a','00000000-0000-4000-8000-000000000802',
  '00000000-0000-4000-8000-000000000701','workflow-a','1.0.0',
  '00000000-0000-4000-8000-000000000602','step-review',
- 'snarg_test_tenant_a_worker',0,decode(repeat('ab',32),'hex'));
+ 'snarg_test_tenant_a_worker',2,decode(repeat('ab',32),'hex'));
 "; then
  echo "ERROR: stale fencing token passed preflight" >&2
  exit 1
