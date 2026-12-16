@@ -10,10 +10,16 @@ BEGIN
         CREATE ROLE snarg_tenant_identity_owner
             NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
     END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'snarg_tenant_runtime') THEN
+        CREATE ROLE snarg_tenant_runtime
+            NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+    END IF;
 END;
 $roles$;
 
 ALTER ROLE snarg_tenant_identity_owner
+    NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+ALTER ROLE snarg_tenant_runtime
     NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
 
 GRANT USAGE, CREATE ON SCHEMA aegis_authority TO snarg_tenant_identity_owner;
@@ -47,8 +53,8 @@ ALTER FUNCTION aegis_authority.current_tenant_id()
     OWNER TO snarg_tenant_identity_owner;
 REVOKE CREATE ON SCHEMA aegis_authority FROM snarg_tenant_identity_owner;
 REVOKE ALL ON FUNCTION aegis_authority.current_tenant_id() FROM PUBLIC;
-GRANT USAGE ON SCHEMA aegis_authority TO PUBLIC;
-GRANT EXECUTE ON FUNCTION aegis_authority.current_tenant_id() TO PUBLIC;
+GRANT USAGE ON SCHEMA aegis_authority TO snarg_tenant_runtime;
+GRANT EXECUTE ON FUNCTION aegis_authority.current_tenant_id() TO snarg_tenant_runtime;
 
 DO $policies$
 DECLARE
