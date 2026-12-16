@@ -238,3 +238,7 @@ jobs:
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0010_workload_certificate_identity_immutable.sql
       - name: Test workload certificate identity immutability
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_certificate_identity_contract.sh
+      - name: Apply trusted tenant database identity migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0011_trusted_tenant_database_identity.sql
+      - name: Test trusted tenant identity and GUC spoof resistance
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_trusted_tenant_identity.sh
