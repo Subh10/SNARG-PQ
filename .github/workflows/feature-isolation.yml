@@ -53,7 +53,7 @@ jobs:
 
           for label, case in cases.items():
               command = [
-                  "cargo", "tree", "-p", "aegis-pq-core",
+                  "cargo", "tree", "-p", "snarg-pq-core",
                   "--no-default-features", "-e", "normal", "--prefix", "none", "--format", "{p}",
               ]
               if case["features"]:
@@ -83,7 +83,7 @@ jobs:
           PY
       - name: Compile each supported feature boundary
         run: |
-          cargo check -p aegis-pq-core --no-default-features
-          cargo check -p aegis-pq-core --no-default-features --features aegis-pq-core/ml-kem-api
-          cargo check -p aegis-pq-core --no-default-features --features aegis-pq-core/ml-kem-kdf
-          cargo check -p aegis-pq-core --no-default-features --features aegis-pq-core/ml-kem-aead
+          cargo check -p snarg-pq-core --no-default-features
+          cargo check -p snarg-pq-core --no-default-features --features snarg-pq-core/ml-kem-api
+          cargo check -p snarg-pq-core --no-default-features --features snarg-pq-core/ml-kem-kdf
+          cargo check -p snarg-pq-core --no-default-features --features snarg-pq-core/ml-kem-aead

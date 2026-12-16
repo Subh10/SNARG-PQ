@@ -1,6 +1,6 @@
 #![cfg(feature = "ml-kem-aead")]
 
-use aegis_pq_core::{
+use snarg_pq_core::{
     ml_kem::{encapsulate, generate_keypair},
     ml_kem_aead::{open, seal},
     ml_kem_kdf::derive_key,

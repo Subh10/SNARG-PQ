@@ -1,4 +1,4 @@
-//! AEGIS-PQ Core: stable, developer-facing foundations.
+//! SNARG-PQ Core: stable, developer-facing foundations.
 //!
 //! Cryptographic functionality is feature-gated and remains under evaluation.
 //! Do not treat this scaffold as a production-approved cryptographic service.

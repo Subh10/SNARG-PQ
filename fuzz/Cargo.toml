@@ -1,5 +1,5 @@
 [package]
-name = "aegis-pq-core-fuzz"
+name = "snarg-pq-core-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
@@ -9,7 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-aegis-pq-core = { path = "../crates/aegis-pq-core", features = ["ml-kem-aead"] }
+snarg-pq-core = { path = "../crates/snarg-pq-core", features = ["ml-kem-aead"] }
 
 [[bin]]
 name = "aead_open"

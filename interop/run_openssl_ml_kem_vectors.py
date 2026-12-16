@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-VECTORS = ROOT / "crates/aegis-pq-core/tests/vectors"
+VECTORS = ROOT / "crates/snarg-pq-core/tests/vectors"
 
 
 def decode(value):
@@ -29,7 +29,7 @@ def main():
     assert encap["parameterSet"] == decap["parameterSet"] == "ML-KEM-768"
     assert len(encap["tests"]) == 25 and len(decap["tests"]) == 10
 
-    with tempfile.TemporaryDirectory(prefix="aegis-pq-interop-") as temp:
+    with tempfile.TemporaryDirectory(prefix="snarg-pq-interop-") as temp:
         work = pathlib.Path(temp)
         for index, vector in enumerate(encap["tests"]):
             ek, m = work / "ek", work / "m"
