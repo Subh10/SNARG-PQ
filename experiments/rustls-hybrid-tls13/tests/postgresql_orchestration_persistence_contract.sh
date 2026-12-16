@@ -24,7 +24,7 @@ INSERT INTO aegis_authority.orchestration_workflows
  (tenant_id,workflow_id,workflow_version,workflow)
 VALUES
  ('tenant-a','workflow-a','1.0.0',
-  '{"steps":[{"id":"step-review","requires_human_approval":true}],"permissions":[],"dry_run":true,"execution_enabled":false}');
+  '{"steps":[{"id":"step-review","requires_human_approval":true,"connector":"local_evidence_reader","action":"collect_additional_evidence"}],"permissions":[],"dry_run":true,"execution_enabled":false}');
 UPDATE aegis_authority.orchestration_workflows SET status='active'
  WHERE workflow_id='workflow-a' AND workflow_version='1.0.0';
 INSERT INTO aegis_authority.orchestration_audit_events
