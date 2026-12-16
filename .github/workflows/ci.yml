@@ -270,3 +270,7 @@ jobs:
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0018_trusted_orchestration_preflight_gate.sql
       - name: Test trusted orchestration pre-execution revalidation gate
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_orchestration_preflight_gate.sh
+      - name: Apply read-only connector authorization migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0019_read_only_connector_authorization.sql
+      - name: Test read-only connector authorization, revocation, and idempotent intents
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_read_only_connector_authorization.sh
