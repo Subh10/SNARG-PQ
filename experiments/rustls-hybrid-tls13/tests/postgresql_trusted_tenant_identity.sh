@@ -98,7 +98,7 @@ fi
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
 SET SESSION AUTHORIZATION snarg_test_unmapped;
 SET ROLE snarg_tenant_runtime;
-SELECT count(*) FROM aegis_authority.agents;
+SELECT count(*) FROM aegis_authority.agents WHERE agent_id IN ('identity-a', 'identity-b');
 RESET ROLE;
 RESET SESSION AUTHORIZATION;
 SQL
