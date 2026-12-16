@@ -48,8 +48,8 @@ jobs:
           workspaces: experiments/rustls-hybrid-tls13
       - name: Start HAProxy TCP pass-through using resolved immutable image digest
         run: |
-          docker pull haproxy:3.2-alpine
-          IMAGE_REF="$(docker image inspect haproxy:3.2-alpine --format '{{index .RepoDigests 0}}')"
+          docker pull public.ecr.aws/docker/library/haproxy:3.2-alpine
+          IMAGE_REF="$(docker image inspect public.ecr.aws/docker/library/haproxy:3.2-alpine --format '{{index .RepoDigests 0}}')"
           test -n "$IMAGE_REF"
           echo "HAProxy image: $IMAGE_REF"
           docker image inspect "$IMAGE_REF" --format 'Image ID: {{.Id}}'
@@ -130,7 +130,7 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:16
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_USER: aegis
           POSTGRES_PASSWORD: aegis-test-only
