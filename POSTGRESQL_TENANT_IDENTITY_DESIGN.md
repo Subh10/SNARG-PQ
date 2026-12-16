@@ -1,21 +1,15 @@
-# PostgreSQL Tenant Identity Boundary (M1)
+# SNARG-PQ PostgreSQL Tenant Identity Boundary (M1)
 
-**Status:** Accepted architecture direction; implementation and deployment validation pending  
+**Status:** Architecture decision recorded; implementation and deployment validation pending  
 **Scope:** Experimental PostgreSQL agent-authority schema  
 **Applies to:** PostgreSQL 14+  
 **Security posture:** This document is a design decision, not evidence of production readiness.
 
 ## Problem
 
-Migration `0003_tenant_row_level_security.sql` currently scopes rows using:
+The current tenant row-level-security migration scopes rows using a caller-set PostgreSQL custom configuration setting. A database session can change that setting, including when it uses transaction-local configuration. A role that can execute arbitrary SQL can therefore set a different tenant value. Transaction-local use prevents context leakage when correctly managed, but does not authenticate the value.
 
-```sql
-tenant_id = nullif(current_setting('aegis.tenant_id', true), '')
-```
-
-A custom PostgreSQL GUC is mutable by a database session. A role that can execute arbitrary SQL can set `aegis.tenant_id` to another tenant. Transaction-local use of `set_config()` prevents context leakage across transactions when correctly managed, but does not authenticate the value. Therefore this setting is context propagation, not a tenant identity boundary.
-
-Do not describe the current GUC-only policy as protection against a compromised shared runtime database credential or arbitrary SQL execution under that credential.
+The existing setting is context propagation, not a tenant identity boundary. Do not describe the current GUC-only policy as protection against a compromised shared runtime database credential or arbitrary SQL execution under that credential.
 
 ## Decision
 
@@ -55,7 +49,7 @@ If operational constraints require a single shared database login, this design c
 1. Add a protected role-to-tenant mapping and a fail-closed `session_user` lookup function with hardened ownership, privileges, and search path.
 2. Replace GUC-only policies for all tenant-owned tables in a versioned migration; ensure `USING` and `WITH CHECK` use the same identity function.
 3. Verify unmapped logins see zero rows and cannot insert/update rows for any tenant.
-4. Verify tenant A cannot read, update, delete, or insert tenant B rows, including by changing `aegis.tenant_id` and other custom GUCs.
+4. Verify tenant A cannot read, update, delete, or insert tenant B rows, including by changing the legacy tenant-context setting and other custom GUCs.
 5. Verify `SET ROLE` to the common runtime role does not change the resolved tenant; verify tenant A cannot `SET ROLE` to tenant B's login.
 6. Verify a shared/unmapped login fails closed, and table owners, migration roles, and superusers are excluded from runtime tests rather than mistaken for protected runtime identities.
 7. Verify connection-pool reuse cannot carry tenant A's authenticated identity into tenant B's request; test separate tenant pools and revocation/drain behavior.
@@ -64,6 +58,6 @@ If operational constraints require a single shared database login, this design c
 
 ## Rollout and compatibility
 
-This is a breaking deployment-contract change: current CI connects as one shared `aegis` database login and the existing smoke test changes to a `NOLOGIN` role while relying on `aegis.tenant_id`. The test harness must be changed to create tenant-specific LOGIN roles, connect as each tenant identity, and separately exercise the common runtime role. Do not silently preserve a GUC fallback in production policies.
+This is a breaking deployment-contract change: current CI connects as one shared database login and the existing smoke test changes to a `NOLOGIN` role while relying on a caller-set tenant context. The test harness must be changed to create tenant-specific LOGIN roles, connect as each tenant identity, and separately exercise the common runtime role. Do not silently preserve a GUC fallback in production policies.
 
 The schema remains experimental until migration implementation, PostgreSQL contract tests, connection-pool integration tests, operational provisioning/rotation procedures, and independent security review are complete.
