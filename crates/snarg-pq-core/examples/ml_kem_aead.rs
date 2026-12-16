@@ -1,12 +1,12 @@
 //! End-to-end-in-one-process example of the current opt-in primitive APIs.
 //!
 //! Run with:
-//! cargo run -p aegis-pq-core --example ml_kem_aead --features ml-kem-aead
+//! cargo run -p snarg-pq-core --example ml_kem_aead --features ml-kem-aead
 //!
 //! This demonstrates API composition only. It is not a network protocol and
 //! does not authenticate the recipient public key or provide replay protection.
 
-use aegis_pq_core::{
+use snarg_pq_core::{
     ml_kem::{decapsulate, encapsulate, generate_keypair},
     ml_kem_aead::{open, seal},
     ml_kem_kdf::derive_key,
