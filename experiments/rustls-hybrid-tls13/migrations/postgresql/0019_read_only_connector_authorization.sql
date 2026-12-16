@@ -229,6 +229,8 @@ CREATE TRIGGER orchestration_dispatch_intents_append_only
 BEFORE UPDATE OR DELETE ON aegis_authority.orchestration_dispatch_intents
 FOR EACH ROW EXECUTE FUNCTION aegis_authority.reject_orchestration_evidence_mutation();
 
+GRANT CREATE ON SCHEMA aegis_authority TO snarg_tenant_identity_owner;
+
 DO $policies$
 DECLARE t text;
 BEGIN
@@ -247,6 +249,7 @@ BEGIN
   END LOOP;
 END;
 $policies$;
+REVOKE CREATE ON SCHEMA aegis_authority FROM snarg_tenant_identity_owner;
 
 GRANT USAGE ON SCHEMA aegis_authority TO snarg_connector_authority;
 GRANT SELECT ON aegis_authority.orchestration_workflows,
