@@ -1,6 +1,6 @@
 # PostgreSQL agent-authority migration (experimental)
 
-The PostgreSQL reference schema is an experimental DDL artifact, not yet connected to a production application service. The `postgresql-contract` job in `.github/workflows/ci.yml` applies migrations `0001`–`0010` in order across its disposable PostgreSQL 16 databases and exercises the base schema, tenant isolation, durable execution, provider ledger, verifier-profile allocation, model-policy registry, and certificate-identity immutability contracts. This CI coverage is not a production deployment.
+The PostgreSQL reference schema is an experimental DDL artifact, not yet connected to a production application service. The `postgresql-contract` job in `.github/workflows/ci.yml` applies migrations `0001`–`0013` in order across its disposable PostgreSQL 16 database and exercises the base schema, tenant identity, active telemetry event store, tenant isolation, durable execution, provider ledger, verifier-profile allocation, model-policy registry, and certificate-identity immutability contracts. This CI coverage is not a production deployment.
 
 ## Baseline
 
@@ -8,7 +8,7 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 - Schema namespace: `aegis_authority`.
 - Transactional DDL: the migration is wrapped in `BEGIN` / `COMMIT`.
 - Timestamps use `timestamptz`; defaults use database `clock_timestamp()`.
-- Opaque identifiers are supplied by the application. Migration 0009 requires PostgreSQL's `pgcrypto` extension for database-enforced SHA-256 verification of canonical JSONB policy documents; the migration creates it if absent. The migration role must therefore be permitted to install the trusted extension (or an administrator must pre-install it).
+- Opaque identifiers are supplied by the application. Migration 0009 requires PostgreSQL's `pgcrypto` extension for database-enforced SHA-256 verification of canonical JSONB policy documents; the migration creates it in the `public` schema if absent and fails clearly if an existing installation is located elsewhere. The migration role must therefore be permitted to install the trusted extension in `public` (or an administrator must pre-install it there).
 - Budget limits are integer minor units paired with a three-letter currency code. The application must validate currency codes against its supported-currency registry.
 - `resource_scope` and `constraints` are JSONB objects only. The service must validate them against versioned schemas and evaluate them with typed policy code; they must never be converted into SQL or treated as authorization by themselves.
 
@@ -24,8 +24,11 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 8. `0008_verifier_profile_version_reservations.sql` — durable profile-version reservations.
 9. `0009_agent_model_policy_registry.sql` — tenant-scoped model-policy identities, immutable revisions, agent bindings, append-only audit, and row-level security. It does not enable runtime policy enforcement or backfill legacy policy IDs.
 10. `0010_workload_certificate_identity_immutable.sql` — database-enforced immutability of certificate identity, issuer/workload parent references, SAN, fingerprint, serial and certificate validity bounds. Operational registration windows remain lifecycle-mutable. Certificate rotation must create a new row.
+11. `0011_trusted_tenant_database_identity.sql` — replaces GUC-based RLS with a protected mapping from authenticated PostgreSQL `session_user` to tenant identity across all tenant-owned tables.
+12. `0012_active_telemetry_ingestion.sql` — adds tenant-scoped append-only telemetry events and a transactional outbox using the authenticated-session RLS resolver.
+13. `0013_tenant_detection_and_alerts.sql` — adds bounded deterministic event rules, tenant-scoped alerts, event-linked evidence, and an invoker-rights evaluator using the same trusted RLS resolver.
 
-The executable contract scripts are `../tests/postgresql_migration_smoke.sh`, `../tests/postgresql_verifier_profile_allocation.sh`, `../tests/postgresql_model_policy_smoke.sh`, and `../tests/postgresql_certificate_identity_contract.sh`. The CI workflow is `../../../../.github/workflows/ci.yml`.
+The executable contract scripts include `../tests/postgresql_trusted_tenant_identity.sh` and `../tests/postgresql_active_telemetry.sh`, `../tests/postgresql_detection_contract.sh`, alongside the migration, verifier-profile, and certificate-identity contracts. The CI workflow is `../../../../.github/workflows/ci.yml`.
 
 ## Tables
 
@@ -38,6 +41,18 @@ The executable contract scripts are `../tests/postgresql_migration_smoke.sh`, `.
 - `tool_provider_observations`: append-only response/webhook/reconciliation evidence with tenant-scoped webhook event deduplication.
 
 Composite tenant-aware foreign keys are used for every agent-owned record. The schema deliberately does not accept tenant or actor identity from model output.
+
+## Trusted tenant database identity (migration 0011)
+
+Migration `0011` replaces every earlier `tenant_isolation` policy with a policy backed by `aegis_authority.current_tenant_id()`. The resolver is `SECURITY DEFINER`, has a pinned search path, is owned by a dedicated `NOLOGIN` / `NOBYPASSRLS` role, and reads a protected `tenant_database_role_map`. Runtime roles receive neither mapping-table access nor ownership/DDL privileges. The resolver keys exclusively on PostgreSQL `session_user`, so `SET ROLE` to a shared `NOLOGIN` runtime role does not change tenant identity. Unmapped or disabled login roles resolve to NULL and RLS fails closed.
+
+Provision one distinct PostgreSQL LOGIN role per tenant and insert its role name and tenant ID into `tenant_database_role_map` using a deployment/security-admin connection. Tenant login roles may be granted membership in a shared `NOLOGIN` runtime role; do not share a LOGIN credential across tenants. Rotate/revoke tenant credentials and drain matching pooled connections when access is withdrawn. The migration requires a deployment role with permission to create/alter roles and tables; run it through privileged deployment automation, not the application runtime.
+
+The `snarg.tenant_id` custom GUC remains only as transitional application context for legacy routines and diagnostics. It is caller-settable and is not consulted by the final RLS policies. It must never be treated as authenticated tenant identity. Actor-subject context GUCs are likewise not authentication evidence.
+
+## Tenant identity security warning
+
+Migration `0003` establishes the initial GUC-based RLS policy only so the historical migration chain remains reproducible. Migration `0011` replaces those policies across all tenant-owned tables with the trusted `session_user` resolver described above. The pre-0011 smoke tests validate the historical migration mechanics; the post-0011 adversarial contract verifies that changing `snarg.tenant_id` cannot change the authenticated tenant. Do not use the schema as a production multi-tenant boundary until CI passes on the final migration chain and the service uses tenant-specific database credentials or an equivalently trusted database identity gateway.
 
 ## Deployment requirements before use
 
@@ -52,6 +67,6 @@ Composite tenant-aware foreign keys are used for every agent-owned record. The s
 
 ## Explicit limitations
 
-This migration does not implement authentication middleware, agent credential issuance, caller-to-agent policy evaluation, tool execution, rate limiting, approval verification, durable idempotency/outbox, tamper-evident external audit retention, or production secrets management. The append-only trigger blocks ordinary row UPDATE/DELETE, but database owners/superusers can alter triggers or privileges; external audit protection and administrative separation remain deployment responsibilities.
+This migration does not implement authentication middleware, agent credential issuance, producer authorization/registration, an ingestion API, payload canonicalization/digest verification, replay-conflict response handling, an outbox dispatcher/worker, streaming detection workers, alert routing, SIEM/SOAR integrations, tool execution, rate limiting, approval verification, tamper-evident external audit retention, or production secrets management. The append-only trigger blocks ordinary row UPDATE/DELETE, but database owners/superusers can alter triggers or privileges; external audit protection and administrative separation remain deployment responsibilities.
 
 No production readiness, security certification, defence accreditation, or dual-database support is implied.

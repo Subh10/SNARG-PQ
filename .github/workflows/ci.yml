@@ -238,3 +238,15 @@ jobs:
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0010_workload_certificate_identity_immutable.sql
       - name: Test workload certificate identity immutability
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_certificate_identity_contract.sh
+      - name: Apply trusted tenant database identity migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0011_trusted_tenant_database_identity.sql
+      - name: Test trusted tenant identity and GUC spoof resistance
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_trusted_tenant_identity.sh
+      - name: Apply active telemetry ingestion migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0012_active_telemetry_ingestion.sql
+      - name: Test active telemetry tenant isolation and transactional outbox
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_active_telemetry.sh
+      - name: Apply tenant detection and alert migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0013_tenant_detection_and_alerts.sql
+      - name: Test tenant-isolated detection and alert evidence
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_detection_contract.sh

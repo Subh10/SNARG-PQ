@@ -159,7 +159,7 @@ async fn set_verified_context(
         return Err(sqlx::Error::Protocol("verified tenant and actor context are required".into()));
     }
     sqlx::query(
-        r#"SELECT set_config('aegis.tenant_id', $1, true),
+        r#"SELECT set_config('snarg.tenant_id', $1, true),
                 set_config('aegis.actor_subject_id', $2, true)"#
     )
     .bind(tenant_id)

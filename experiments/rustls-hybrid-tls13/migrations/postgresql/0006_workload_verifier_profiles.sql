@@ -71,13 +71,13 @@ CREATE TRIGGER workload_verifier_profile_audit_no_mutation
 ALTER TABLE aegis_authority.workload_verifier_profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE aegis_authority.workload_verifier_profiles FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON aegis_authority.workload_verifier_profiles
-    USING (tenant_id = nullif(current_setting('aegis.tenant_id', true), ''))
-    WITH CHECK (tenant_id = nullif(current_setting('aegis.tenant_id', true), ''));
+    USING (tenant_id = nullif(current_setting('snarg.tenant_id', true), ''))
+    WITH CHECK (tenant_id = nullif(current_setting('snarg.tenant_id', true), ''));
 
 ALTER TABLE aegis_authority.workload_verifier_profile_audit_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE aegis_authority.workload_verifier_profile_audit_events FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON aegis_authority.workload_verifier_profile_audit_events
-    USING (tenant_id = nullif(current_setting('aegis.tenant_id', true), ''))
-    WITH CHECK (tenant_id = nullif(current_setting('aegis.tenant_id', true), ''));
+    USING (tenant_id = nullif(current_setting('snarg.tenant_id', true), ''))
+    WITH CHECK (tenant_id = nullif(current_setting('snarg.tenant_id', true), ''));
 
 COMMIT;

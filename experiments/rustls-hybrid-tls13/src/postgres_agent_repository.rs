@@ -99,7 +99,7 @@ async fn set_transaction_tenant(
     if tenant_id.trim().is_empty() {
         return Err(sqlx::Error::Protocol("tenant context must be non-empty".into()));
     }
-    sqlx::query("SELECT set_config('aegis.tenant_id', $1, true)")
+    sqlx::query("SELECT set_config('snarg.tenant_id', $1, true)")
         .bind(tenant_id)
         .execute(&mut **tx)
         .await?;
