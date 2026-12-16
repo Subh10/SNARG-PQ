@@ -121,10 +121,10 @@ BEGIN
    WHEN 'warning' THEN 3 WHEN 'error' THEN 4 WHEN 'critical' THEN 5
   END;
 
-  IF v_severity_rank < CASE v_rule.minimum_severity
+  IF v_severity_rank < (CASE v_rule.minimum_severity
    WHEN 'debug' THEN 0 WHEN 'info' THEN 1 WHEN 'notice' THEN 2
    WHEN 'warning' THEN 3 WHEN 'error' THEN 4 WHEN 'critical' THEN 5
-  END THEN
+  END) THEN
    CONTINUE;
   END IF;
 
