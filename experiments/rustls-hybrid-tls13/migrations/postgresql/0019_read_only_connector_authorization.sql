@@ -252,6 +252,8 @@ $policies$;
 REVOKE CREATE ON SCHEMA aegis_authority FROM snarg_tenant_identity_owner;
 
 GRANT USAGE ON SCHEMA aegis_authority TO snarg_connector_authority;
+-- The separate operator is subject to tenant RLS too; resolve its tenant from session_user.
+GRANT EXECUTE ON FUNCTION aegis_authority.current_tenant_id() TO snarg_connector_authority;
 GRANT SELECT ON aegis_authority.orchestration_workflows,
   aegis_authority.orchestration_connector_grants,
   aegis_authority.orchestration_connector_revocations
