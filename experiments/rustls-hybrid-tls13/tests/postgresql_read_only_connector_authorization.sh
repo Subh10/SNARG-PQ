@@ -192,7 +192,7 @@ SQL
 # run-queue transition trigger and RLS are bypassed only while preparing this disposable fixture.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
-SET LOCAL ROLE snarg_tenant_identity_owner;
+-- The disposable CI database administrator owns this run-queue table.
 ALTER TABLE aegis_authority.orchestration_run_requests DISABLE ROW LEVEL SECURITY;
 ALTER TABLE aegis_authority.orchestration_run_requests
  DISABLE TRIGGER orchestration_run_request_guard;
