@@ -27,7 +27,7 @@ VALUES ('tenant-a','00000000-0000-4000-8000-000000000901',
  'workflow-a','1.0.0','step-review','local_evidence_reader',
  'snarg_test_tenant_a_worker',
  '{"access":"read_only","external_side_effects":false,"resource_prefix":"artifact:"}',
- clock_timestamp()+interval '10 minutes');
+ clock_timestamp()+interval '1 hour');
 RESET SESSION AUTHORIZATION;
 SQL
 
