@@ -4,7 +4,7 @@
 //! does not create a listener or prove that network controls are correctly
 //! configured; deployments must still enforce firewall and TLS policy.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TelemetryListenerExposure {
