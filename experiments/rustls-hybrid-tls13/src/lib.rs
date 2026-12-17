@@ -24,6 +24,7 @@ pub mod openbao_transit_kms;
 pub mod postgres_openbao_key_resolver;
 pub mod openbao_workload_auth;
 pub mod openbao_workload_transit_session;
+pub mod openbao_kubernetes_auth;
 
 #[cfg(test)]
 mod verifier_authenticated_trust_domain_tests;
@@ -98,7 +99,6 @@ mod tests {
         }
     }
 
-
     struct RecordingStream {
         stream: TcpStream,
         read_bytes: Arc<Mutex<Vec<u8>>>,
@@ -132,12 +132,8 @@ mod tests {
             let content_type = records[offset];
             let record_len = u16::from_be_bytes([records[offset + 3], records[offset + 4]]) as usize;
             offset += 5;
-            if offset + record_len > records.len() {
-                break;
-            }
-            if content_type == 22 {
-                handshake.extend_from_slice(&records[offset..offset + record_len]);
-            }
+            if offset + record_len > records.len() { break; }
+            if content_type == 22 { handshake.extend_from_slice(&records[offset..offset + record_len]); }
             offset += record_len;
         }
         handshake
@@ -159,21 +155,18 @@ mod tests {
             let len = u16::from_be_bytes([body[pos + 2], body[pos + 3]]) as usize;
             pos += 4;
             assert!(pos + len <= end, "truncated TLS extension");
-            if kind == wanted {
-                return &body[pos..pos + len];
-            }
+            if kind == wanted { return &body[pos..pos + len]; }
             pos += len;
         }
         panic!("TLS extension {wanted:#06x} not found");
     }
 
-
     fn server_extension_value<'a>(body: &'a [u8], wanted: u16) -> &'a [u8] {
         let mut pos = 2 + 32;
         let session_id_len = body[pos] as usize;
         pos += 1 + session_id_len;
-        pos += 2; // selected cipher suite
-        pos += 1; // legacy compression method
+        pos += 2;
+        pos += 1;
         let extensions_len = u16::from_be_bytes([body[pos], body[pos + 1]]) as usize;
         pos += 2;
         let end = pos + extensions_len;
@@ -182,12 +175,10 @@ mod tests {
             let len = u16::from_be_bytes([body[pos + 2], body[pos + 3]]) as usize;
             pos += 4;
             assert!(pos + len <= end, "truncated ServerHello extension");
-            if kind == wanted {
-                return &body[pos..pos + len];
-            }
+            if kind == wanted { return &body[pos..pos + len]; }
             pos += len;
         }
-        panic!("ServerHello extension {wanted:#06x} not found");
+        panic!("TLS extension {wanted:#06x} not found");
     }
 
     fn parse_first_handshake(records: &[u8], expected_type: u8) -> Vec<u8> {
@@ -214,17 +205,10 @@ mod tests {
             if group == 0x11EC {
                 assert!(!found, "duplicate X25519MLKEM768 client key share");
                 assert_eq!(share_len, 1216, "RFC 10024 client key share must be 1216 bytes");
-
-                // RFC 10024 encodes the client share as the 1,184-byte
-                // ML-KEM-768 encapsulation key followed by a 32-byte X25519
-                // ephemeral public share. Check the actual split, not only
-                // the concatenated length. The ML-KEM bytes remain opaque here:
-                // this parser does not validate their polynomial encoding.
                 let mlkem_encapsulation_key = &ext[pos..pos + 1184];
                 let x25519_ephemeral_share = &ext[pos + 1184..pos + 1216];
                 assert_eq!(mlkem_encapsulation_key.len(), 1184);
                 assert_eq!(x25519_ephemeral_share.len(), 32);
-
                 found = true;
             }
             pos += share_len;
@@ -242,17 +226,11 @@ mod tests {
         assert_eq!(group, 0x11EC, "ServerHello selected unexpected group");
         assert_eq!(share_len, 1120, "RFC 10024 server key share must be 1120 bytes");
         assert_eq!(ext.len(), 4 + share_len, "invalid ServerHello key_share length");
-
-        // RFC 10024 encodes the server share as the 1,088-byte ML-KEM-768
-        // ciphertext followed by a 32-byte X25519 ephemeral public share.
-        // The ciphertext is checked as an opaque, correctly bounded component;
-        // this does not independently validate its cryptographic contents.
         let server_share = &ext[4..];
         let mlkem_ciphertext = &server_share[..1088];
         let x25519_ephemeral_share = &server_share[1088..1120];
         assert_eq!(mlkem_ciphertext.len(), 1088);
         assert_eq!(x25519_ephemeral_share.len(), 32);
-
     }
 
     #[test]
@@ -260,47 +238,26 @@ mod tests {
         let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])
             .expect("generate test certificate");
         let certificate: CertificateDer<'static> = certified.cert.der().clone();
-        let private_key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
-            certified.key_pair.serialize_der(),
-        ));
-
+        let private_key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(certified.key_pair.serialize_der()));
         let mut roots = RootCertStore::empty();
         roots.add(certificate.clone()).expect("trust test certificate");
-
         let provider = hybrid_provider();
         let client_config = ClientConfig::builder_with_provider(provider.clone())
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .expect("TLS 1.3 client versions")
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-
+            .with_protocol_versions(&[&rustls::version::TLS13]).expect("TLS 1.3 client versions")
+            .with_root_certificates(roots).with_no_client_auth();
         let server_config = ServerConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .expect("TLS 1.3 server versions")
-            .with_no_client_auth()
-            .with_single_cert(vec![certificate], private_key)
+            .with_protocol_versions(&[&rustls::version::TLS13]).expect("TLS 1.3 server versions")
+            .with_no_client_auth().with_single_cert(vec![certificate], private_key)
             .expect("configure test server certificate");
-
-        // Bind a fixed destination address when the HAProxy CI job requests it.
-        let backend_bind = env::var("AEGIS_HAPROXY_BACKEND_ADDR")
-            .unwrap_or_else(|_| "127.0.0.1:0".to_owned());
+        let backend_bind = env::var("AEGIS_HAPROXY_BACKEND_ADDR").unwrap_or_else(|_| "127.0.0.1:0".to_owned());
         let server_listener = TcpListener::bind(&backend_bind).expect("bind TLS server");
         let server_address = server_listener.local_addr().expect("server address");
         let server = thread::spawn(move || {
             let (mut stream, _) = server_listener.accept().expect("TLS server accept");
-            let mut connection = ServerConnection::new(Arc::new(server_config))
-                .expect("create TLS server connection");
+            let mut connection = ServerConnection::new(Arc::new(server_config)).expect("create TLS server connection");
             finish_server_handshake(&mut connection, &mut stream);
-            format!(
-                "{:?}",
-                connection
-                    .negotiated_key_exchange_group()
-                    .expect("server negotiated key exchange")
-                    .name()
-            )
+            format!("{:?}", connection.negotiated_key_exchange_group().expect("server negotiated key exchange").name())
         });
-
-        // In HAProxy mode, the client connects only to the intermediary.
         let haproxy_frontend = env::var("AEGIS_HAPROXY_FRONTEND_ADDR").ok();
         let (client_address, proxy_handle) = if let Some(address) = haproxy_frontend {
             (address.parse().expect("valid HAProxy frontend address"), None)
@@ -309,27 +266,14 @@ mod tests {
             let proxy_address = proxy_listener.local_addr().expect("proxy address");
             (proxy_address, Some(proxy(proxy_listener, server_address)))
         };
-
-        let mut client_stream = TcpStream::connect(client_address)
-            .expect("connect to configured TLS pass-through intermediary");
+        let mut client_stream = TcpStream::connect(client_address).expect("connect to configured TLS pass-through intermediary");
         let server_name = ServerName::try_from("localhost".to_owned()).expect("server name");
-        let mut client_connection = ClientConnection::new(Arc::new(client_config), server_name)
-            .expect("create TLS client connection");
+        let mut client_connection = ClientConnection::new(Arc::new(client_config), server_name).expect("create TLS client connection");
         finish_client_handshake(&mut client_connection, &mut client_stream);
-
-        let client_group = format!(
-            "{:?}",
-            client_connection
-                .negotiated_key_exchange_group()
-                .expect("client negotiated key exchange")
-                .name()
-        );
+        let client_group = format!("{:?}", client_connection.negotiated_key_exchange_group().expect("client negotiated key exchange").name());
         let server_group = server.join().expect("join TLS server");
         drop(client_stream);
-        if let Some(proxy) = proxy_handle {
-            proxy.join().expect("join opaque proxy");
-        }
-
+        if let Some(proxy) = proxy_handle { proxy.join().expect("join opaque proxy"); }
         assert_eq!(client_group, "X25519MLKEM768");
         assert_eq!(server_group, "X25519MLKEM768");
     }
@@ -337,124 +281,55 @@ mod tests {
     #[test]
     fn openssl_client_interoperates_with_rustls_hybrid_server() {
         let openssl = env::var("OPENSSL_BIN").unwrap_or_else(|_| "openssl".to_owned());
-        let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])
-            .expect("generate test certificate");
+        let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).expect("generate test certificate");
         let certificate: CertificateDer<'static> = certified.cert.der().clone();
-
         let stem = format!("aegis-pq-openssl-interop-{}", std::process::id());
         let cert_path = env::temp_dir().join(format!("{stem}.pem"));
         let key_path = env::temp_dir().join(format!("{stem}-key.pem"));
         fs::write(&cert_path, certified.cert.pem()).expect("write test certificate PEM");
-        fs::write(&key_path, certified.key_pair.serialize_pem())
-            .expect("write test private key PEM");
-
+        fs::write(&key_path, certified.key_pair.serialize_pem()).expect("write test private key PEM");
         let provider = hybrid_provider();
         let server_config = ServerConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .expect("TLS 1.3 server versions")
+            .with_protocol_versions(&[&rustls::version::TLS13]).expect("TLS 1.3 server versions")
             .with_no_client_auth()
-            .with_single_cert(
-                vec![certificate],
-                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
-                    certified.key_pair.serialize_der(),
-                )),
-            )
+            .with_single_cert(vec![certificate], PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(certified.key_pair.serialize_der())))
             .expect("configure test server certificate");
-
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind Rustls server");
         let address = listener.local_addr().expect("Rustls server address");
         let server = thread::spawn(move || {
             let (stream, _) = listener.accept().expect("Rustls server accept");
             let read_bytes = Arc::new(Mutex::new(Vec::new()));
             let written_bytes = Arc::new(Mutex::new(Vec::new()));
-            let mut recording = RecordingStream {
-                stream,
-                read_bytes: Arc::clone(&read_bytes),
-                written_bytes: Arc::clone(&written_bytes),
-            };
-            let mut connection = ServerConnection::new(Arc::new(server_config))
-                .expect("create Rustls server connection");
+            let mut recording = RecordingStream { stream, read_bytes: Arc::clone(&read_bytes), written_bytes: Arc::clone(&written_bytes) };
+            let mut connection = ServerConnection::new(Arc::new(server_config)).expect("create Rustls server connection");
             finish_server_handshake(&mut connection, &mut recording);
-            // OpenSSL s_client treats an abrupt TCP close as an error even after a
-            // successful TLS 1.3 handshake. Send the protocol-level close_notify
-            // so this interoperability test also has a clean TLS shutdown.
             connection.send_close_notify();
-            while connection.wants_write() {
-                connection
-                    .write_tls(&mut recording)
-                    .expect("write TLS close_notify to OpenSSL client");
-            }
-            (
-                format!(
-                    "{:?}",
-                    connection
-                        .negotiated_key_exchange_group()
-                        .expect("Rustls server negotiated key exchange")
-                        .name()
-                ),
-                read_bytes.lock().expect("read capture lock").clone(),
-                written_bytes.lock().expect("write capture lock").clone(),
-            )
+            while connection.wants_write() { connection.write_tls(&mut recording).expect("write TLS close_notify to OpenSSL client"); }
+            (format!("{:?}", connection.negotiated_key_exchange_group().expect("Rustls server negotiated key exchange").name()),
+             read_bytes.lock().expect("read capture lock").clone(),
+             written_bytes.lock().expect("write capture lock").clone())
         });
-
-        let output = Command::new(&openssl)
-            .args([
-                "s_client",
-                "-connect",
-                &address.to_string(),
-                "-servername",
-                "localhost",
-                "-tls1_3",
-                "-groups",
-                "X25519MLKEM768",
-                "-brief",
-                "-CAfile",
-                cert_path.to_str().expect("certificate path UTF-8"),
-            ])
-            .stdin(Stdio::null())
-            .output()
-            .expect("run OpenSSL s_client; install OpenSSL 3.5.9 or set OPENSSL_BIN");
-
+        let output = Command::new(&openssl).args([
+            "s_client", "-connect", &address.to_string(), "-servername", "localhost",
+            "-tls1_3", "-groups", "X25519MLKEM768", "-brief", "-CAfile", cert_path.to_str().expect("certificate path UTF-8")
+        ]).stdin(Stdio::null()).output().expect("run OpenSSL s_client; install OpenSSL 3.5.9 or set OPENSSL_BIN");
         let (server_group, client_wire, server_wire) = server.join().expect("join Rustls server");
         assert_client_key_share(&client_wire);
         assert_server_key_share(&server_wire);
-        let transcript = format!(
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-
+        let transcript = format!("{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
         let _ = fs::remove_file(&cert_path);
         let _ = fs::remove_file(&key_path);
-
-        assert!(
-            output.status.success(),
-            "OpenSSL s_client failed (status {:?}):\n{transcript}",
-            output.status.code()
-        );
-        assert!(
-            transcript.contains("Negotiated TLS1.3 group: X25519MLKEM768"),
-            "OpenSSL did not report the required negotiated hybrid group:\n{transcript}"
-        );
+        assert!(output.status.success(), "OpenSSL s_client failed (status {:?}):\n{transcript}", output.status.code());
+        assert!(transcript.contains("Negotiated TLS1.3 group: X25519MLKEM768"), "OpenSSL did not report the required negotiated hybrid group:\n{transcript}");
         assert_eq!(server_group, "X25519MLKEM768");
     }
-
 }
 
-
-// Test-only application-layer authorization/idempotency contract model.
 #[cfg(test)]
 mod app_security;
-
-// Test-only DER-level X.509 SAN parsing boundary; does not validate TLS peers.
 #[cfg(test)]
 mod certificate_identity;
-
-
-// Test-only agent registry and tool authorization contract.
 #[cfg(test)]
 mod agent_registry;
-
-// Real-handshake acceptance tests for the experimental mandatory-mTLS boundary.
 #[cfg(test)]
 mod real_mtls_acceptance_tests;
