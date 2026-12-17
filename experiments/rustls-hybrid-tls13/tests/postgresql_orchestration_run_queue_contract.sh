@@ -60,7 +60,7 @@ WITH candidate AS MATERIALIZED (
 ), claimed AS (
  UPDATE aegis_authority.orchestration_run_requests r
  SET status='leased',lease_owner=session_user,
-     lease_expires_at=clock_timestamp()+interval '30 seconds',
+     lease_expires_at=clock_timestamp()+interval '10 minutes',
      fencing_token=r.fencing_token+1
  FROM candidate c
  WHERE r.tenant_id=c.tenant_id AND r.run_id=c.run_id
