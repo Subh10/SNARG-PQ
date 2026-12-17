@@ -4,6 +4,7 @@
 //! module never persists raw DEKs or provider credentials.
 use aes_gcm::{Aes256Gcm, Nonce, aead::{Aead, KeyInit, Payload}};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EvidenceAad {
@@ -63,7 +64,7 @@ pub fn encrypt_evidence(
 ) -> Result<EncryptedEvidence, String> {
     if plaintext.len() > 262_144 { return Err("evidence plaintext exceeds 256 KiB".into()); }
     let aad_bytes = aad.encode()?;
-    let mut dek = [0u8; 32];
+    let mut dek = Zeroizing::new([0u8; 32]);
     getrandom::getrandom(&mut dek).map_err(|_| "cryptographic random generation failed")?;
     let mut nonce = [0u8; 12];
     getrandom::getrandom(&mut nonce).map_err(|_| "cryptographic nonce generation failed")?;
@@ -71,7 +72,9 @@ pub fn encrypt_evidence(
     let ciphertext = cipher.encrypt(Nonce::from_slice(&nonce), Payload { msg: plaintext, aad: &aad_bytes })
         .map_err(|_| "evidence encryption failed")?;
     let wrapped_dek = provider.wrap_dek(aad, &dek)?;
-    dek.fill(0);
+    if wrapped_dek.is_empty() || wrapped_dek.len() > 8192 {
+        return Err("KMS-wrapped evidence DEK is empty or exceeds 8 KiB".into());
+    }
     Ok(EncryptedEvidence { algorithm: "AES-256-GCM+KMS-WRAP-v1", nonce, ciphertext, wrapped_dek,
         key_id: aad.key_id, key_version: aad.key_version })
 }
@@ -86,12 +89,11 @@ pub fn decrypt_evidence(
         return Err("evidence encryption key metadata mismatch".into());
     }
     let aad_bytes = aad.encode()?;
-    let mut dek = provider.unwrap_dek(aad, &encrypted.wrapped_dek)?;
+    let mut dek = Zeroizing::new(provider.unwrap_dek(aad, &encrypted.wrapped_dek)?);
     let cipher = Aes256Gcm::new_from_slice(&dek).map_err(|_| "invalid AES-256 key")?;
     let result = cipher.decrypt(Nonce::from_slice(&encrypted.nonce),
         Payload { msg: &encrypted.ciphertext, aad: &aad_bytes })
         .map_err(|_| "evidence authentication failed");
-    dek.fill(0);
     result.map_err(str::to_string)
 }
 
