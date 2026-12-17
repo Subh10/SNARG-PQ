@@ -22,8 +22,8 @@ struct TransitData {
     plaintext: Option<String>,
 }
 
-/// Synchronous OpenBao Transit client. Use a narrowly scoped token with only
-/// update access to the configured encrypt/decrypt endpoints.
+/// Synchronous OpenBao Transit client scoped to one tenant and one Transit key.
+/// Use a narrowly scoped token with only update access to encrypt/decrypt.
 pub struct OpenBaoTransitDekProvider {
     client: Client,
     base_url: Url,
@@ -42,10 +42,13 @@ impl OpenBaoTransitDekProvider {
         token: String,
         timeout: Duration,
     ) -> Result<Self, String> {
-        if token.trim().is_empty() || token.contains(['\\r', '\\n']) {
+        if token.trim().is_empty() || token.bytes().any(|b| b == 0x0d || b == 0x0a) {
             return Err("OpenBao token is empty or contains invalid header characters".into());
         }
-        if expected_tenant_id.trim().is_empty() { return Err(\"OpenBao provider requires an explicit tenant identity\".into()); }\n        validate_path_segment(transit_mount)?;
+        if expected_tenant_id.trim().is_empty() {
+            return Err("OpenBao provider requires an explicit tenant identity".into());
+        }
+        validate_path_segment(transit_mount)?;
         validate_path_segment(key_name)?;
         if timeout.is_zero() || timeout > Duration::from_secs(30) {
             return Err("OpenBao request timeout must be between 1ms and 30s".into());
@@ -80,18 +83,19 @@ impl OpenBaoTransitDekProvider {
         })
     }
 
-    fn endpoint(&self, operation: &str) -> Result<Url, String> {
+    fn endpoint(&self, operation: &str) -> Url {
         let mut url = self.base_url.clone();
         let prefix = url.path().trim_end_matches('/');
         url.set_path(&format!("{prefix}/v1/{}/{}/{}", self.transit_mount, operation, self.key_name));
-        Ok(url)
+        url
     }
 
     fn post_transit(&self, operation: &str, body: serde_json::Value) -> Result<TransitResponse, String> {
-        let url = self.endpoint(operation)?;
         let token = HeaderValue::from_str(self.token.as_str())
             .map_err(|_| "invalid OpenBao token header")?;
-        let response = self.client.post(url)
+        let mut token = token;
+        token.set_sensitive(true);
+        let response = self.client.post(self.endpoint(operation))
             .header("X-Vault-Token", token)
             .json(&body)
             .send()
@@ -103,13 +107,18 @@ impl OpenBaoTransitDekProvider {
         response.json::<TransitResponse>()
             .map_err(|_| "OpenBao Transit returned an invalid response")
     }
+
+    fn validate_aad(&self, aad: &EvidenceAad) -> Result<(), String> {
+        if aad.tenant_id != self.expected_tenant_id || aad.key_id.is_nil() || aad.key_version == 0 {
+            return Err("OpenBao key identity or tenant binding is invalid".into());
+        }
+        Ok(())
+    }
 }
 
 impl EvidenceDekProvider for OpenBaoTransitDekProvider {
     fn wrap_dek(&self, aad: &EvidenceAad, plaintext_dek: &[u8; 32]) -> Result<Vec<u8>, String> {
-        if aad.tenant_id != self.expected_tenant_id || aad.key_id.is_nil() || aad.key_version == 0 {
-            return Err("OpenBao key identity is invalid".into());
-        }
+        self.validate_aad(aad)?;
         let associated_data = BASE64.encode(aad.encode()?);
         let plaintext = BASE64.encode(plaintext_dek);
         let response = self.post_transit(
@@ -117,20 +126,18 @@ impl EvidenceDekProvider for OpenBaoTransitDekProvider {
             serde_json::json!({ "plaintext": plaintext, "associated_data": associated_data }),
         )?;
         let ciphertext = response.data.ciphertext.ok_or("OpenBao encrypt response omitted ciphertext")?;
-        if ciphertext.len() > 8192 || !ciphertext.starts_with("vault:v") {
-            return Err("OpenBao returned an invalid or oversized Transit ciphertext".into());
+        if ciphertext.len() > 8192 || transit_version(&ciphertext) != Some(aad.key_version) {
+            return Err("OpenBao returned a Transit ciphertext with an unexpected key version".into());
         }
         Ok(ciphertext.into_bytes())
     }
 
     fn unwrap_dek(&self, aad: &EvidenceAad, wrapped_dek: &[u8]) -> Result<[u8; 32], String> {
-        if aad.key_id.is_nil() || aad.key_version == 0 {
-            return Err("OpenBao key identity is invalid".into());
-        }
+        self.validate_aad(aad)?;
         let ciphertext = std::str::from_utf8(wrapped_dek)
             .map_err(|_| "OpenBao wrapped DEK is not valid UTF-8")?;
-        if ciphertext.len() > 8192 || !ciphertext.starts_with("vault:v") {
-            return Err("OpenBao wrapped DEK has an invalid format".into());
+        if ciphertext.len() > 8192 || transit_version(ciphertext) != Some(aad.key_version) {
+            return Err("OpenBao wrapped DEK has an invalid format or key version".into());
         }
         let associated_data = BASE64.encode(aad.encode()?);
         let response = self.post_transit(
@@ -151,7 +158,12 @@ impl EvidenceDekProvider for OpenBaoTransitDekProvider {
     }
 }
 
-fn transit_version(ciphertext: &str) -> Option<u32> {\n    let version = ciphertext.strip_prefix(\"vault:v\")?.split_once(':')?.0;\n    version.parse().ok()\n}\n\nfn validate_path_segment(value: &str) -> Result<(), String> {
+fn transit_version(ciphertext: &str) -> Option<u32> {
+    let version = ciphertext.strip_prefix("vault:v")?.split_once(':')?.0;
+    version.parse().ok()
+}
+
+fn validate_path_segment(value: &str) -> Result<(), String> {
     if value.is_empty() || value.len() > 128
         || !value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
         return Err("OpenBao mount and key names must be simple path segments".into());
@@ -174,11 +186,11 @@ mod tests {
     #[test]
     fn rejects_non_tls_remote_endpoints_and_url_credentials() {
         assert!(OpenBaoTransitDekProvider::new(
-            "http://openbao.internal:8200", "transit", "tenant_a", "token".into(),
+            "http://openbao.internal:8200", "transit", "tenant_a", "tenant-a", "token".into(),
             Duration::from_secs(2)
         ).is_err());
         assert!(OpenBaoTransitDekProvider::new(
-            "https://user:pass@openbao.internal:8200", "transit", "tenant_a", "token".into(),
+            "https://user:pass@openbao.internal:8200", "transit", "tenant_a", "tenant-a", "token".into(),
             Duration::from_secs(2)
         ).is_err());
     }
@@ -186,9 +198,16 @@ mod tests {
     #[test]
     fn accepts_loopback_http_only_for_local_development() {
         assert!(OpenBaoTransitDekProvider::new(
-            "http://127.0.0.1:8200", "transit", "tenant_a", "token".into(),
+            "http://127.0.0.1:8200", "transit", "tenant_a", "tenant-a", "token".into(),
             Duration::from_secs(2)
         ).is_ok());
+    }
+
+    #[test]
+    fn parses_only_openbao_versioned_ciphertext() {
+        assert_eq!(transit_version("vault:v3:abc"), Some(3));
+        assert_eq!(transit_version("vault:v0:abc"), Some(0));
+        assert_eq!(transit_version("not-vault:v1:abc"), None);
     }
 
     #[test]
@@ -196,7 +215,7 @@ mod tests {
         assert!(validate_path_segment("../transit").is_err());
         assert!(validate_path_segment("tenant/a").is_err());
         assert!(OpenBaoTransitDekProvider::new(
-            "https://openbao.internal:8200", "transit", "tenant_a", "token".into(),
+            "https://openbao.internal:8200", "transit", "tenant_a", "tenant-a", "token".into(),
             Duration::from_secs(60)
         ).is_err());
     }
