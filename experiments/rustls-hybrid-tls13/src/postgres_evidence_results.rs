@@ -113,11 +113,46 @@ impl TrustedPostgresEvidenceResults {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::read_only_evidence_worker::SanitizedEvidence;
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+    use std::{env, str::FromStr};
+
     #[test]
     fn rejects_empty_identity_and_invalid_page_sizes() {
         let pool = PgPool::connect_lazy("postgres://unused:unused@localhost/unused").unwrap();
         assert!(TrustedPostgresEvidenceResults::new(pool.clone(), " ".into(), "tenant-a".into()).is_err());
         let repo = TrustedPostgresEvidenceResults::new(pool, "worker".into(), "tenant-a".into()).unwrap();
         assert!(repo.expected_tenant_id == "tenant-a");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the live M12 PostgreSQL authorization fixture"]
+    async fn persists_and_retrieves_sanitized_evidence_for_authorized_run() {
+        let url = env::var("DATABASE_URL").expect("disposable PostgreSQL DATABASE_URL");
+        let options = PgConnectOptions::from_str(&url).unwrap()
+            .username("snarg_test_tenant_a_worker").password("snarg_test_worker_only");
+        let pool = PgPoolOptions::new().max_connections(1).connect_with(options).await.unwrap();
+        let repo = TrustedPostgresEvidenceResults::new(
+            pool, "snarg_test_tenant_a_worker".into(), "tenant-a".into()
+        ).unwrap();
+        let binding = EvidenceResultBinding {
+            result_id: Uuid::parse_str("00000000-0000-4000-8000-000000000a21").unwrap(),
+            intent_id: Uuid::parse_str("00000000-0000-4000-8000-000000000902").unwrap(),
+            run_id: Uuid::parse_str("00000000-0000-4000-8000-000000000701").unwrap(),
+            grant_id: Uuid::parse_str("00000000-0000-4000-8000-000000000901").unwrap(),
+            fencing_token: 1, action_digest: [0xab; 32],
+            resource_path: "artifact:123/evidence.txt".into(),
+            idempotency_key: "tenant-a:adapter-evidence-result".into(),
+        };
+        let evidence = SanitizedEvidence {
+            content_sha256: [0xcd; 32], original_bytes: 24, redacted_bytes: 17,
+            redaction_count: 1, sanitized_text: "adapter evidence".into(),
+        };
+        repo.persist(&binding, &evidence).await.expect("persist authorized evidence receipt");
+        let rows = repo.list_for_run(binding.run_id, 10).await.expect("retrieve tenant-scoped evidence");
+        let record = rows.iter().find(|row| row.result_id == binding.result_id).expect("inserted receipt");
+        assert_eq!(record.sanitized_payload, evidence.sanitized_text);
+        assert_eq!(record.source_sha256, vec![0xcd; 32]);
+        assert_eq!(record.sanitized_bytes, evidence.redacted_bytes as i32);
     }
 }
