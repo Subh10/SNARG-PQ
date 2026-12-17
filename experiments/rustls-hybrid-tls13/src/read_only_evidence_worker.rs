@@ -142,6 +142,18 @@ mod tests {
     }
 
     #[test]
+    fn redacts_mixed_case_credentials_and_preserves_safe_prefix_and_newlines() {
+        let input = b"status=ok APIKEY=legacy-secret\nToken=second-secret\npassword=third-secret\n";
+        let result = sanitize_evidence(input, &EvidenceReadPolicy::default()).unwrap();
+        assert_eq!(result.redaction_count, 3);
+        assert!(result.sanitized_text.starts_with("status=ok APIKEY=[REDACTED]\n"));
+        assert!(result.sanitized_text.ends_with("\n"));
+        for secret in ["legacy-secret", "second-secret", "third-secret"] {
+            assert!(!result.sanitized_text.contains(secret));
+        }
+    }
+
+    #[test]
     fn enforces_input_and_output_limits_and_rejects_invalid_utf8() {
         let policy = EvidenceReadPolicy { max_input_bytes: 3, max_output_bytes: 3 };
         assert!(sanitize_evidence(b"four", &policy).is_err());
