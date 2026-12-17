@@ -2,7 +2,7 @@
 
 **Unified cryptographic intelligence, security governance, and security automation for sovereign institutions and large enterprises.**
 
-SNARG-PQ is an evolving platform for cryptographic discovery, post-quantum readiness, security governance, and approval-controlled automation. Its usable entry points today are a Rust cryptographic dependency inventory GitHub Action and an early-preview, read-only Rust Discover CLI. Additional platform capabilities are being built in staged increments; this repository is not yet a complete enterprise SaaS or production cryptographic service.
+SNARG-PQ is an evolving platform for cryptographic discovery, post-quantum readiness, security governance, and approval-controlled security automation. The current usable entry points are a Rust cryptographic dependency inventory GitHub Action and an early-preview, read-only Rust Discover CLI. Additional platform capabilities are being built in staged increments; this repository is not yet a complete enterprise SaaS or production cryptographic service.
 
 ## Current implementation status
 
@@ -26,7 +26,9 @@ The authoritative, machine-readable status registry is [docs/implementation-stat
 | SaaS dashboard/API | **Not implemented** | No generally available hosted dashboard or product API. |
 | Multi-tenant architecture | **Not implemented** | Do not treat experimental tenant-isolation work or unmerged development branches as a supported multi-tenant SaaS. |
 
-## Available today: GitHub Action — Rust cryptographic dependency inventory
+## Available today: SNARG-PQ Cryptographic Discovery Action
+
+The GitHub Action is the currently implemented CI entry point into the broader SNARG-PQ platform. **Its shipped scope today is Rust cryptographic dependency inventory**—it does not yet deliver the full cryptographic asset graph, AI analysis, enterprise governance, or security orchestration roadmap.
 
 ```yaml
 name: SNARG-PQ inventory
@@ -43,7 +45,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Inventory cryptographic dependencies
         id: snarg-pq
-        uses: Subh10/SNARG-PQ@v0.1.0
+        uses: Subh10/SNARG-PQ@v0.1.1
         with:
           path: .
           fail-on-classical: "false"
@@ -77,7 +79,7 @@ ML-DSA and SLH-DSA algorithm integrations are not implemented. Their appearance 
 
 ## Product direction
 
-The long-term objective is a unified platform combining cryptographic posture intelligence, asset governance, and approval-controlled security automation. AI-assisted analysis, broader asset graph coverage, CBOM/SARIF, hosted APIs, SaaS dashboards, and multi-tenant SaaS remain future work or partial foundations as identified in the status registry.
+The long-term objective is a unified platform with the combined strategic utility of SandboxAQ, Corma, and Torq, designed for sovereign institutions and large enterprises. Its intended scope includes cryptographic posture intelligence, asset governance, and approval-controlled security automation. AI-assisted analysis, broader asset graph coverage, CBOM/SARIF, hosted APIs, SaaS dashboards, and multi-tenant SaaS remain future work or partial foundations as identified in the status registry.
 
 ## Development
 
