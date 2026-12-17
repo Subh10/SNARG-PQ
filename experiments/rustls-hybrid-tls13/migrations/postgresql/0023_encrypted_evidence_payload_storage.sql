@@ -160,4 +160,10 @@ COMMENT ON COLUMN aegis_authority.orchestration_evidence_results.payload_storage
  'legacy_plaintext marks immutable historical M12 rows; new rows must use envelope_v1.';
 COMMENT ON COLUMN aegis_authority.orchestration_evidence_results.ciphertext IS
  'AES-256-GCM ciphertext only; authentication tag is appended by the AEAD implementation.';
+
+-- M12 granted INSERT at column scope. Explicitly extend only the encrypted
+-- envelope columns; plaintext writes remain trigger-rejected after cutover.
+GRANT INSERT (payload_storage,ciphertext,ciphertext_sha256,nonce,wrapped_dek,
+              encryption_key_id,encryption_key_version)
+ ON aegis_authority.orchestration_evidence_results TO snarg_tenant_runtime;
 COMMIT;
