@@ -27,7 +27,7 @@ SQL
 # Policy, hold, and assessment records are created as tenant A's authenticated LOGIN.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
-SET ROLE snarg_tenant_runtime;
+SET ROLE snarg_evidence_retention_authority;
 INSERT INTO aegis_authority.evidence_retention_policies
  (tenant_id,policy_id,policy_version,retention_days,effective_at)
 VALUES ('tenant-a','00000000-0000-4000-8000-000000000b01',1,1,clock_timestamp()-interval '2 days');
@@ -46,7 +46,7 @@ SQL
 # An assessment that ignores an active legal hold must be rejected.
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
-SET ROLE snarg_tenant_runtime;
+SET ROLE snarg_evidence_retention_authority;
 INSERT INTO aegis_authority.evidence_retention_assessments
  (tenant_id,assessment_id,result_id,policy_id,policy_version,outcome)
 VALUES ('tenant-a','00000000-0000-4000-8000-000000000b04',
@@ -57,7 +57,7 @@ then echo "ERROR: active legal hold was ignored" >&2; exit 1; fi
 # Release requires the dedicated authority; the released record remains immutable.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
-SET ROLE snarg_tenant_runtime;
+SET ROLE snarg_evidence_retention_authority;
 INSERT INTO aegis_authority.evidence_legal_hold_releases
  (tenant_id,release_id,hold_id,release_reason)
 VALUES ('tenant-a','00000000-0000-4000-8000-000000000b05',
