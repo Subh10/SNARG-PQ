@@ -165,7 +165,7 @@ mod tests {
         }
         assert_eq!(record.source_sha256, evidence.content_sha256.to_vec());
         assert_eq!(record.original_bytes, evidence.original_bytes as i32);
-        assert_eq!(record.redaction_count, 2);
+        assert_eq!(record.redaction_count, 5);
         assert_eq!(record.sanitized_bytes, evidence.redacted_bytes as i32);
     }
 }
