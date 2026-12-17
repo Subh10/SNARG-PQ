@@ -77,7 +77,9 @@ impl OpenBaoAppRoleAuth {
     pub fn login(&self) -> Result<OpenBaoTokenLease, String> {
         let body = serde_json::json!({ "role_id": self.role_id.as_str(), "secret_id": self.secret_id.as_str() });
         let response = self.post("/v1/auth/approle/login", body, None)?;
-        lease_from_auth(response)
+        let envelope = response.json::<AuthEnvelope>()
+            .map_err(|_| "OpenBao authentication response was invalid")?;
+        lease_from_auth(envelope)
     }
 
     /// Renew the current token. A non-renewable or expired token must be
@@ -87,7 +89,9 @@ impl OpenBaoAppRoleAuth {
             return Err("OpenBao token is not renewable or has expired; perform a fresh login".into());
         }
         let response = self.post("/v1/auth/token/renew-self", serde_json::json!({}), Some(lease.token()))?;
-        lease_from_auth(response)
+        let envelope = response.json::<AuthEnvelope>()
+            .map_err(|_| "OpenBao token renewal response was invalid")?;
+        lease_from_auth(envelope)
     }
 
     /// Revoke the current token at shutdown or when the workload is retired.
@@ -96,7 +100,7 @@ impl OpenBaoAppRoleAuth {
         Ok(())
     }
 
-    fn post(&self, path: &str, body: serde_json::Value, token: Option<&str>) -> Result<AuthEnvelope, String> {
+    fn post(&self, path: &str, body: serde_json::Value, token: Option<&str>) -> Result<reqwest::blocking::Response, String> {
         let mut url = self.base_url.clone();
         url.set_path(&format!("{}{path}", url.path().trim_end_matches('/')));
         let mut request = self.client.post(url).json(&body);
@@ -108,7 +112,7 @@ impl OpenBaoAppRoleAuth {
         let response = request.send().map_err(|_| "OpenBao authentication request failed")?;
         let status = response.status();
         if !status.is_success() { return Err(format!("OpenBao authentication returned HTTP {}", status.as_u16())); }
-        response.json::<AuthEnvelope>().map_err(|_| "OpenBao authentication response was invalid".into())
+        Ok(response)
     }
 }
 
