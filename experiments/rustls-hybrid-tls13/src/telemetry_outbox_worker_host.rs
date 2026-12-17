@@ -5,9 +5,8 @@ use tokio::{sync::watch, task::JoinSet, time::MissedTickBehavior};
 
 use crate::telemetry_outbox_dispatch::TelemetryOutboxRepository;
 
-use super::telemetry_outbox_worker::{
-    dispatch_once, DispatchError, DispatchOutcome, TelemetrySink,
-};
+use super::telemetry_outbox_worker::{dispatch_once, DispatchError, DispatchOutcome, TelemetrySink};
+use super::telemetry_outbox_worker_metrics::WorkerMetrics;
 
 #[derive(Clone, Debug)]
 pub struct WorkerConfig {
@@ -46,7 +45,23 @@ pub async fn run_worker<S: TelemetrySink + 'static>(
     sink: Arc<S>,
     worker_id_prefix: &str,
     config: WorkerConfig,
+    shutdown: watch::Receiver<bool>,
+) -> Result<(), WorkerError> {
+    run_worker_with_metrics(
+        repository, sink, worker_id_prefix, config, shutdown,
+        Arc::new(WorkerMetrics::default()),
+    ).await
+}
+
+/// Runs the managed worker and updates the supplied metrics object. The
+/// metrics object is shared with the host adapter for health/readiness checks.
+pub async fn run_worker_with_metrics<S: TelemetrySink + 'static>(
+    repository: TelemetryOutboxRepository,
+    sink: Arc<S>,
+    worker_id_prefix: &str,
+    config: WorkerConfig,
     mut shutdown: watch::Receiver<bool>,
+    metrics: Arc<WorkerMetrics>,
 ) -> Result<(), WorkerError> {
     if config.concurrency == 0
         || config.concurrency > 64
@@ -71,8 +86,10 @@ pub async fn run_worker<S: TelemetrySink + 'static>(
         let poll_interval = config.poll_interval;
         let lease_duration = config.lease_duration;
         let max_attempts = config.max_attempts;
+        let worker_metrics = Arc::clone(&metrics);
 
         tasks.spawn(async move {
+            worker_metrics.worker_started();
             let mut ticker = tokio::time::interval(poll_interval);
             ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
             loop {
@@ -85,19 +102,29 @@ pub async fn run_worker<S: TelemetrySink + 'static>(
                     _ = ticker.tick() => {
                         // Each loop awaits its own dispatch before polling
                         // again; no loop can accumulate unbounded queued work.
-                        let _outcome: DispatchOutcome = dispatch_once(
+                        match dispatch_once(
                             &repository,
                             sink.as_ref(),
                             &worker_id,
                             lease_duration,
                             max_attempts,
-                        ).await?;
+                        ).await {
+                            Ok(outcome) => worker_metrics.record_dispatch(&outcome),
+                            Err(error) => {
+                                worker_metrics.record_dispatch_error();
+                                worker_metrics.worker_stopped();
+                                return Err(error);
+                            }
+                        }
                     }
                 }
             }
+            worker_metrics.worker_stopped();
             Ok::<(), DispatchError>(())
         });
     }
+
+    metrics.mark_ready();
 
     // The caller owns the sender and decides when to initiate shutdown.
     // A dropped sender is treated exactly like an explicit shutdown signal.
@@ -108,6 +135,7 @@ pub async fn run_worker<S: TelemetrySink + 'static>(
                     // An explicit true value or a dropped sender both initiate
                     // shutdown. A spurious notification with false continues.
                     if changed.is_err() || *shutdown.borrow() {
+                        metrics.mark_stopping();
                         break;
                     }
                 }
@@ -117,17 +145,20 @@ pub async fn run_worker<S: TelemetrySink + 'static>(
                             // Worker loops only return normally after shutdown.
                             if !*shutdown.borrow() {
                                 tasks.abort_all();
+                                metrics.mark_failed();
                                 return Err(WorkerError::WorkerExitedUnexpectedly);
                             }
                         }
                         Some(Ok(Err(error))) => {
                             tasks.abort_all();
                             while tasks.join_next().await.is_some() {}
+                            metrics.mark_failed();
                             return Err(WorkerError::Dispatch(error));
                         }
                         Some(Err(error)) => {
                             tasks.abort_all();
                             while tasks.join_next().await.is_some() {}
+                            metrics.mark_failed();
                             return Err(WorkerError::Task(error));
                         }
                         None => return Ok(()),
@@ -137,6 +168,7 @@ pub async fn run_worker<S: TelemetrySink + 'static>(
         }
     }
 
+    metrics.mark_stopping();
     let drain = async {
         while let Some(result) = tasks.join_next().await {
             match result {
@@ -155,7 +187,11 @@ pub async fn run_worker<S: TelemetrySink + 'static>(
     };
 
     match tokio::time::timeout(config.shutdown_grace, drain).await {
-        Ok(result) => result,
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => {
+            metrics.mark_failed();
+            Err(error)
+        },
         Err(_) => {
             tasks.abort_all();
             while tasks.join_next().await.is_some() {}
