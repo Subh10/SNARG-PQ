@@ -18,7 +18,7 @@ pub struct EvidenceAad {
 }
 
 impl EvidenceAad {
-    fn encode(&self) -> Result<Vec<u8>, String> {
+    pub(crate) fn encode(&self) -> Result<Vec<u8>, String> {
         if self.tenant_id.is_empty() || self.resource_path.is_empty() || self.key_version == 0 {
             return Err("evidence encryption context is incomplete".into());
         }
