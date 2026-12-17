@@ -157,4 +157,74 @@ if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  exit 1
 fi
 
+
+# Create a fresh grant and intent so the lease-expiry assertion is independent
+# of the earlier grant-revocation test.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+SET SESSION AUTHORIZATION snarg_test_connector_authority;
+INSERT INTO aegis_authority.orchestration_connector_grants
+ (tenant_id,grant_id,workflow_id,workflow_version,step_id,connector_id,
+  authorized_database_login,scope,expires_at)
+VALUES ('tenant-a','00000000-0000-4000-8000-000000000906',
+ 'workflow-a','1.0.0','step-review','local_evidence_reader',
+ 'snarg_test_tenant_a_worker',
+ '{"access":"read_only","external_side_effects":false,"resource_prefix":"artifact:123/"}',
+ clock_timestamp()+interval '1 hour');
+RESET SESSION AUTHORIZATION;
+SQL
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
+SET ROLE snarg_tenant_runtime;
+INSERT INTO aegis_authority.orchestration_dispatch_intents
+ (tenant_id,intent_id,run_id,grant_id,workflow_id,workflow_version,step_id,
+  connector_id,authorized_database_login,fencing_token,action_digest,idempotency_key)
+VALUES ('tenant-a','00000000-0000-4000-8000-000000000907',
+ '00000000-0000-4000-8000-000000000701',
+ '00000000-0000-4000-8000-000000000906',
+ 'workflow-a','1.0.0','step-review','local_evidence_reader',
+ 'snarg_test_tenant_a_worker',1,decode(repeat('ab',32),'hex'),
+ 'tenant-a:run-701:step-review:lease-expiry-test');
+RESET ROLE;
+RESET SESSION AUTHORIZATION;
+SQL
+
+# Expired worker leases must independently reject evidence receipts. Only the
+# run-queue transition trigger is bypassed while preparing this disposable fixture.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE snarg_tenant_identity_owner;
+ALTER TABLE aegis_authority.orchestration_run_requests DISABLE ROW LEVEL SECURITY;
+ALTER TABLE aegis_authority.orchestration_run_requests
+ DISABLE TRIGGER orchestration_run_request_guard;
+UPDATE aegis_authority.orchestration_run_requests
+ SET lease_expires_at=clock_timestamp()-interval '1 second'
+ WHERE tenant_id='tenant-a'
+   AND run_id='00000000-0000-4000-8000-000000000701';
+ALTER TABLE aegis_authority.orchestration_run_requests
+ ENABLE TRIGGER orchestration_run_request_guard;
+ALTER TABLE aegis_authority.orchestration_run_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE aegis_authority.orchestration_run_requests FORCE ROW LEVEL SECURITY;
+COMMIT;
+SQL
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
+SET ROLE snarg_tenant_runtime;
+INSERT INTO aegis_authority.orchestration_evidence_results
+ (tenant_id,result_id,intent_id,run_id,grant_id,fencing_token,action_digest,
+  resource_path,source_sha256,sanitized_sha256,original_bytes,sanitized_bytes,
+  redaction_count,sanitized_payload,idempotency_key)
+VALUES ('tenant-a','00000000-0000-4000-8000-000000000a42',
+ '00000000-0000-4000-8000-000000000902',
+ '00000000-0000-4000-8000-000000000701',
+ '00000000-0000-4000-8000-000000000901',1,
+ decode(repeat('ab',32),'hex'),'artifact:123/evidence.txt',
+ decode(repeat('cd',32),'hex'),
+ public.digest(convert_to('expired lease','UTF8'),'sha256'),
+ 13,13,0,'expired lease','tenant-a:expired-lease-result');
+SQL
+then
+ echo "ERROR: evidence receipt was accepted with an expired worker lease" >&2
+ exit 1
+fi
+
 echo "Trusted read-only connector authorization and dispatch-intent contract passed."
