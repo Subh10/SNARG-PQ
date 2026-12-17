@@ -205,6 +205,7 @@ mod tests {
     static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
 
     #[tokio::test]
+    #[ignore = "requires the disposable PostgreSQL contract fixture"]
     async fn live_postgres_authorization_tracks_connector_grant_revocation() {
         let database_url = env::var("DATABASE_URL")
             .expect("DATABASE_URL must point to the disposable PostgreSQL contract database");
