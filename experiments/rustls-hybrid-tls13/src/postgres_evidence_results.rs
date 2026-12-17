@@ -73,7 +73,7 @@ impl TrustedPostgresEvidenceResults {
         Ok(tx)
     }
 
-    /// Persist sanitized output; database triggers independently revalidate all authorization bindings.
+    /// Legacy M12 plaintext writer retained for pre-cutover compatibility tests only.\n    /// Migration 0023 rejects new rows written through this method.
     pub async fn persist(&self, binding: &EvidenceResultBinding, evidence: &SanitizedEvidence) -> Result<(), sqlx::Error> {
         if binding.fencing_token <= 0 || binding.resource_path.trim().is_empty()
             || binding.idempotency_key.trim().is_empty() || evidence.original_bytes > 262_144
@@ -128,7 +128,7 @@ impl TrustedPostgresEvidenceResults {
             key_version,
         };
         let encrypted = encrypt_evidence(provider, &aad, evidence.sanitized_text.as_bytes())
-            .map_err(|e| sqlx::Error::Protocol(e))?;
+            .map_err(sqlx::Error::Protocol)?;
         let cipher_digest: [u8; 32] = sha2::Sha256::digest(&encrypted.ciphertext).into();
         let plain_digest: [u8; 32] = sha2::Sha256::digest(evidence.sanitized_text.as_bytes()).into();
         let mut tx = self.begin_verified().await?;
@@ -189,7 +189,7 @@ impl TrustedPostgresEvidenceResults {
         };
         let plaintext = decrypt_evidence(provider, &aad, &encrypted)?;
         let digest: [u8; 32] = sha2::Sha256::digest(&plaintext).into();
-        if record.sanitized_sha256.as_slice() != digest {
+        if record.sanitized_sha256.as_slice() != digest.as_slice() {
             return Err("decrypted evidence plaintext digest mismatch".into());
         }
         Ok(plaintext)
