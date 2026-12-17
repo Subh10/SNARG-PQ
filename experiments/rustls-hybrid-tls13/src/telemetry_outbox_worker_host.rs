@@ -5,7 +5,7 @@ use tokio::{sync::watch, task::JoinSet, time::MissedTickBehavior};
 
 use crate::telemetry_outbox_dispatch::TelemetryOutboxRepository;
 
-use super::telemetry_outbox_worker::{dispatch_once, DispatchError, DispatchOutcome, TelemetrySink};
+use super::telemetry_outbox_worker::{dispatch_once, DispatchError, TelemetrySink};
 use super::telemetry_outbox_worker_metrics::WorkerMetrics;
 
 #[derive(Clone, Debug)]
@@ -40,6 +40,21 @@ impl From<DispatchError> for WorkerError {
 ///
 /// This host deliberately has no autonomous-response capability. It only
 /// delivers already-authorized telemetry events to the configured sink.
+struct WorkerActivityGuard(Arc<WorkerMetrics>);
+
+impl WorkerActivityGuard {
+    fn start(metrics: Arc<WorkerMetrics>) -> Self {
+        metrics.worker_started();
+        Self(metrics)
+    }
+}
+
+impl Drop for WorkerActivityGuard {
+    fn drop(&mut self) {
+        self.0.worker_stopped();
+    }
+}
+
 pub async fn run_worker<S: TelemetrySink + 'static>(
     repository: TelemetryOutboxRepository,
     sink: Arc<S>,
@@ -89,7 +104,7 @@ pub async fn run_worker_with_metrics<S: TelemetrySink + 'static>(
         let worker_metrics = Arc::clone(&metrics);
 
         tasks.spawn(async move {
-            worker_metrics.worker_started();
+            let _activity = WorkerActivityGuard::start(worker_metrics.clone());
             let mut ticker = tokio::time::interval(poll_interval);
             ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
             loop {
@@ -112,14 +127,12 @@ pub async fn run_worker_with_metrics<S: TelemetrySink + 'static>(
                             Ok(outcome) => worker_metrics.record_dispatch(&outcome),
                             Err(error) => {
                                 worker_metrics.record_dispatch_error();
-                                worker_metrics.worker_stopped();
                                 return Err(error);
                             }
                         }
                     }
                 }
             }
-            worker_metrics.worker_stopped();
             Ok::<(), DispatchError>(())
         });
     }
