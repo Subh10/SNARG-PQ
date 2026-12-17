@@ -202,14 +202,16 @@ mod tests {
         second_binding.result_id = Uuid::parse_str("00000000-0000-4000-8000-000000000a22").unwrap();
         second_binding.idempotency_key = "tenant-a:adapter-evidence-result-second".into();
         repo.persist(&second_binding, &evidence).await.expect("persist second authorized receipt");
-        let first_page = repo.list_for_run_page(binding.run_id, None, 1).await.expect("retrieve first tenant-scoped page");
-        assert_eq!(first_page.records.len(), 1);
-        let cursor = first_page.next_cursor.expect("second receipt requires continuation cursor");
-        let second_page = repo.list_for_run_page(binding.run_id, Some(cursor), 1).await.expect("retrieve continuation page");
+        // The SQL contract has already inserted its own valid receipt for this run.
+        // Page at two rows so both adapter receipts are covered without assuming an empty fixture.
+        let first_page = repo.list_for_run_page(binding.run_id, None, 2).await.expect("retrieve first tenant-scoped page");
+        assert_eq!(first_page.records.len(), 2);
+        let cursor = first_page.next_cursor.expect("fixture has a third receipt requiring continuation");
+        let second_page = repo.list_for_run_page(binding.run_id, Some(cursor), 2).await.expect("retrieve continuation page");
         assert_eq!(second_page.records.len(), 1);
         assert_eq!(second_page.records[0].result_id, second_binding.result_id);
         assert!(second_page.next_cursor.is_none(), "last page has no continuation");
-        let record = first_page.records.iter().find(|row| row.result_id == binding.result_id).expect("first inserted receipt");
+        let record = first_page.records.iter().find(|row| row.result_id == binding.result_id).expect("first adapter receipt is on first page");
         assert_eq!(record.sanitized_payload, evidence.sanitized_text);
         assert!(!record.sanitized_payload.contains("super-secret-token"));
         assert!(!record.sanitized_payload.contains("sk-live-example"));
