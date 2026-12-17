@@ -24,6 +24,18 @@ pub struct EvidenceResultBinding {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EvidenceResultCursor {
+    pub recorded_at: chrono::DateTime<chrono::Utc>,
+    pub result_id: Uuid,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EvidenceResultPage {
+    pub records: Vec<EvidenceResultRecord>,
+    pub next_cursor: Option<EvidenceResultCursor>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EvidenceResultRecord {
     pub result_id: Uuid, pub intent_id: Uuid, pub run_id: Uuid, pub grant_id: Uuid,
     pub fencing_token: i64, pub action_digest: Vec<u8>, pub resource_path: String,
@@ -83,8 +95,15 @@ impl TrustedPostgresEvidenceResults {
         tx.commit().await
     }
 
-    /// Return a bounded page for one run; forced RLS remains authoritative.
+    /// Backwards-compatible bounded listing; prefer the cursor API for new callers.
     pub async fn list_for_run(&self, run_id: Uuid, limit: i64) -> Result<Vec<EvidenceResultRecord>, sqlx::Error> {
+        Ok(self.list_for_run_page(run_id, None, limit).await?.records)
+    }
+
+    /// Tenant-authorized keyset page ordered by the stable (recorded_at, result_id) tuple.
+    /// Forced RLS and the authenticated PostgreSQL LOGIN remain authoritative.
+    pub async fn list_for_run_page(&self, run_id: Uuid, after: Option<EvidenceResultCursor>, limit: i64)
+        -> Result<EvidenceResultPage, sqlx::Error> {
         if !(1..=100).contains(&limit) {
             return Err(sqlx::Error::Protocol("evidence result page size must be between 1 and 100".into()));
         }
@@ -94,8 +113,21 @@ impl TrustedPostgresEvidenceResults {
                     resource_path,source_sha256,sanitized_sha256,original_bytes,sanitized_bytes,
                     redaction_count,sanitized_payload,recorded_by::text AS recorded_by,recorded_at
                FROM aegis_authority.orchestration_evidence_results
-              WHERE tenant_id=$1 AND run_id=$2 ORDER BY recorded_at,result_id LIMIT $3"
-        ).bind(&self.expected_tenant_id).bind(run_id).bind(limit).fetch_all(&mut *tx).await?;
+              WHERE tenant_id=$1 AND run_id=$2
+                AND ($3::timestamptz IS NULL OR (recorded_at,result_id)>($3,$4))
+              ORDER BY recorded_at,result_id LIMIT $5"
+        ).bind(&self.expected_tenant_id).bind(run_id)
+         .bind(after.as_ref().map(|cursor| cursor.recorded_at))
+         .bind(after.as_ref().map(|cursor| cursor.result_id))
+         .bind(limit + 1).fetch_all(&mut *tx).await?;
+        let has_more = rows.len() > limit as usize;
+        let mut rows = rows;
+        if has_more { rows.truncate(limit as usize); }
+        let next_cursor = if has_more {
+            rows.last().map(|row| EvidenceResultCursor {
+                recorded_at: row.get("recorded_at"), result_id: row.get("result_id"),
+            })
+        } else { None };
         let records = rows.into_iter().map(|row| EvidenceResultRecord {
             result_id: row.get("result_id"), intent_id: row.get("intent_id"), run_id: row.get("run_id"),
             grant_id: row.get("grant_id"), fencing_token: row.get("fencing_token"),
@@ -106,7 +138,7 @@ impl TrustedPostgresEvidenceResults {
             recorded_by: row.get("recorded_by"), recorded_at: row.get("recorded_at"),
         }).collect();
         tx.commit().await?;
-        Ok(records)
+        Ok(EvidenceResultPage { records, next_cursor })
     }
 }
 
@@ -122,7 +154,10 @@ mod tests {
         let pool = PgPool::connect_lazy("postgres://unused:unused@localhost/unused").unwrap();
         assert!(TrustedPostgresEvidenceResults::new(pool.clone(), " ".into(), "tenant-a".into()).is_err());
         let repo = TrustedPostgresEvidenceResults::new(pool, "worker".into(), "tenant-a".into()).unwrap();
-        assert!(repo.expected_tenant_id == "tenant-a");
+        assert_eq!(repo.expected_tenant_id, "tenant-a");
+        let run_id = Uuid::nil();
+        assert!(repo.list_for_run_page(run_id, None, 0).await.is_err());
+        assert!(repo.list_for_run_page(run_id, None, 101).await.is_err());
     }
 
     #[tokio::test]
@@ -155,8 +190,9 @@ mod tests {
             assert!(!evidence.sanitized_text.contains(secret));
         }
         repo.persist(&binding, &evidence).await.expect("persist authorized evidence receipt");
-        let rows = repo.list_for_run(binding.run_id, 10).await.expect("retrieve tenant-scoped evidence");
-        let record = rows.iter().find(|row| row.result_id == binding.result_id).expect("inserted receipt");
+        let page = repo.list_for_run_page(binding.run_id, None, 1).await.expect("retrieve tenant-scoped page");
+        let record = page.records.iter().find(|row| row.result_id == binding.result_id).expect("inserted receipt");
+        assert!(page.next_cursor.is_none(), "single result fits in one page");
         assert_eq!(record.sanitized_payload, evidence.sanitized_text);
         assert!(!record.sanitized_payload.contains("super-secret-token"));
         assert!(!record.sanitized_payload.contains("sk-live-example"));
