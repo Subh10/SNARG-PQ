@@ -20,6 +20,7 @@ pub mod confined_evidence_reader;
 pub mod postgres_read_authorization;
 pub mod postgres_evidence_results;
 pub mod evidence_envelope_encryption;
+pub mod openbao_transit_kms;
 
 #[cfg(test)]
 mod verifier_authenticated_trust_domain_tests;
