@@ -1,11 +1,11 @@
 # Contributing
 
-Thanks for your interest in AEGIS-PQ.
+Thanks for your interest in SNARG-PQ.
 
 ## Before contributing
 
 - Read the README, architecture, threat model, and security policy.
-- Keep experimental work in `aegis-pq-research`.
+- Keep experimental work in `snarg-pq-research`.
 - Do not introduce custom cryptographic primitives or protocol designs without an approved design review.
 - Prefer maintained, independently reviewed implementations of standardized algorithms.
 
