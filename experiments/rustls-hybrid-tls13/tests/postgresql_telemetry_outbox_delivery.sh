@@ -113,7 +113,7 @@ RESET SESSION AUTHORIZATION;
 SQL
 
 # Final state assertions are made as the tenant LOGIN identity.
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 'dead_letter|pending'
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 'dead_letter|leased'
 SET SESSION AUTHORIZATION snarg_test_tenant_a;
 SET ROLE snarg_tenant_runtime;
 SELECT
