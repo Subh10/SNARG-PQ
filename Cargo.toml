@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/aegis-pq-core",
-    "crates/aegis-pq-trust",
-    "crates/aegis-pq-research",
+    "crates/snarg-pq-core",
+    "crates/snarg-pq-trust",
+    "crates/snarg-pq-research",
 ]
 
 [workspace.package]
