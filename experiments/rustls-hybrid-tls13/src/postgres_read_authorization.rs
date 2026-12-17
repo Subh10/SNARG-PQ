@@ -190,3 +190,75 @@ impl ReadAuthorization for TrustedPostgresReadAuthorization {
         })
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        confined_evidence_reader::ConfinedEvidenceReader,
+        read_only_evidence_worker::EvidenceReadPolicy,
+    };
+    use sqlx::{postgres::{PgConnectOptions, PgPoolOptions}, ConnectOptions};
+    use std::{env, fs, path::PathBuf, str::FromStr, sync::atomic::{AtomicUsize, Ordering}};
+
+    static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
+
+    #[tokio::test]
+    async fn live_postgres_authorization_tracks_connector_grant_revocation() {
+        let database_url = env::var("DATABASE_URL")
+            .expect("DATABASE_URL must point to the disposable PostgreSQL contract database");
+        let options = PgConnectOptions::from_str(&database_url)
+            .expect("parse DATABASE_URL")
+            .username("snarg_test_tenant_a_worker")
+            .password("snarg_test_worker_only")
+            .log_statements(log::LevelFilter::Off);
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .expect("connect using the dedicated tenant worker LOGIN");
+
+        let resource = "artifact:123/evidence.txt".to_owned();
+        let root: PathBuf = env::temp_dir().join(format!(
+            "snarg-postgres-read-auth-{}-{}",
+            std::process::id(),
+            NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(root.join("artifact:123")).expect("create confined fixture");
+        fs::write(
+            root.join(&resource),
+            "service=healthy\\napi_key=must-not-escape\\n",
+        )
+        .expect("write evidence fixture");
+
+        let reader = ConfinedEvidenceReader::open(&root, EvidenceReadPolicy::default())
+            .expect("open confined evidence root");
+        let authorization = TrustedPostgresReadAuthorization::new(
+            pool,
+            "snarg_test_tenant_a_worker".into(),
+            "tenant-a".into(),
+            Uuid::parse_str("00000000-0000-4000-8000-000000000701").unwrap(),
+            Uuid::parse_str("00000000-0000-4000-8000-000000000901").unwrap(),
+            1,
+            [0xab; 32],
+            resource.clone(),
+        )
+        .expect("construct exact read authorization binding");
+
+        let result = reader.read(&resource, &authorization).await;
+        let expect_revoked = env::var("SNARG_EXPECT_READ_AUTH")
+            .map(|value| value == "deny")
+            .unwrap_or(false);
+        if expect_revoked {
+            assert!(result.is_err(), "revoked connector grant unexpectedly authorized a read");
+        } else {
+            let evidence = result.expect("active read-only grant should authorize evidence access");
+            assert!(evidence.sanitized_text.contains("service=healthy"));
+            assert!(!evidence.sanitized_text.contains("must-not-escape"));
+            assert_eq!(evidence.redaction_count, 1);
+        }
+
+        fs::remove_dir_all(root).expect("remove confined fixture");
+    }
+}
