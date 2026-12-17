@@ -294,7 +294,7 @@ jobs:
         run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml --test postgres_openbao_key_resolver -- --ignored --nocapture
 
   openbao-auth-integration:
-    name: Disposable OpenBao AppRole login, renew, and revoke
+    name: Disposable OpenBao workload-authenticated Transit lifecycle
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -322,6 +322,30 @@ jobs:
           bao_api=http://127.0.0.1:8200
           root_token=root
 
+          # Provision a disposable Transit mount, key, and least-privilege policy.
+          curl --silent --show-error --fail \
+            --header "X-Vault-Token: $root_token" \
+            --request POST \
+            --data '{"type":"transit"}' \
+            "$bao_api/v1/sys/mounts/transit"
+
+          printf '%s\n' \
+            'path "transit/encrypt/snarg-ci-key" { capabilities = ["update"] }' \
+            'path "transit/decrypt/snarg-ci-key" { capabilities = ["update"] }' \
+            | curl --silent --show-error --fail \
+              --header "X-Vault-Token: $root_token" \
+              --header "Content-Type: application/json" \
+              --request PUT \
+              --data-binary @- \
+              "$bao_api/v1/sys/policies/acl/snarg-ci-transit"
+
+          curl --silent --show-error --fail \
+            --header "X-Vault-Token: $root_token" \
+            --header "Content-Type: application/json" \
+            --request POST \
+            --data '{"type":"aes256-gcm96"}' \
+            "$bao_api/v1/transit/keys/snarg-ci-key"
+
           curl --silent --show-error --fail \
             --header "X-Vault-Token: $root_token" \
             --request POST \
@@ -332,7 +356,7 @@ jobs:
             --header "X-Vault-Token: $root_token" \
             --header "Content-Type: application/json" \
             --request POST \
-            --data '{"token_ttl":"60s","token_max_ttl":"120s","token_policies":["default"]}' \
+            --data '{"token_ttl":"60s","token_max_ttl":"120s","token_policies":["default","snarg-ci-transit"]}' \
             "$bao_api/v1/auth/approle/role/snarg-ci"
 
           role_id=$(curl --silent --show-error --fail \
@@ -358,6 +382,9 @@ jobs:
 
       - name: Exercise real OpenBao AppRole token lifecycle
         run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml --test openbao_workload_auth_integration -- --ignored --nocapture
+
+      - name: Exercise AppRole-authenticated Transit DEK lifecycle
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml --test openbao_workload_transit_session_integration -- --ignored --nocapture
 
       - name: Stop disposable OpenBao server
         if: always()
