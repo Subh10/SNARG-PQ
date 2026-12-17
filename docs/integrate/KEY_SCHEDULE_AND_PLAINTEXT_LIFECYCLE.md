@@ -2,14 +2,14 @@
 
 ## Scope
 
-This is a source-level review of the exact direct dependency versions pinned in `crates/aegis-pq-core/Cargo.toml` on this branch:
+This is a source-level review of the exact direct dependency versions pinned in `crates/snarg-pq-core/Cargo.toml` on this branch:
 
 - `aws-lc-rs = 1.18.1`
 - `aes-gcm-siv = 0.12.1`
 - `aes = 0.9.1`
 - `polyval = 0.7.1`
 
-It records behavior visible in those upstream source versions and the AEGIS-PQ call paths. It is not a memory-forensics result, formal verification, independent cryptographic audit, or proof that every copy of secret material is erased.
+It records behavior visible in those upstream source versions and the SNARG-PQ call paths. It is not a memory-forensics result, formal verification, independent cryptographic audit, or proof that every copy of secret material is erased.
 
 ## HKDF-SHA-256 (AWS-LC)
 
@@ -20,8 +20,8 @@ The inspected implementation shows:
 - `Salt::extract` copies the input secret into a `ZeroizeBoxSlice` held through an `Arc`.
 - `ZeroizeBoxSlice::drop` calls `zeroize()` on its boxed slice.
 - `Prk::drop` zeroizes the inline PRK byte array when the `Expand` representation is used.
-- `PrkMode` and `Prk` are cloneable upstream types; cloning an extract/expand PRK can extend the lifetime of the shared secret allocation. AEGIS-PQ does not clone the PRK in its current derivation path.
-- AEGIS-PQ writes the 32-byte output into `Zeroizing<[u8; 32]>`.
+- `PrkMode` and `Prk` are cloneable upstream types; cloning an extract/expand PRK can extend the lifetime of the shared secret allocation. SNARG-PQ does not clone the PRK in its current derivation path.
+- SNARG-PQ writes the 32-byte output into `Zeroizing<[u8; 32]>`.
 
 The current code does not construct a PRK from caller-supplied bytes or clone it. The KDF `info` buffer contains only the fixed domain separator and caller-supplied context, which are protocol metadata rather than secret key material.
 
@@ -40,15 +40,15 @@ The inspected AES-GCM-SIV implementation:
 - With its `zeroize` feature enabled, explicitly zeroizes the temporary POLYVAL key, derived encryption key, and derivation block in its per-nonce cipher initialization.
 - Stores the per-operation AES encryption state and POLYVAL state in a temporary cipher object.
 - The pinned AES backends have feature-gated `Drop` implementations that zeroize AES key-schedule state; the corresponding `ZeroizeOnDrop` marker is also feature-gated.
-- AEGIS-PQ enables `aes/zeroize` directly and enables `aes-gcm-siv/zeroize`.
+- SNARG-PQ enables `aes/zeroize` directly and enables `aes-gcm-siv/zeroize`.
 
 ## POLYVAL state
 
 Pinned upstream source: [polyval 0.7.1 implementation](https://github.com/RustCrypto/universal-hashes/blob/polyval-v0.7.1/polyval/src/lib.rs).
 
-The inspected `Polyval` type has a `Drop` implementation which calls `self.state.zeroize()` when the `zeroize` feature is enabled. AEGIS-PQ enables `polyval/zeroize` directly.
+The inspected `Polyval` type has a `Drop` implementation which calls `self.state.zeroize()` when the `zeroize` feature is enabled. SNARG-PQ enables `polyval/zeroize` directly.
 
-## AEGIS-PQ call-path boundaries
+## SNARG-PQ call-path boundaries
 
 - The derived 32-byte key is stored in `Zeroizing<[u8; 32]>` and borrowed through `with_bytes`.
 - `seal` and `open` instantiate the AEAD cipher inside the scoped key-borrow closure, so the cipher value is dropped when that operation returns.
