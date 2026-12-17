@@ -9,7 +9,7 @@ use std::sync::Arc;
 use axum::{
     body::Body,
     extract::State,
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{header, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
@@ -80,7 +80,7 @@ async fn authorize(
         .map(str::as_bytes);
 
     let authorized = supplied
-        .map(|candidate| bool::from(candidate.ct_eq(state.bearer_token.as_slice().as_slice())))
+        .map(|candidate| bool::from(candidate.ct_eq(state.bearer_token.as_ref().as_slice())))
         .unwrap_or(false);
 
     if !authorized {
