@@ -1,6 +1,6 @@
 # Source scanner benchmark
 
-This is a reproducible, deliberately narrow benchmark for AEGIS-PQ's lexical
+This is a reproducible, deliberately narrow benchmark for SNARG-PQ's lexical
 Rust source-reference scanner. It compares the scanner's
 `source-api-reference` findings against manually reviewed package labels for
 seventeen complete upstream source files pinned to immutable Git commits.
@@ -29,17 +29,17 @@ git -C /tmp/aegis-pq-benchmark/signatures checkout 69d25bc5ba2f1512104e0341e1155
 # Repeat for the other five repositories using the manifest pins.
 ```
 
-Build the scanner from the AEGIS-PQ workspace:
+Build the scanner from the SNARG-PQ workspace:
 
 ```sh
-cargo build --release -p aegis-pq-core --bin aegis-pq-discover
+cargo build --release -p snarg-pq-core --bin snarg-pq-discover
 ```
 
 Run the benchmark:
 
 ```sh
 python3 benchmarks/source-scanner/run.py \
-  --discover-bin target/release/aegis-pq-discover \
+  --discover-bin target/release/snarg-pq-discover \
   --repos-dir /tmp/aegis-pq-benchmark
 ```
 

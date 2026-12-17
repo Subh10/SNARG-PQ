@@ -1,12 +1,12 @@
 #![cfg(feature = "ml-kem-aead")]
 
-use aegis_pq_core::{
+use snarg_pq_core::{
     ml_kem::{encapsulate, generate_keypair},
     ml_kem_aead::{MlKemAeadCiphertext, MlKemAeadError, open, seal},
     ml_kem_kdf::{MAX_CONTEXT_LENGTH, MAX_SALT_LENGTH, MlKemKdfError, derive_key},
 };
 
-fn derived_test_key() -> aegis_pq_core::ml_kem_kdf::MlKem768DerivedKey {
+fn derived_test_key() -> snarg_pq_core::ml_kem_kdf::MlKem768DerivedKey {
     let (_private_key, public_key) = generate_keypair();
     let (_kem_ciphertext, shared_secret) = encapsulate(&public_key);
     derive_key(&shared_secret, b"contract-test-salt", b"contract-test/v1")

@@ -1,11 +1,11 @@
 #![no_main]
 
-use aegis_pq_core::{
+use snarg_pq_core::{
     ml_kem::{encapsulate, generate_keypair},
     ml_kem_aead::{open, seal},
     ml_kem_kdf::derive_key,
 };
-use aegis_pq_core_fuzz::partition_aead_input;
+use snarg_pq_core_fuzz::partition_aead_input;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -18,7 +18,7 @@ fuzz_target!(|data: &[u8]| {
 
     let (_private_key, public_key) = generate_keypair();
     let (_kem_ciphertext, shared_secret) = encapsulate(&public_key);
-    let key = derive_key(&shared_secret, b"fuzz-salt", b"aegis-pq/fuzz/aead-roundtrip/v1")
+    let key = derive_key(&shared_secret, b"fuzz-salt", b"snarg-pq/fuzz/aead-roundtrip/v1")
         .expect("fixed bounded HKDF inputs");
 
     let ciphertext = seal(&key, aad, plaintext).expect("bounded AEAD seal should succeed");

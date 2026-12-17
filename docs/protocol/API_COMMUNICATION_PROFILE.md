@@ -1,4 +1,4 @@
-# AEGIS-PQ API communication profile: design decisions
+# SNARG-PQ API communication profile: design decisions
 
 **Status:** design-stage requirements and decision record. This document does not define a cryptographic protocol, handshake, wire format, or production deployment profile.
 
@@ -19,7 +19,7 @@ Asynchronous messaging, group communication, offline delivery, anonymity, and tr
 
 The default transport security layer for network API traffic remains a maintained, standards-based TLS 1.3 deployment with certificate validation and appropriate server identity checks. Client authentication should use an established mechanism selected by the application (for example OAuth 2.0 access tokens or mutual TLS), not an identity claim inferred from successful decryption.
 
-The current AEGIS-PQ ML-KEM → HKDF → AES-256-GCM-SIV primitives are not a replacement for TLS. They do not currently provide an authenticated handshake, certificate validation, peer identity, downgrade protection, forward secrecy guarantees, or a complete key schedule.
+The current SNARG-PQ ML-KEM → HKDF → AES-256-GCM-SIV primitives are not a replacement for TLS. They do not currently provide an authenticated handshake, certificate validation, peer identity, downgrade protection, forward secrecy guarantees, or a complete key schedule.
 
 **Selected design objective:** protect request and response plaintext end to end between the API client and the destination application service, including when gateways, reverse proxies, load balancers, service meshes, or infrastructure providers terminate or inspect their own TLS connections. Those intermediaries may route traffic and see explicitly permitted metadata, but must not be trusted with the protected application payload.
 

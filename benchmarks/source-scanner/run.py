@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare AEGIS-PQ source-reference findings with audited upstream file labels.
+"""Compare SNARG-PQ source-reference findings with audited upstream file labels.
 
 No network access or repository cloning is performed. Prepare local clones at the
 pinned commits listed in the manifest, then point this script at that directory.
@@ -26,7 +26,7 @@ def git_output(repo: Path, *args: str) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--discover-bin", required=True, type=Path,
-                        help="built aegis-pq-discover executable")
+                        help="built snarg-pq-discover executable")
     parser.add_argument("--repos-dir", required=True, type=Path,
                         help="directory containing the local pinned repository clones")
     parser.add_argument("--manifest", type=Path,

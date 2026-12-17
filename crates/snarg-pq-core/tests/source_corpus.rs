@@ -1,6 +1,6 @@
 //! Regression checks against short, attributed excerpts from pinned public Rust repositories.
 
-use aegis_pq_core::source::parse_rust_source;
+use snarg_pq_core::source::parse_rust_source;
 
 #[test]
 fn detects_crypto_paths_in_pinned_upstream_source_excerpts() {

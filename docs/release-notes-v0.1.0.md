@@ -1,8 +1,8 @@
-# AEGIS-PQ Rust PQC Inventory v0.1.0 — Developer Preview
+# SNARG-PQ Rust PQC Inventory v0.1.0 — Developer Preview
 
 ## Overview
 
-The first public developer-preview milestone packages AEGIS-PQ's Rust post-quantum cryptography dependency inventory as a GitHub Actions composite Action.
+The first public developer-preview milestone packages SNARG-PQ's Rust post-quantum cryptography dependency inventory as a GitHub Actions composite Action.
 
 ## Included
 

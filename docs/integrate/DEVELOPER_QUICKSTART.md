@@ -1,4 +1,4 @@
-# AEGIS-PQ Integrate: developer quickstart (preview)
+# SNARG-PQ Integrate: developer quickstart (preview)
 
 This quickstart demonstrates the current opt-in ML-KEM-768 → HKDF-SHA-256 → AES-256-GCM-SIV primitive APIs. It is a developer example, not a protocol specification or production deployment guide.
 
@@ -7,10 +7,10 @@ This quickstart demonstrates the current opt-in ML-KEM-768 → HKDF-SHA-256 → 
 From the repository root:
 
 ```sh
-cargo run -p aegis-pq-core --example ml_kem_aead --features ml-kem-aead
+cargo run -p snarg-pq-core --example ml_kem_aead --features ml-kem-aead
 ```
 
-The example source is [`crates/aegis-pq-core/examples/ml_kem_aead.rs`](../../crates/aegis-pq-core/examples/ml_kem_aead.rs). It composes the public APIs and checks that the receiver obtains the original payload after ML-KEM decapsulation, HKDF derivation, and AEAD authentication/decryption.
+The example source is [`crates/snarg-pq-core/examples/ml_kem_aead.rs`](../../crates/snarg-pq-core/examples/ml_kem_aead.rs). It composes the public APIs and checks that the receiver obtains the original payload after ML-KEM decapsulation, HKDF derivation, and AEAD authentication/decryption.
 
 ## API sequence
 
