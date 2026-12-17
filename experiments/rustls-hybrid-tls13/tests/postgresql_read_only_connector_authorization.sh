@@ -57,6 +57,9 @@ SNARG_EXPECT_READ_AUTH=allow cargo test \
 
 # Persist and validate a positive evidence receipt before this fixture revokes its grant.
 bash experiments/rustls-hybrid-tls13/tests/postgresql_guarded_evidence_result_contract.sh
+cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml \
+  postgres_evidence_results::tests::persists_and_retrieves_sanitized_evidence_for_authorized_run \
+  -- --exact --ignored --nocapture
 
 # Duplicate idempotency key must fail closed.
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
