@@ -55,14 +55,13 @@ SNARG_EXPECT_READ_AUTH=allow cargo test \
   postgres_read_authorization::tests::live_postgres_authorization_tracks_connector_grant_revocation \
   -- --exact --ignored --nocapture
 
-# Persist and validate a positive evidence receipt before this fixture revokes its grant.
+# Exercise legacy M12 SQL compatibility first; existing rows remain readable.
 bash experiments/rustls-hybrid-tls13/tests/postgresql_guarded_evidence_result_contract.sh
+# Cut over new writes to ciphertext-only, then exercise the Rust KMS-provider boundary.
+bash experiments/rustls-hybrid-tls13/tests/postgresql_encrypted_evidence_storage_contract.sh
 cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml \
   postgres_evidence_results::tests::persists_and_retrieves_sanitized_evidence_for_authorized_run \
   -- --exact --ignored --nocapture
-# Switch new receipt writes to ciphertext-only after the legacy M12 contract
-# has exercised its historical plaintext fixture.
-bash experiments/rustls-hybrid-tls13/tests/postgresql_encrypted_evidence_storage_contract.sh
 
 # Duplicate idempotency key must fail closed.
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
