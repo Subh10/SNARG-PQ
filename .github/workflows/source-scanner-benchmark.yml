@@ -62,26 +62,26 @@ jobs:
           git clone --filter=blob:none https://github.com/dalek-cryptography/curve25519-dalek benchmark-repos/curve25519-dalek
           git -C benchmark-repos/curve25519-dalek checkout 015e476fa92ae2b12e4f4e9879ad9942ad95f2b1
       - name: Build Discover CLI
-        run: cargo build --release -p aegis-pq-core --bin aegis-pq-discover
+        run: cargo build --release -p snarg-pq-core --bin snarg-pq-discover
       - name: Run synthetic negative-control benchmark
         run: |
           set -o pipefail
           mkdir -p benchmark-results
           python3 benchmarks/source-scanner/negative_controls.py \
-            --discover-bin "$GITHUB_WORKSPACE/target/release/aegis-pq-discover" \
+            --discover-bin "$GITHUB_WORKSPACE/target/release/snarg-pq-discover" \
             | tee benchmark-results/source-scanner-negative-controls.json
       - name: Run audited-file benchmark
         run: |
           set -o pipefail
           mkdir -p benchmark-results
           python3 benchmarks/source-scanner/run.py \
-            --discover-bin "$GITHUB_WORKSPACE/target/release/aegis-pq-discover" \
+            --discover-bin "$GITHUB_WORKSPACE/target/release/snarg-pq-discover" \
             --repos-dir "$GITHUB_WORKSPACE/benchmark-repos" \
             | tee benchmark-results/source-scanner-results.json
       - name: Upload benchmark results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: aegis-pq-source-scanner-benchmark
+          name: snarg-pq-source-scanner-benchmark
           path: benchmark-results/
           if-no-files-found: warn
