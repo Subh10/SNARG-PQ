@@ -374,11 +374,16 @@ jobs:
             --header "X-Vault-Token: $root_token" \
             --request POST \
             "$bao_api/v1/auth/approle/role/snarg-ci/secret-id" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["secret_id"])')
+          rotated_secret_id=$(curl --silent --show-error --fail \
+            --header "X-Vault-Token: $root_token" \
+            --request POST \
+            "$bao_api/v1/auth/approle/role/snarg-ci/secret-id" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["secret_id"])')
 
           {
             echo "SNARG_OPENBAO_ADDR=http://127.0.0.1:8200"
             echo "SNARG_OPENBAO_ROLE_ID=$role_id"
             echo "SNARG_OPENBAO_SECRET_ID=$secret_id"
+            echo "SNARG_OPENBAO_ROTATED_SECRET_ID=$rotated_secret_id"
           } >> "$GITHUB_ENV"
 
       - name: Install stable Rust toolchain
