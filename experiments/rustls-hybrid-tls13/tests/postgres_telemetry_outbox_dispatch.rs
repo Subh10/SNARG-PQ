@@ -90,10 +90,11 @@ async fn rust_repository_enforces_concurrent_claims_fencing_retry_and_dead_lette
     assert!(!repository.mark_published(&right).await.expect("stale ack query"));
     assert!(repository.mark_published(&reclaimed).await.expect("current ack query"));
 
-    // Exercise the real Rust retry/dead-letter transitions on the third row.
+    // Exercise retry/dead-letter transitions on whichever row remains pending.
+    // Concurrent claim ordering is intentionally unspecified when rows share timestamps.
     let first = repository.claim_one("worker-retry", Duration::seconds(30), 2)
-        .await.expect("initial retry claim").expect("third row remains pending");
-    assert_eq!(first.outbox_id, outbox_c);
+        .await.expect("initial retry claim").expect("one row remains pending");
+    let retry_outbox_id = first.outbox_id;
     assert_eq!(
         repository.record_failure(&first, "temporary_failure", 2).await.unwrap(),
         Some(DeliveryFailureOutcome::RetryScheduled)
@@ -101,7 +102,7 @@ async fn rust_repository_enforces_concurrent_claims_fencing_retry_and_dead_lette
     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
     let second = repository.claim_one("worker-retry", Duration::seconds(30), 2)
         .await.expect("retry claim").expect("retry becomes available");
-    assert_eq!(second.outbox_id, outbox_c);
+    assert_eq!(second.outbox_id, retry_outbox_id);
     assert_eq!(second.attempt, 2);
     assert_eq!(
         repository.record_failure(&second, "permanent_failure", 2).await.unwrap(),
@@ -116,7 +117,7 @@ async fn rust_repository_enforces_concurrent_claims_fencing_retry_and_dead_lette
     sqlx::query("SET LOCAL ROLE snarg_tenant_runtime").execute(&mut *tx).await.unwrap();
     let status: String = sqlx::query(
         "SELECT status FROM aegis_authority.telemetry_outbox WHERE outbox_id=$1"
-    ).bind(outbox_c).fetch_one(&mut *tx).await.unwrap().try_get("status").unwrap();
+    ).bind(retry_outbox_id).fetch_one(&mut *tx).await.unwrap().try_get("status").unwrap();
     assert_eq!(status, "dead_letter");
     tx.commit().await.unwrap();
     pool.close().await;
