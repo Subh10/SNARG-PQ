@@ -29,6 +29,7 @@ pub struct OpenBaoTransitDekProvider {
     base_url: Url,
     transit_mount: String,
     key_name: String,
+    expected_tenant_id: String,
     token: Zeroizing<String>,
 }
 
@@ -37,13 +38,14 @@ impl OpenBaoTransitDekProvider {
         base_url: &str,
         transit_mount: &str,
         key_name: &str,
+        expected_tenant_id: &str,
         token: String,
         timeout: Duration,
     ) -> Result<Self, String> {
         if token.trim().is_empty() || token.contains(['\\r', '\\n']) {
             return Err("OpenBao token is empty or contains invalid header characters".into());
         }
-        validate_path_segment(transit_mount)?;
+        if expected_tenant_id.trim().is_empty() { return Err(\"OpenBao provider requires an explicit tenant identity\".into()); }\n        validate_path_segment(transit_mount)?;
         validate_path_segment(key_name)?;
         if timeout.is_zero() || timeout > Duration::from_secs(30) {
             return Err("OpenBao request timeout must be between 1ms and 30s".into());
@@ -73,6 +75,7 @@ impl OpenBaoTransitDekProvider {
             base_url: url,
             transit_mount: transit_mount.to_owned(),
             key_name: key_name.to_owned(),
+            expected_tenant_id: expected_tenant_id.to_owned(),
             token: Zeroizing::new(token),
         })
     }
@@ -104,7 +107,7 @@ impl OpenBaoTransitDekProvider {
 
 impl EvidenceDekProvider for OpenBaoTransitDekProvider {
     fn wrap_dek(&self, aad: &EvidenceAad, plaintext_dek: &[u8; 32]) -> Result<Vec<u8>, String> {
-        if aad.key_id.is_nil() || aad.key_version == 0 {
+        if aad.tenant_id != self.expected_tenant_id || aad.key_id.is_nil() || aad.key_version == 0 {
             return Err("OpenBao key identity is invalid".into());
         }
         let associated_data = BASE64.encode(aad.encode()?);
@@ -148,7 +151,7 @@ impl EvidenceDekProvider for OpenBaoTransitDekProvider {
     }
 }
 
-fn validate_path_segment(value: &str) -> Result<(), String> {
+fn transit_version(ciphertext: &str) -> Option<u32> {\n    let version = ciphertext.strip_prefix(\"vault:v\")?.split_once(':')?.0;\n    version.parse().ok()\n}\n\nfn validate_path_segment(value: &str) -> Result<(), String> {
     if value.is_empty() || value.len() > 128
         || !value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
         return Err("OpenBao mount and key names must be simple path segments".into());
