@@ -34,6 +34,82 @@ then
  exit 1
 fi
 
+
+# A valid receipt is inserted while the fixture's live lease and grant are active.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
+SET ROLE snarg_tenant_runtime;
+INSERT INTO aegis_authority.orchestration_evidence_results
+ (tenant_id,result_id,intent_id,run_id,grant_id,fencing_token,action_digest,
+  resource_path,source_sha256,sanitized_sha256,original_bytes,sanitized_bytes,
+  redaction_count,sanitized_payload,idempotency_key)
+VALUES ('tenant-a','00000000-0000-4000-8000-000000000a11',
+ '00000000-0000-4000-8000-000000000902',
+ '00000000-0000-4000-8000-000000000701',
+ '00000000-0000-4000-8000-000000000901',1,
+ decode(repeat('ab',32),'hex'),'artifact:123/evidence.txt',
+ decode(repeat('cd',32),'hex'),
+ public.digest(convert_to('sanitized evidence','UTF8'),'sha256'),
+ 24,18,1,'sanitized evidence','tenant-a:evidence-result-1');
+RESET ROLE;
+RESET SESSION AUTHORIZATION;
+SQL
+
+# A digest mismatch must fail even with otherwise valid authorization.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
+SET ROLE snarg_tenant_runtime;
+INSERT INTO aegis_authority.orchestration_evidence_results
+ (tenant_id,result_id,intent_id,run_id,grant_id,fencing_token,action_digest,
+  resource_path,source_sha256,sanitized_sha256,original_bytes,sanitized_bytes,
+  redaction_count,sanitized_payload,idempotency_key)
+VALUES ('tenant-a','00000000-0000-4000-8000-000000000a12',
+ '00000000-0000-4000-8000-000000000902',
+ '00000000-0000-4000-8000-000000000701',
+ '00000000-0000-4000-8000-000000000901',1,
+ decode(repeat('ab',32),'hex'),'artifact:123/evidence.txt',
+ decode(repeat('cd',32),'hex'),decode(repeat('ee',32),'hex'),
+ 24,18,1,'sanitized evidence','tenant-a:evidence-result-bad-digest');
+SQL
+then
+ echo "ERROR: digest-mismatched evidence result was accepted" >&2
+ exit 1
+fi
+
+# Duplicate tenant-scoped idempotency keys must fail.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
+SET ROLE snarg_tenant_runtime;
+INSERT INTO aegis_authority.orchestration_evidence_results
+ (tenant_id,result_id,intent_id,run_id,grant_id,fencing_token,action_digest,
+  resource_path,source_sha256,sanitized_sha256,original_bytes,sanitized_bytes,
+  redaction_count,sanitized_payload,idempotency_key)
+VALUES ('tenant-a','00000000-0000-4000-8000-000000000a13',
+ '00000000-0000-4000-8000-000000000902',
+ '00000000-0000-4000-8000-000000000701',
+ '00000000-0000-4000-8000-000000000901',1,
+ decode(repeat('ab',32),'hex'),'artifact:123/evidence.txt',
+ decode(repeat('cd',32),'hex'),
+ public.digest(convert_to('sanitized evidence','UTF8'),'sha256'),
+ 24,18,1,'sanitized evidence','tenant-a:evidence-result-1');
+SQL
+then
+ echo "ERROR: duplicate evidence idempotency key was accepted" >&2
+ exit 1
+fi
+
+# Receipts are append-only for the worker role.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
+SET ROLE snarg_tenant_runtime;
+DELETE FROM aegis_authority.orchestration_evidence_results
+ WHERE result_id='00000000-0000-4000-8000-000000000a11';
+SQL
+then
+ echo "ERROR: evidence result deletion succeeded" >&2
+ exit 1
+fi
+
 # Tenant B cannot enumerate tenant A's evidence results, even with GUC spoofing.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
 SET SESSION AUTHORIZATION snarg_test_tenant_b;
