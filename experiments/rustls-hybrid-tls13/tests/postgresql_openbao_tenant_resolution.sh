@@ -44,13 +44,11 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | gr
 SET SESSION AUTHORIZATION snarg_test_tenant_a;
 SET ROLE snarg_tenant_runtime;
 SET snarg.tenant_id='tenant-b';
-SELECT aegis_authority.current_tenant_id(),
-       count(*)
+SELECT aegis_authority.current_tenant_id() || '|' || count(*)
   FROM aegis_authority.tenant_evidence_encryption_keys
  WHERE state='active'
    AND provider='openbao_transit'
-   AND tenant_id=aegis_authority.current_tenant_id()
- GROUP BY aegis_authority.current_tenant_id();
+   AND tenant_id=aegis_authority.current_tenant_id();
 RESET ROLE;
 RESET SESSION AUTHORIZATION;
 SQL
