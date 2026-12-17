@@ -154,6 +154,27 @@ mod tests {
     }
 
     #[test]
+    fn redacts_secret_marker_and_multiple_credentials_on_same_line() {
+        let input = b"prefix=ok secret=first-secret token=second-secret password=third-secret\\r\\napi_key=fourth-secret\\nauthorization: bearer fifth-secret\\n";
+        let result = sanitize_evidence(input, &EvidenceReadPolicy::default()).unwrap();
+        assert_eq!(result.redaction_count, 3);
+        for secret in [
+            "first-secret",
+            "second-secret",
+            "third-secret",
+            "fourth-secret",
+            "fifth-secret",
+        ] {
+            assert!(!result.sanitized_text.contains(secret), "persisted secret {secret}");
+        }
+        assert!(result.sanitized_text.contains("prefix=ok secret=[REDACTED]"));
+        assert!(result.sanitized_text.contains("api_key=[REDACTED]"));
+        assert!(result.sanitized_text.contains("authorization: bearer [REDACTED]"));
+        assert_eq!(result.original_bytes, input.len());
+        assert_eq!(result.redacted_bytes, result.sanitized_text.len());
+    }
+
+    #[test]
     fn enforces_input_and_output_limits_and_rejects_invalid_utf8() {
         let policy = EvidenceReadPolicy { max_input_bytes: 3, max_output_bytes: 3 };
         assert!(sanitize_evidence(b"four", &policy).is_err());
