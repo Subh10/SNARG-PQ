@@ -126,7 +126,7 @@ mod linux {
             // Revalidate as close as possible to the actual byte read. The
             // filesystem read and a later network side effect are not atomic
             // with this authorization check.
-            authorization.revalidate_before_access().await?;
+            authorization.revalidate_before_access(relative_path).await?;
             let mut bytes = Vec::with_capacity(
                 metadata.len().min(self.policy.max_input_bytes as u64) as usize,
             );
