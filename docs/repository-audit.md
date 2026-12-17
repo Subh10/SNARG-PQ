@@ -1,14 +1,16 @@
-# AEGIS-PQ Repository Audit
+# SNARG-PQ Repository Audit (historical snapshot)
+
+> **Historical note:** This audit was originally captured on 2026-12-04 and describes the repository at that time. It is not the current implementation-status authority. For current capability maturity, use [docs/implementation-status.md](implementation-status.md) and [docs/implementation-status.json](implementation-status.json). Do not use this dated audit to infer current branch or deployment state.
 
 **Audit snapshot:** 2026-12-04  
-**Repository:** `Subh10/Subh10-aegis-pq`  
+**Repository:** `Subh10/SNARG-PQ`  
 **Branch inspected:** `main`  
 **Inspected tree commit:** `641edb35a3ddc42d2e5d88eabfcefe41ba1ccb8d`  
 **Purpose:** Establish the existing implementation baseline before enterprise-platform changes.
 
 ## 1. Executive assessment
 
-AEGIS-PQ is a working early-stage open-source developer tool with a Rust workspace, a composite GitHub Action backed by a Python Cargo dependency inventory scanner, an opt-in ML-KEM-768 evaluation integration, pinned NIST FIPS 203 test fixtures, and a separate OpenSSL interoperability harness.
+SNARG-PQ is a working early-stage open-source developer tool with a Rust workspace, a composite GitHub Action backed by a Python Cargo dependency inventory scanner, an opt-in ML-KEM-768 evaluation integration, pinned NIST FIPS 203 test fixtures, and a separate OpenSSL interoperability harness.
 
 It is **not yet an enterprise cryptographic intelligence SaaS platform**. The Rust Trust and Research crates are scaffolds. There is no API server, database, web application, organization or tenant model, identity provider integration, persistent scan service, billing system, certificate inventory connector, or enterprise deployment package.
 
@@ -33,17 +35,17 @@ The default-branch recursive Git tree was retrieved without truncation. All non-
 
 ### Rust workspace
 
-- `crates/aegis-pq-core/Cargo.toml`
-- `crates/aegis-pq-core/src/lib.rs`
-- `crates/aegis-pq-core/src/ml_kem_eval.rs`
-- `crates/aegis-pq-core/tests/ml_kem_keygen_vectors.rs`
-- `crates/aegis-pq-core/tests/ml_kem_encapsulation_vectors.rs`
-- `crates/aegis-pq-core/tests/ml_kem_decapsulation_vectors.rs`
-- `crates/aegis-pq-core/tests/ml_kem_encapsulation_key_check_vectors.rs`
-- `crates/aegis-pq-core/tests/ml_kem_decapsulation_key_check_vectors.rs`
-- ML-KEM-768 FIPS 203 JSON fixtures under `crates/aegis-pq-core/tests/vectors/`
-- `crates/aegis-pq-trust/Cargo.toml` and `src/lib.rs`
-- `crates/aegis-pq-research/Cargo.toml` and `src/lib.rs`
+- `crates/snarg-pq-core/Cargo.toml`
+- `crates/snarg-pq-core/src/lib.rs`
+- `crates/snarg-pq-core/src/ml_kem_eval.rs`
+- `crates/snarg-pq-core/tests/ml_kem_keygen_vectors.rs`
+- `crates/snarg-pq-core/tests/ml_kem_encapsulation_vectors.rs`
+- `crates/snarg-pq-core/tests/ml_kem_decapsulation_vectors.rs`
+- `crates/snarg-pq-core/tests/ml_kem_encapsulation_key_check_vectors.rs`
+- `crates/snarg-pq-core/tests/ml_kem_decapsulation_key_check_vectors.rs`
+- ML-KEM-768 FIPS 203 JSON fixtures under `crates/snarg-pq-core/tests/vectors/`
+- `crates/snarg-pq-trust/Cargo.toml` and `src/lib.rs`
+- `crates/snarg-pq-research/Cargo.toml` and `src/lib.rs`
 
 ### CI and interoperability
 
@@ -85,9 +87,9 @@ The scanner prefers `Cargo.lock`; if absent, it scans the root `Cargo.toml`, wor
 
 The workspace uses Rust edition 2024, MSRV 1.87, resolver 2, `unsafe_code = "forbid"`, and Clippy warnings. It has three crates:
 
-- `aegis-pq-core`: currently a scaffold plus an opt-in ML-KEM-768 self-test.
-- `aegis-pq-trust`: explicitly scaffold-only; no certificate, PKI, key storage, or HSM operations.
-- `aegis-pq-research`: explicitly a research scaffold with no algorithms implemented.
+- `snarg-pq-core`: currently a scaffold plus an opt-in ML-KEM-768 self-test.
+- `snarg-pq-trust`: explicitly scaffold-only; no certificate, PKI, key storage, or HSM operations.
+- `snarg-pq-research`: explicitly a research scaffold with no algorithms implemented.
 
 The ML-KEM module is gated behind `ml-kem-eval`; deterministic/hazmat functionality is separately gated behind `ml-kem-nist-vectors`. Do not convert this evaluation module into a production API without the documented release gates.
 
@@ -173,7 +175,7 @@ This is GitHub Actions evidence for that commit, not a substitute for future tes
 
 ## 6. Product recommendation: smallest commercially valuable MVP
 
-Build **AEGIS-PQ Discover — Rust Cryptographic Inventory & Evidence**, not the full five-pillar platform.
+Build **SNARG-PQ Discover — Rust Cryptographic Inventory & Evidence**, not the full five-pillar platform.
 
 Initial target customer: a software security / product security team responsible for multiple Rust repositories and needing a repeatable, reviewable cryptographic dependency inventory.
 
