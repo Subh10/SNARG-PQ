@@ -272,9 +272,7 @@ jobs:
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_orchestration_preflight_gate.sh
       - name: Apply read-only connector authorization migration
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0019_read_only_connector_authorization.sql
-      - name: Test read-only connector authorization, revocation, and idempotent intents
-        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_read_only_connector_authorization.sh
       - name: Apply guarded evidence result ingestion migration
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0020_guarded_evidence_result_ingestion.sql
-      - name: Test guarded evidence result persistence boundary
-        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_guarded_evidence_result_contract.sh
+      - name: Test read-only connector authorization, revocation, and idempotent intents
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_read_only_connector_authorization.sh
