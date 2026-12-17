@@ -1,7 +1,7 @@
 //! Low-cardinality operational telemetry for the managed outbox worker.
 //!
 //! This module intentionally exposes counters and a minimal readiness state,
-//! not a network endpoint or a metrics exporter. A service adapter can scrape
+//! not a network endpoint. A service adapter can scrape
 //! snapshots without exposing event payloads, tenant identifiers, credentials,
 //! or raw sink errors.
 
@@ -43,8 +43,8 @@ impl WorkerMetricsSnapshot {
     /// from entering the metrics surface.
     pub fn to_prometheus_text(self) -> String {
         let values = [
-            ("snarg_telemetry_worker_ready", u64::from(self.ready), "Worker readiness (1=ready)."),
-            ("snarg_telemetry_worker_failed", u64::from(self.failed), "Worker failure state (1=failed)."),
+            ("snarg_telemetry_worker_ready", if self.ready { 1 } else { 0 }, "Worker readiness (1=ready)."),
+            ("snarg_telemetry_worker_failed", if self.failed { 1 } else { 0 }, "Worker failure state (1=failed)."),
             ("snarg_telemetry_worker_active", self.active_workers, "Currently active worker loops."),
             ("snarg_telemetry_dispatch_attempts_total", self.dispatch_attempts, "Total outbox dispatch attempts."),
             ("snarg_telemetry_published_total", self.published, "Total successfully published events."),
@@ -60,13 +60,13 @@ impl WorkerMetricsSnapshot {
             output.push_str(name);
             output.push(' ');
             output.push_str(help);
-            output.push_str("\\n# TYPE ");
+            output.push_str("\n# TYPE ");
             output.push_str(name);
-            output.push_str(if name.ends_with("_total") { " counter\\n" } else { " gauge\\n" });
+            output.push_str(if name.ends_with("_total") { " counter\n" } else { " gauge\n" });
             output.push_str(name);
             output.push(' ');
             output.push_str(&value.to_string());
-            output.push('\\n');
+            output.push('\n');
         }
         output
     }
