@@ -329,16 +329,17 @@ mod tests {
         second_binding.idempotency_key = "tenant-a:adapter-evidence-result-second".into();
         repo.persist_encrypted(&second_binding, &evidence, &provider, key_id, 1).await
             .expect("persist second authorized ciphertext-only receipt");
-        // The SQL contract has already inserted its own valid receipt for this run.
-        // Page at two rows so both adapter receipts are covered without assuming an empty fixture.
+        // The SQL contract has already inserted two valid receipts for this run.
+        // Page at two rows to cover the complete four-receipt fixture.
         let first_page = repo.list_for_run_page(binding.run_id, None, 2).await.expect("retrieve first tenant-scoped page");
         assert_eq!(first_page.records.len(), 2);
         let cursor = first_page.next_cursor.expect("fixture has a third receipt requiring continuation");
         let second_page = repo.list_for_run_page(binding.run_id, Some(cursor), 2).await.expect("retrieve continuation page");
-        assert_eq!(second_page.records.len(), 1);
-        assert_eq!(second_page.records[0].result_id, second_binding.result_id);
+        assert_eq!(second_page.records.len(), 2);
+        assert!(second_page.records.iter().any(|row| row.result_id == second_binding.result_id), "second adapter receipt is on the continuation page");
         assert!(second_page.next_cursor.is_none(), "last page has no continuation");
-        let record = first_page.records.iter().find(|row| row.result_id == binding.result_id).expect("first adapter receipt is on first page");
+        let record = first_page.records.iter().chain(second_page.records.iter())
+            .find(|row| row.result_id == binding.result_id).expect("first adapter receipt is present across both pages");
         assert!(record.sanitized_payload.is_none(), "encrypted receipts must not persist plaintext");
         assert_eq!(record.payload_storage, "envelope_v1");
         let decrypted = repo.decrypt_record(&provider, record).expect("authenticate and decrypt evidence");
