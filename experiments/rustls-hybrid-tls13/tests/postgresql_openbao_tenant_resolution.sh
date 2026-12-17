@@ -59,12 +59,10 @@ SQL
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx '|0'
 SET SESSION AUTHORIZATION snarg_test_unmapped;
 SET ROLE snarg_tenant_runtime;
-SELECT aegis_authority.current_tenant_id(),
-       count(*)
+SELECT COALESCE(aegis_authority.current_tenant_id(),'') || '|' || count(*)
   FROM aegis_authority.tenant_evidence_encryption_keys
  WHERE state='active'
-   AND tenant_id=aegis_authority.current_tenant_id()
- GROUP BY aegis_authority.current_tenant_id();
+   AND tenant_id=aegis_authority.current_tenant_id();
 RESET ROLE;
 RESET SESSION AUTHORIZATION;
 SQL
