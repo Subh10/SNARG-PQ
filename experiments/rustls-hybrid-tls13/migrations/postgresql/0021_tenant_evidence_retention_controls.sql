@@ -175,6 +175,11 @@ GRANT SELECT ON aegis_authority.orchestration_evidence_results,
  aegis_authority.evidence_retention_policies,aegis_authority.evidence_legal_holds,
  aegis_authority.evidence_legal_hold_releases,aegis_authority.evidence_retention_assessments
  TO snarg_evidence_retention_authority;
+-- Runtime analysts may read only rows authorized by the forced tenant RLS policy.
+-- They receive no INSERT/UPDATE/DELETE capability on retention-control records.
+GRANT SELECT ON aegis_authority.evidence_retention_policies,
+ aegis_authority.evidence_legal_holds,aegis_authority.evidence_legal_hold_releases,
+ aegis_authority.evidence_retention_assessments TO snarg_tenant_runtime;
 GRANT INSERT (tenant_id,policy_id,policy_version,retention_days,effective_at)
  ON aegis_authority.evidence_retention_policies TO snarg_evidence_retention_authority;
 GRANT INSERT (tenant_id,hold_id,result_id,hold_reason)
