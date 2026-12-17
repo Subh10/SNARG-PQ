@@ -22,6 +22,7 @@ pub mod postgres_evidence_results;
 pub mod evidence_envelope_encryption;
 pub mod openbao_transit_kms;
 pub mod postgres_openbao_key_resolver;
+pub mod openbao_workload_auth;
 
 #[cfg(test)]
 mod verifier_authenticated_trust_domain_tests;
