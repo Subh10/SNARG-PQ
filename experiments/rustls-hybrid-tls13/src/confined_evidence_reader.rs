@@ -53,6 +53,7 @@ mod linux {
     pub trait ReadAuthorization: Send + Sync {
         fn revalidate_before_access<'a>(
             &'a self,
+            resource_path: &'a str,
         ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
     }
 
@@ -88,7 +89,7 @@ mod linux {
             let path = CString::new(relative_path)
                 .map_err(|_| "resource path contains NUL".to_owned())?;
 
-            authorization.revalidate_before_access().await?;
+            authorization.revalidate_before_access(relative_path).await?;
             let how = OpenHow {
                 flags: (O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK) as u64,
                 mode: 0,
@@ -156,7 +157,7 @@ mod confined_tests {
 
     struct Permit;
     impl ReadAuthorization for Permit {
-        fn revalidate_before_access<'a>(&'a self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
+        fn revalidate_before_access<'a>(&'a self, _resource_path: &'a str) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
             Box::pin(async { Ok(()) })
         }
     }
@@ -204,7 +205,7 @@ mod confined_tests {
     async fn revalidates_authorization_before_open_and_before_read() {
         struct DenySecond(std::sync::atomic::AtomicUsize);
         impl ReadAuthorization for DenySecond {
-            fn revalidate_before_access<'a>(&'a self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
+            fn revalidate_before_access<'a>(&'a self, _resource_path: &'a str) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
                 Box::pin(async move {
                     if self.0.fetch_add(1, Ordering::SeqCst) == 1 {
                         Err("grant revoked".into())
