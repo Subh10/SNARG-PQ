@@ -21,7 +21,7 @@ mod linux {
         path::Path,
     };
 
-    use super::{EvidenceReadPolicy, SanitizedEvidence, sanitize_evidence,
+    use crate::read_only_evidence_worker::{EvidenceReadPolicy, SanitizedEvidence, sanitize_evidence,
         validate_relative_resource_path};
 
     const SYS_OPENAT2: c_long = 437;
@@ -145,6 +145,7 @@ compile_error!("confined evidence reader currently requires Linux openat2; refus
 #[cfg(all(test, target_os = "linux"))]
 mod confined_tests {
     use super::*;
+    use crate::read_only_evidence_worker::EvidenceReadPolicy;
     use std::{fs, path::PathBuf, sync::atomic::{AtomicUsize, Ordering}};
 
     static NEXT: AtomicUsize = AtomicUsize::new(0);
