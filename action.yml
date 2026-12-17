@@ -1,5 +1,5 @@
-name: SNARG-PQ Rust PQC Inventory
-description: Inventory Rust cryptographic dependencies as an entry point to SNARG-PQ cryptographic intelligence.
+name: SNARG-PQ Cryptographic Discovery
+description: Inventory Rust cryptographic dependencies in GitHub Actions—the discovery entry point to SNARG-PQ's cryptographic posture and security automation platform.
 author: SNARG-PQ
 branding:
   icon: shield
