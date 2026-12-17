@@ -179,10 +179,17 @@ impl TrustedPostgresEvidenceResults {
             key_id,
             key_version,
         };
+        let ciphertext = record.ciphertext.clone().ok_or("encrypted evidence is missing ciphertext")?;
+        let stored_ciphertext_digest = record.ciphertext_sha256.as_deref()
+            .ok_or("encrypted evidence is missing ciphertext digest")?;
+        let actual_ciphertext_digest: [u8; 32] = sha2::Sha256::digest(&ciphertext).into();
+        if stored_ciphertext_digest != actual_ciphertext_digest.as_slice() {
+            return Err("encrypted evidence ciphertext digest mismatch".into());
+        }
         let encrypted = EncryptedEvidence {
             algorithm: "AES-256-GCM+KMS-WRAP-v1",
             nonce,
-            ciphertext: record.ciphertext.clone().ok_or("encrypted evidence is missing ciphertext")?,
+            ciphertext,
             wrapped_dek: record.wrapped_dek.clone().ok_or("encrypted evidence is missing wrapped DEK")?,
             key_id,
             key_version,
