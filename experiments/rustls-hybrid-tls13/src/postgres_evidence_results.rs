@@ -145,7 +145,7 @@ mod tests {
             idempotency_key: "tenant-a:adapter-evidence-result".into(),
         };
         let evidence = SanitizedEvidence {
-            content_sha256: [0xcd; 32], original_bytes: 24, redacted_bytes: 17,
+            content_sha256: [0xcd; 32], original_bytes: 24, redacted_bytes: 16,
             redaction_count: 1, sanitized_text: "adapter evidence".into(),
         };
         repo.persist(&binding, &evidence).await.expect("persist authorized evidence receipt");
