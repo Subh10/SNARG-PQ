@@ -171,6 +171,7 @@ SQL
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE snarg_tenant_identity_owner;
+ALTER TABLE aegis_authority.orchestration_connector_grants DISABLE ROW LEVEL SECURITY;
 ALTER TABLE aegis_authority.orchestration_connector_grants
  DISABLE TRIGGER orchestration_connector_grants_append_only;
 UPDATE aegis_authority.orchestration_connector_grants
@@ -179,6 +180,8 @@ UPDATE aegis_authority.orchestration_connector_grants
    AND grant_id='00000000-0000-4000-8000-000000000901';
 ALTER TABLE aegis_authority.orchestration_connector_grants
  ENABLE TRIGGER orchestration_connector_grants_append_only;
+ALTER TABLE aegis_authority.orchestration_connector_grants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE aegis_authority.orchestration_connector_grants FORCE ROW LEVEL SECURITY;
 COMMIT;
 SQL
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
@@ -222,6 +225,7 @@ SQL
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE snarg_tenant_identity_owner;
+ALTER TABLE aegis_authority.orchestration_run_requests DISABLE ROW LEVEL SECURITY;
 ALTER TABLE aegis_authority.orchestration_run_requests
  DISABLE TRIGGER orchestration_run_request_guard;
 UPDATE aegis_authority.orchestration_run_requests
@@ -230,6 +234,8 @@ UPDATE aegis_authority.orchestration_run_requests
    AND run_id='00000000-0000-4000-8000-000000000701';
 ALTER TABLE aegis_authority.orchestration_run_requests
  ENABLE TRIGGER orchestration_run_request_guard;
+ALTER TABLE aegis_authority.orchestration_run_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE aegis_authority.orchestration_run_requests FORCE ROW LEVEL SECURITY;
 COMMIT;
 SQL
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
