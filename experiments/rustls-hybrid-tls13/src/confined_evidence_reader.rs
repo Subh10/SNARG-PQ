@@ -72,6 +72,9 @@ mod linux {
                 return Err("allowlisted evidence root must be an absolute path".into());
             }
             let relative_root = root_path.strip_prefix("/").map_err(|e| e.to_string())?;
+            if relative_root.as_os_str().is_empty() {
+                return Err("filesystem root cannot be used as an evidence root".into());
+            }
             let root_c = CString::new(relative_root.as_os_str().as_encoded_bytes())
                 .map_err(|_| "allowlisted evidence root contains NUL".to_owned())?;
             let filesystem_root = OpenOptions::new()
@@ -228,6 +231,18 @@ mod confined_tests {
         let linked_root = root.with_extension("linked");
         symlink(&root, &linked_root).unwrap();
         assert!(ConfinedEvidenceReader::open(&linked_root, EvidenceReadPolicy::default()).is_err());
+
+        // A symlink in a parent component must also fail closed.
+        let parent = root.with_extension("parent");
+        fs::create_dir(&parent).unwrap();
+        let nested = parent.join("nested");
+        fs::create_dir(&nested).unwrap();
+        let parent_link = root.with_extension("parent-link");
+        symlink(&parent, &parent_link).unwrap();
+        assert!(ConfinedEvidenceReader::open(parent_link.join("nested"), EvidenceReadPolicy::default()).is_err());
+        fs::remove_file(parent_link).unwrap();
+        fs::remove_dir_all(parent).unwrap();
+
         fs::remove_file(linked_root).unwrap();
         fs::remove_dir_all(root).unwrap();
         fs::remove_dir_all(outside).unwrap();
