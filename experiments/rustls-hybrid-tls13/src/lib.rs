@@ -30,6 +30,7 @@ pub mod telemetry_outbox_dispatch;
 pub mod telemetry_outbox_worker;
 pub mod telemetry_outbox_worker_host;
 pub mod telemetry_outbox_worker_metrics;
+pub mod telemetry_http;
 
 #[cfg(test)]
 mod verifier_authenticated_trust_domain_tests;
