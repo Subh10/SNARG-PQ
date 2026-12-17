@@ -19,7 +19,7 @@ fn workload_login_transit_wrap_unwrap_renew_and_revoke() {
 
     let mut session = OpenBaoWorkloadTransitSession::new(
         &address,
-        role_id,
+        role_id.clone(),
         secret_id,
         "transit",
         "snarg-ci-key",
