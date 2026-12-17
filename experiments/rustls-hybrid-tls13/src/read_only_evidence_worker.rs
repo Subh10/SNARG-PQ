@@ -73,8 +73,8 @@ pub fn sanitize_evidence(
 
     // Process one line at a time so multi-word forms such as
     // "Authorization: Bearer <credential>" are detected as a single value.
-    for line in input.split_inclusive('\\n') {
-        let line_without_newline = line.strip_suffix('\\n').unwrap_or(line);
+    for line in input.split_inclusive('\n') {
+        let line_without_newline = line.strip_suffix('\n').unwrap_or(line);
         let lower = line_without_newline.to_ascii_lowercase();
         let markers = [
             "authorization: bearer ",
@@ -97,8 +97,8 @@ pub fn sanitize_evidence(
         } else {
             output.push_str(line_without_newline);
         }
-        if line.ends_with('\\n') {
-            output.push('\\n');
+        if line.ends_with('\n') {
+            output.push('\n');
         }
         if output.len() > policy.max_output_bytes {
             return Err("sanitized evidence exceeds configured output byte limit");
@@ -132,7 +132,7 @@ mod tests {
 
     #[test]
     fn redacts_credentials_and_returns_digest_not_original_evidence() {
-        let input = b"service=ok\\napi_key=sk-example\\nauthorization: Bearer abc123\\n";
+        let input = b"service=ok\napi_key=sk-example\nauthorization: Bearer abc123\n";
         let result = sanitize_evidence(input, &EvidenceReadPolicy::default()).unwrap();
         assert_eq!(result.redaction_count, 2);
         assert!(!result.sanitized_text.contains("sk-example"));
