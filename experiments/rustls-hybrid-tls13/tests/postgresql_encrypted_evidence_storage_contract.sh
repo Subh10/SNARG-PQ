@@ -18,12 +18,12 @@ SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
 SET ROLE snarg_evidence_retention_authority;
 INSERT INTO aegis_authority.tenant_evidence_encryption_keys
  (tenant_id,key_id,key_version,provider,key_reference,wrapping_algorithm,state)
-VALUES ('tenant-a','00000000-0000-4000-8000-000000000c11',1,
+VALUES ('tenant-a','00000000-0000-4000-8000-000000000c01',1,
  'external_kms','kms://tenant-a/evidence/test-key','kms_envelope_v1','active');
 INSERT INTO aegis_authority.tenant_evidence_encryption_key_events
  (tenant_id,event_id,key_id,key_version,event_type,event_reason)
-VALUES ('tenant-a','00000000-0000-4000-8000-000000000c12',
- '00000000-0000-4000-8000-000000000c11',1,'registered','M15 encrypted storage contract fixture');
+VALUES ('tenant-a','00000000-0000-4000-8000-000000000c02',
+ '00000000-0000-4000-8000-000000000c01',1,'registered','M15 encrypted storage contract fixture');
 RESET ROLE;
 RESET SESSION AUTHORIZATION;
 SQL
@@ -48,7 +48,7 @@ VALUES ('tenant-a','00000000-0000-4000-8000-000000000a50',
  decode(repeat('ab',21),'hex'),
  public.digest(decode(repeat('ab',21),'hex'),'sha256'),
  decode(repeat('11',12),'hex'),decode(repeat('22',32),'hex'),
- '00000000-0000-4000-8000-000000000c11',1);
+ '00000000-0000-4000-8000-000000000c01',1);
 RESET ROLE;
 RESET SESSION AUTHORIZATION;
 SQL
