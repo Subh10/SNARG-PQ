@@ -60,6 +60,10 @@ impl TrustedPostgresReadAuthorization {
         sqlx::query("SET LOCAL ROLE snarg_tenant_runtime")
             .execute(&mut *tx).await
             .map_err(|e| format!("set tenant runtime role: {e}"))?;
+        // Keep each authorization re-check bounded; failure is fail-closed.
+        sqlx::query("SET LOCAL statement_timeout = '2000ms'")
+            .execute(&mut *tx).await
+            .map_err(|e| format!("set authorization statement timeout: {e}"))?;
 
         let (database_login, tenant_id): (String, Option<String>) = sqlx::query_as(
             "SELECT session_user::text, aegis_authority.current_tenant_id()"
@@ -128,6 +132,11 @@ impl TrustedPostgresReadAuthorization {
                  AND g.scope->>'external_side_effects'='false'
                  AND COALESCE(g.scope->>'resource_prefix','') <> ''
                  AND left($6, length(g.scope->>'resource_prefix'))=g.scope->>'resource_prefix'
+                 AND (
+                   right(g.scope->>'resource_prefix', 1)='/'
+                   OR length($6)=length(g.scope->>'resource_prefix')
+                   OR substring($6 from length(g.scope->>'resource_prefix')+1 for 1)='/'
+                 )
                  AND i.connector_id='local_evidence_reader'
                  AND i.authorized_database_login=session_user
                  AND i.fencing_token=r.fencing_token
