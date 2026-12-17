@@ -198,9 +198,18 @@ mod tests {
             assert!(!evidence.sanitized_text.contains(secret));
         }
         repo.persist(&binding, &evidence).await.expect("persist authorized evidence receipt");
-        let page = repo.list_for_run_page(binding.run_id, None, 1).await.expect("retrieve tenant-scoped page");
-        let record = page.records.iter().find(|row| row.result_id == binding.result_id).expect("inserted receipt");
-        assert!(page.next_cursor.is_none(), "single result fits in one page");
+        let mut second_binding = binding.clone();
+        second_binding.result_id = Uuid::parse_str("00000000-0000-4000-8000-000000000a22").unwrap();
+        second_binding.idempotency_key = "tenant-a:adapter-evidence-result-second".into();
+        repo.persist(&second_binding, &evidence).await.expect("persist second authorized receipt");
+        let first_page = repo.list_for_run_page(binding.run_id, None, 1).await.expect("retrieve first tenant-scoped page");
+        assert_eq!(first_page.records.len(), 1);
+        let cursor = first_page.next_cursor.expect("second receipt requires continuation cursor");
+        let second_page = repo.list_for_run_page(binding.run_id, Some(cursor), 1).await.expect("retrieve continuation page");
+        assert_eq!(second_page.records.len(), 1);
+        assert_eq!(second_page.records[0].result_id, second_binding.result_id);
+        assert!(second_page.next_cursor.is_none(), "last page has no continuation");
+        let record = first_page.records.iter().find(|row| row.result_id == binding.result_id).expect("first inserted receipt");
         assert_eq!(record.sanitized_payload, evidence.sanitized_text);
         assert!(!record.sanitized_payload.contains("super-secret-token"));
         assert!(!record.sanitized_payload.contains("sk-live-example"));
