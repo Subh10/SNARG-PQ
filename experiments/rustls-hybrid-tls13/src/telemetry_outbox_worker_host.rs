@@ -3,11 +3,11 @@ use std::{sync::Arc, time::Duration as StdDuration};
 use chrono::Duration;
 use tokio::{sync::watch, task::JoinSet, time::MissedTickBehavior};
 
-use crate::telemetry_outbox_dispatch::{
-    DispatchError, DispatchOutcome, TelemetryOutboxRepository,
-};
+use crate::telemetry_outbox_dispatch::TelemetryOutboxRepository;
 
-use super::telemetry_outbox_worker::{dispatch_once, TelemetrySink};
+use super::telemetry_outbox_worker::{
+    dispatch_once, DispatchError, DispatchOutcome, TelemetrySink,
+};
 
 #[derive(Clone, Debug)]
 pub struct WorkerConfig {
