@@ -13,7 +13,7 @@ The profile does not initially cover streaming, multipart uploads, WebSockets, s
 Keep four layers distinct:
 
 1. **Transport:** TLS 1.3 protects each network hop and authenticates its transport peer.
-2. **Application envelope:** AEGIS-PQ protects the selected request or response payload between the client and destination service.
+2. **Application envelope:** SNARG-PQ protects the selected request or response payload between the client and destination service.
 3. **Application identity and authorization:** established identity mechanisms authenticate the caller and authorize the operation.
 4. **Replay/idempotency state:** service-side application state prevents duplicate execution and enforces request freshness.
 
