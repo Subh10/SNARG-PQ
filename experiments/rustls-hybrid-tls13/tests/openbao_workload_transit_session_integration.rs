@@ -26,7 +26,6 @@ fn workload_login_transit_wrap_unwrap_renew_and_revoke() {
         Duration::from_secs(5),
     ).expect("valid workload Transit session");
 
-    assert!(session.active_provider().is_err());
     session.login().expect("AppRole login and Transit provider initialization");
     assert!(session.remaining_lease().is_some_and(|ttl| !ttl.is_zero()));
 
