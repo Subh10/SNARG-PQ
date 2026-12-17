@@ -5,19 +5,15 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 GRANT snarg_evidence_retention_authority TO snarg_test_tenant_a_worker;
 GRANT snarg_evidence_retention_authority TO snarg_test_tenant_b;
 SQL
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+# The encrypted evidence storage contract has already registered the
+# active key reference and immutable registration event used by live receipts.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx '1|1'
 SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
 SET ROLE snarg_evidence_retention_authority;
-INSERT INTO aegis_authority.tenant_evidence_encryption_keys
- (tenant_id,key_id,key_version,provider,key_reference,wrapping_algorithm,state)
-VALUES ('tenant-a','00000000-0000-4000-8000-000000000c01',1,
- 'external_kms','kms://tenant-a/evidence/key-1','kms_envelope_v1','active');
-INSERT INTO aegis_authority.tenant_evidence_encryption_key_events
- (tenant_id,event_id,key_id,key_version,event_type,event_reason)
-VALUES ('tenant-a','00000000-0000-4000-8000-000000000c02',
- '00000000-0000-4000-8000-000000000c01',1,'registered','Initial tenant evidence key registration');
-RESET ROLE;
-RESET SESSION AUTHORIZATION;
+SELECT (SELECT count(*) FROM aegis_authority.tenant_evidence_encryption_keys
+         WHERE key_id='00000000-0000-4000-8000-000000000c01' AND state='active'),
+       (SELECT count(*) FROM aegis_authority.tenant_evidence_encryption_key_events
+         WHERE event_id='00000000-0000-4000-8000-000000000c02');
 SQL
 # A tenant may not have two active key versions simultaneously.
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'

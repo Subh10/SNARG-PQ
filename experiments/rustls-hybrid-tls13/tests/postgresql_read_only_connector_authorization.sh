@@ -55,8 +55,10 @@ SNARG_EXPECT_READ_AUTH=allow cargo test \
   postgres_read_authorization::tests::live_postgres_authorization_tracks_connector_grant_revocation \
   -- --exact --ignored --nocapture
 
-# Persist and validate a positive evidence receipt before this fixture revokes its grant.
+# Exercise legacy M12 SQL compatibility first; existing rows remain readable.
 bash experiments/rustls-hybrid-tls13/tests/postgresql_guarded_evidence_result_contract.sh
+# Cut over new writes to ciphertext-only, then exercise the Rust KMS-provider boundary.
+bash experiments/rustls-hybrid-tls13/tests/postgresql_encrypted_evidence_storage_contract.sh
 cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml \
   postgres_evidence_results::tests::persists_and_retrieves_sanitized_evidence_for_authorized_run \
   -- --exact --ignored --nocapture
@@ -96,15 +98,18 @@ SET ROLE snarg_tenant_runtime;
 INSERT INTO aegis_authority.orchestration_evidence_results
  (tenant_id,result_id,intent_id,run_id,grant_id,fencing_token,action_digest,
   resource_path,source_sha256,sanitized_sha256,original_bytes,sanitized_bytes,
-  redaction_count,sanitized_payload,idempotency_key)
+  redaction_count,sanitized_payload,idempotency_key,payload_storage,ciphertext,
+  ciphertext_sha256,nonce,wrapped_dek,encryption_key_id,encryption_key_version)
 VALUES ('tenant-a','00000000-0000-4000-8000-000000000a31',
  '00000000-0000-4000-8000-000000000902',
  '00000000-0000-4000-8000-000000000701',
  '00000000-0000-4000-8000-000000000901',1,
  decode(repeat('ab',32),'hex'),'artifact:123/evidence.txt',
- decode(repeat('cd',32),'hex'),
- public.digest(convert_to('revoked evidence','UTF8'),'sha256'),
- 16,16,0,'revoked evidence','tenant-a:revoked-evidence-result');
+ decode(repeat('cd',32),'hex'),decode(repeat('ef',32),'hex'),
+ 16,16,0,NULL,'tenant-a:revoked-evidence-result','envelope_v1',
+ decode(repeat('ab',32),'hex'),public.digest(decode(repeat('ab',32),'hex'),'sha256'),
+ decode(repeat('11',12),'hex'),decode(repeat('22',32),'hex'),
+ '00000000-0000-4000-8000-000000000c11',1);
 SQL
 then
  echo "ERROR: evidence receipt was accepted after grant revocation" >&2
@@ -212,15 +217,18 @@ SET ROLE snarg_tenant_runtime;
 INSERT INTO aegis_authority.orchestration_evidence_results
  (tenant_id,result_id,intent_id,run_id,grant_id,fencing_token,action_digest,
   resource_path,source_sha256,sanitized_sha256,original_bytes,sanitized_bytes,
-  redaction_count,sanitized_payload,idempotency_key)
+  redaction_count,sanitized_payload,idempotency_key,payload_storage,ciphertext,
+  ciphertext_sha256,nonce,wrapped_dek,encryption_key_id,encryption_key_version)
 VALUES ('tenant-a','00000000-0000-4000-8000-000000000a42',
  '00000000-0000-4000-8000-000000000907',
  '00000000-0000-4000-8000-000000000701',
  '00000000-0000-4000-8000-000000000906',1,
  decode(repeat('ab',32),'hex'),'artifact:123/evidence.txt',
- decode(repeat('cd',32),'hex'),
- public.digest(convert_to('expired lease','UTF8'),'sha256'),
- 13,13,0,'expired lease','tenant-a:expired-lease-result');
+ decode(repeat('cd',32),'hex'),decode(repeat('ef',32),'hex'),
+ 13,13,0,NULL,'tenant-a:expired-lease-result','envelope_v1',
+ decode(repeat('ab',29),'hex'),public.digest(decode(repeat('ab',29),'hex'),'sha256'),
+ decode(repeat('11',12),'hex'),decode(repeat('22',32),'hex'),
+ '00000000-0000-4000-8000-000000000c11',1);
 SQL
 then
  echo "ERROR: evidence receipt was accepted with an expired worker lease" >&2

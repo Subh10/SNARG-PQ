@@ -1,5 +1,6 @@
 //! Tenant-bound persistence and retrieval for sanitized read-only evidence receipts.
 use crate::read_only_evidence_worker::SanitizedEvidence;
+use crate::evidence_envelope_encryption::{decrypt_evidence, encrypt_evidence, EncryptedEvidence, EvidenceAad, EvidenceDekProvider};
 use sha2::Digest;
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
@@ -43,7 +44,11 @@ pub struct EvidenceResultRecord {
     pub fencing_token: i64, pub action_digest: Vec<u8>, pub resource_path: String,
     pub source_sha256: Vec<u8>, pub sanitized_sha256: Vec<u8>,
     pub original_bytes: i32, pub sanitized_bytes: i32, pub redaction_count: i32,
-    pub sanitized_payload: String, pub recorded_by: String,
+    pub sanitized_payload: Option<String>, pub payload_storage: String,
+    pub ciphertext: Option<Vec<u8>>, pub ciphertext_sha256: Option<Vec<u8>>,
+    pub nonce: Option<Vec<u8>>, pub wrapped_dek: Option<Vec<u8>>,
+    pub encryption_key_id: Option<Uuid>, pub encryption_key_version: Option<i32>,
+    pub recorded_by: String,
     pub recorded_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -68,7 +73,7 @@ impl TrustedPostgresEvidenceResults {
         Ok(tx)
     }
 
-    /// Persist sanitized output; database triggers independently revalidate all authorization bindings.
+    /// Legacy M12 plaintext writer retained for pre-cutover compatibility tests only.\n    /// Migration 0023 rejects new rows written through this method.
     pub async fn persist(&self, binding: &EvidenceResultBinding, evidence: &SanitizedEvidence) -> Result<(), sqlx::Error> {
         if binding.fencing_token <= 0 || binding.resource_path.trim().is_empty()
             || binding.idempotency_key.trim().is_empty() || evidence.original_bytes > 262_144
@@ -97,6 +102,106 @@ impl TrustedPostgresEvidenceResults {
         tx.commit().await
     }
 
+    /// Encrypt sanitized evidence with a tenant-bound DEK and persist ciphertext only.
+    /// The caller supplies a provider backed by the tenant's configured external KMS.
+    pub async fn persist_encrypted(
+        &self,
+        binding: &EvidenceResultBinding,
+        evidence: &SanitizedEvidence,
+        provider: &impl EvidenceDekProvider,
+        key_id: Uuid,
+        key_version: u32,
+    ) -> Result<(), sqlx::Error> {
+        if binding.fencing_token <= 0 || binding.resource_path.trim().is_empty()
+            || binding.idempotency_key.trim().is_empty() || evidence.original_bytes > 262_144
+            || evidence.redacted_bytes > 262_144 || evidence.sanitized_text.len() != evidence.redacted_bytes
+            || evidence.redaction_count > 100_000 || key_version == 0 {
+            return Err(sqlx::Error::Protocol("encrypted evidence receipt exceeds validated bounds".into()));
+        }
+        let aad = EvidenceAad {
+            tenant_id: self.expected_tenant_id.clone(),
+            result_id: binding.result_id,
+            run_id: binding.run_id,
+            grant_id: binding.grant_id,
+            resource_path: binding.resource_path.clone(),
+            key_id,
+            key_version,
+        };
+        let encrypted = encrypt_evidence(provider, &aad, evidence.sanitized_text.as_bytes())
+            .map_err(sqlx::Error::Protocol)?;
+        let cipher_digest: [u8; 32] = sha2::Sha256::digest(&encrypted.ciphertext).into();
+        let plain_digest: [u8; 32] = sha2::Sha256::digest(evidence.sanitized_text.as_bytes()).into();
+        let mut tx = self.begin_verified().await?;
+        sqlx::query(
+            "INSERT INTO aegis_authority.orchestration_evidence_results
+             (tenant_id,result_id,intent_id,run_id,grant_id,fencing_token,action_digest,
+              resource_path,source_sha256,sanitized_sha256,original_bytes,sanitized_bytes,
+              redaction_count,sanitized_payload,idempotency_key,payload_storage,ciphertext,
+              ciphertext_sha256,nonce,wrapped_dek,encryption_key_id,encryption_key_version)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NULL,$14,
+                     'envelope_v1',$15,$16,$17,$18,$19,$20)"
+        )
+        .bind(&self.expected_tenant_id).bind(binding.result_id).bind(binding.intent_id)
+        .bind(binding.run_id).bind(binding.grant_id).bind(binding.fencing_token)
+        .bind(binding.action_digest.to_vec()).bind(&binding.resource_path)
+        .bind(evidence.content_sha256.to_vec()).bind(plain_digest.to_vec())
+        .bind(i32::try_from(evidence.original_bytes).map_err(|_| sqlx::Error::Protocol("original byte count overflow".into()))?)
+        .bind(i32::try_from(evidence.redacted_bytes).map_err(|_| sqlx::Error::Protocol("sanitized byte count overflow".into()))?)
+        .bind(i32::try_from(evidence.redaction_count).map_err(|_| sqlx::Error::Protocol("redaction count overflow".into()))?)
+        .bind(&binding.idempotency_key).bind(&encrypted.ciphertext).bind(cipher_digest.to_vec())
+        .bind(encrypted.nonce.to_vec()).bind(&encrypted.wrapped_dek)
+        .bind(encrypted.key_id).bind(i32::try_from(encrypted.key_version)
+            .map_err(|_| sqlx::Error::Protocol("encryption key version overflow".into()))?)
+        .execute(&mut *tx).await?;
+        tx.commit().await
+    }
+
+    /// Decrypt one retrieved envelope after tenant-bound retrieval and authenticated context reconstruction.
+    pub fn decrypt_record(
+        &self,
+        provider: &impl EvidenceDekProvider,
+        record: &EvidenceResultRecord,
+    ) -> Result<Vec<u8>, String> {
+        if record.payload_storage != "envelope_v1" {
+            return Err("legacy plaintext evidence must use its explicit legacy handling path".into());
+        }
+        let key_id = record.encryption_key_id.ok_or("encrypted evidence is missing key id")?;
+        let key_version = u32::try_from(record.encryption_key_version.ok_or("encrypted evidence is missing key version")?)
+            .map_err(|_| "invalid evidence key version")?;
+        let nonce: [u8; 12] = record.nonce.as_deref().ok_or("encrypted evidence is missing nonce")?
+            .try_into().map_err(|_| "invalid evidence nonce length")?;
+        let aad = EvidenceAad {
+            tenant_id: self.expected_tenant_id.clone(),
+            result_id: record.result_id,
+            run_id: record.run_id,
+            grant_id: record.grant_id,
+            resource_path: record.resource_path.clone(),
+            key_id,
+            key_version,
+        };
+        let ciphertext = record.ciphertext.clone().ok_or("encrypted evidence is missing ciphertext")?;
+        let stored_ciphertext_digest = record.ciphertext_sha256.as_deref()
+            .ok_or("encrypted evidence is missing ciphertext digest")?;
+        let actual_ciphertext_digest: [u8; 32] = sha2::Sha256::digest(&ciphertext).into();
+        if stored_ciphertext_digest != actual_ciphertext_digest.as_slice() {
+            return Err("encrypted evidence ciphertext digest mismatch".into());
+        }
+        let encrypted = EncryptedEvidence {
+            algorithm: "AES-256-GCM+KMS-WRAP-v1",
+            nonce,
+            ciphertext,
+            wrapped_dek: record.wrapped_dek.clone().ok_or("encrypted evidence is missing wrapped DEK")?,
+            key_id,
+            key_version,
+        };
+        let plaintext = decrypt_evidence(provider, &aad, &encrypted)?;
+        let digest: [u8; 32] = sha2::Sha256::digest(&plaintext).into();
+        if record.sanitized_sha256.as_slice() != digest.as_slice() {
+            return Err("decrypted evidence plaintext digest mismatch".into());
+        }
+        Ok(plaintext)
+    }
+
     /// Backwards-compatible bounded listing; prefer the cursor API for new callers.
     pub async fn list_for_run(&self, run_id: Uuid, limit: i64) -> Result<Vec<EvidenceResultRecord>, sqlx::Error> {
         Ok(self.list_for_run_page(run_id, None, limit).await?.records)
@@ -116,7 +221,9 @@ impl TrustedPostgresEvidenceResults {
         let rows = sqlx::query(
             "SELECT result_id,intent_id,run_id,grant_id,fencing_token,action_digest,
                     resource_path,source_sha256,sanitized_sha256,original_bytes,sanitized_bytes,
-                    redaction_count,sanitized_payload,recorded_by::text AS recorded_by,recorded_at
+                    redaction_count,sanitized_payload,payload_storage,ciphertext,ciphertext_sha256,
+                    nonce,wrapped_dek,encryption_key_id,encryption_key_version,
+                    recorded_by::text AS recorded_by,recorded_at
                FROM aegis_authority.orchestration_evidence_results
               WHERE tenant_id=$1 AND run_id=$2
                 AND ($3::timestamptz IS NULL OR (recorded_at,result_id)>($3,$4))
@@ -141,6 +248,10 @@ impl TrustedPostgresEvidenceResults {
             source_sha256: row.get("source_sha256"), sanitized_sha256: row.get("sanitized_sha256"),
             original_bytes: row.get("original_bytes"), sanitized_bytes: row.get("sanitized_bytes"),
             redaction_count: row.get("redaction_count"), sanitized_payload: row.get("sanitized_payload"),
+            payload_storage: row.get("payload_storage"), ciphertext: row.get("ciphertext"),
+            ciphertext_sha256: row.get("ciphertext_sha256"), nonce: row.get("nonce"),
+            wrapped_dek: row.get("wrapped_dek"), encryption_key_id: row.get("encryption_key_id"),
+            encryption_key_version: row.get("encryption_key_version"),
             recorded_by: row.get("recorded_by"), recorded_at: row.get("recorded_at"),
         }).collect();
         tx.commit().await?;
@@ -152,8 +263,20 @@ impl TrustedPostgresEvidenceResults {
 mod tests {
     use super::*;
     use crate::read_only_evidence_worker::SanitizedEvidence;
+    use crate::evidence_envelope_encryption::EvidenceDekProvider;
     use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
     use std::{env, str::FromStr};
+
+    // Test-only provider: production deployments must inject a real KMS adapter.
+    struct TestDekProvider;
+    impl EvidenceDekProvider for TestDekProvider {
+        fn wrap_dek(&self, _: &EvidenceAad, dek: &[u8; 32]) -> Result<Vec<u8>, String> {
+            Ok(dek.to_vec())
+        }
+        fn unwrap_dek(&self, _: &EvidenceAad, wrapped: &[u8]) -> Result<[u8; 32], String> {
+            wrapped.try_into().map_err(|_| "invalid test wrapped DEK".into())
+        }
+    }
 
     #[tokio::test]
     async fn rejects_empty_identity_and_invalid_page_sizes() {
@@ -197,26 +320,33 @@ mod tests {
         for secret in ["private-secret", "token-value", "pw-value"] {
             assert!(!evidence.sanitized_text.contains(secret));
         }
-        repo.persist(&binding, &evidence).await.expect("persist authorized evidence receipt");
+        let provider = TestDekProvider;
+        let key_id = Uuid::parse_str("00000000-0000-4000-8000-000000000c01").unwrap();
+        repo.persist_encrypted(&binding, &evidence, &provider, key_id, 1).await
+            .expect("persist authorized ciphertext-only evidence receipt");
         let mut second_binding = binding.clone();
         second_binding.result_id = Uuid::parse_str("00000000-0000-4000-8000-000000000a22").unwrap();
         second_binding.idempotency_key = "tenant-a:adapter-evidence-result-second".into();
-        repo.persist(&second_binding, &evidence).await.expect("persist second authorized receipt");
-        // The SQL contract has already inserted its own valid receipt for this run.
-        // Page at two rows so both adapter receipts are covered without assuming an empty fixture.
+        repo.persist_encrypted(&second_binding, &evidence, &provider, key_id, 1).await
+            .expect("persist second authorized ciphertext-only receipt");
+        // The SQL contract has already inserted two valid receipts for this run.
+        // Page at two rows to cover the complete four-receipt fixture.
         let first_page = repo.list_for_run_page(binding.run_id, None, 2).await.expect("retrieve first tenant-scoped page");
         assert_eq!(first_page.records.len(), 2);
         let cursor = first_page.next_cursor.expect("fixture has a third receipt requiring continuation");
         let second_page = repo.list_for_run_page(binding.run_id, Some(cursor), 2).await.expect("retrieve continuation page");
-        assert_eq!(second_page.records.len(), 1);
-        assert_eq!(second_page.records[0].result_id, second_binding.result_id);
+        assert_eq!(second_page.records.len(), 2);
+        assert!(second_page.records.iter().any(|row| row.result_id == second_binding.result_id), "second adapter receipt is on the continuation page");
         assert!(second_page.next_cursor.is_none(), "last page has no continuation");
-        let record = first_page.records.iter().find(|row| row.result_id == binding.result_id).expect("first adapter receipt is on first page");
-        assert_eq!(record.sanitized_payload, evidence.sanitized_text);
-        assert!(!record.sanitized_payload.contains("super-secret-token"));
-        assert!(!record.sanitized_payload.contains("sk-live-example"));
-        for secret in ["private-secret", "token-value", "pw-value"] {
-            assert!(!record.sanitized_payload.contains(secret));
+        let record = first_page.records.iter().chain(second_page.records.iter())
+            .find(|row| row.result_id == binding.result_id).expect("first adapter receipt is present across both pages");
+        assert!(record.sanitized_payload.is_none(), "encrypted receipts must not persist plaintext");
+        assert_eq!(record.payload_storage, "envelope_v1");
+        let decrypted = repo.decrypt_record(&provider, record).expect("authenticate and decrypt evidence");
+        assert_eq!(decrypted, evidence.sanitized_text.as_bytes());
+        let ciphertext = record.ciphertext.as_ref().expect("ciphertext is persisted");
+        for secret in ["super-secret-token", "sk-live-example", "private-secret", "token-value", "pw-value"] {
+            assert!(!String::from_utf8_lossy(ciphertext).contains(secret));
         }
         assert_eq!(record.source_sha256, evidence.content_sha256.to_vec());
         assert_eq!(record.original_bytes, evidence.original_bytes as i32);
