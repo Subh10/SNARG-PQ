@@ -4,7 +4,7 @@ This document describes the opt-in primitive API currently proposed in PR #6. It
 
 ## Feature gate
 
-The API is available only when the `aegis-pq-core/ml-kem-aead` Cargo feature is enabled. This feature also enables the ML-KEM API and HKDF integration. The crate's default feature set remains unchanged.
+The API is available only when the `snarg-pq-core/ml-kem-aead` Cargo feature is enabled. This feature also enables the ML-KEM API and HKDF integration. The crate's default feature set remains unchanged.
 
 ## Operation model
 
