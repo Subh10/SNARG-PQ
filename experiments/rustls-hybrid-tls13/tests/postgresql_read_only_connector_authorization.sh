@@ -89,6 +89,28 @@ VALUES ('tenant-a','00000000-0000-4000-8000-000000000904',
 RESET SESSION AUTHORIZATION;
 SQL
 
+# A receipt cannot be persisted after the operator revokes its grant.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
+SET ROLE snarg_tenant_runtime;
+INSERT INTO aegis_authority.orchestration_evidence_results
+ (tenant_id,result_id,intent_id,run_id,grant_id,fencing_token,action_digest,
+  resource_path,source_sha256,sanitized_sha256,original_bytes,sanitized_bytes,
+  redaction_count,sanitized_payload,idempotency_key)
+VALUES ('tenant-a','00000000-0000-4000-8000-000000000a31',
+ '00000000-0000-4000-8000-000000000902',
+ '00000000-0000-4000-8000-000000000701',
+ '00000000-0000-4000-8000-000000000901',1,
+ decode(repeat('ab',32),'hex'),'artifact:123/evidence.txt',
+ decode(repeat('cd',32),'hex'),
+ public.digest(convert_to('revoked evidence','UTF8'),'sha256'),
+ 16,16,0,'revoked evidence','tenant-a:revoked-evidence-result');
+SQL
+then
+ echo "ERROR: evidence receipt was accepted after grant revocation" >&2
+ exit 1
+fi
+
 # The Rust adapter must deny the same read immediately after the grant is revoked.
 SNARG_EXPECT_READ_AUTH=deny cargo test \
   --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml \
