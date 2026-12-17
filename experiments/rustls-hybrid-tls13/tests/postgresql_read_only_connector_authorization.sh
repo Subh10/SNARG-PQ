@@ -189,7 +189,7 @@ RESET SESSION AUTHORIZATION;
 SQL
 
 # Expired worker leases must independently reject evidence receipts. Only the
-# run-queue transition trigger is bypassed while preparing this disposable fixture.
+# run-queue transition trigger and RLS are bypassed only while preparing this disposable fixture.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE snarg_tenant_identity_owner;
