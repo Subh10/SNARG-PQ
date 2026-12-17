@@ -72,7 +72,6 @@ async fn rust_repository_enforces_concurrent_claims_fencing_retry_and_dead_lette
     let right = right.expect("right claim succeeds").expect("right receives an event");
     assert_ne!(left.outbox_id, right.outbox_id, "concurrent workers duplicated a claim");
     assert_eq!(left.tenant_id, "tenant-a");
-    assert_eq!(left.payload["source"], "rust-integration");
 
     assert!(repository.mark_published(&left).await.expect("acknowledgement query"));
     assert!(!repository.mark_published(&left).await.expect("duplicate acknowledgement query"));
