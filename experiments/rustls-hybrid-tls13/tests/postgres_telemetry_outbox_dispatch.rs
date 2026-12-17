@@ -100,9 +100,20 @@ async fn rust_repository_enforces_concurrent_claims_fencing_retry_and_dead_lette
         Some(DeliveryFailureOutcome::RetryScheduled)
     );
     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-    let second = repository.claim_one("worker-retry", Duration::seconds(30), 2)
-        .await.expect("retry claim").expect("retry becomes available");
-    assert_eq!(second.outbox_id, retry_outbox_id);
+    // The disposable tenant database is shared with earlier contract fixtures,
+    // so unrelated pending telemetry rows may be ahead of this retry in the
+    // tenant-wide queue. Acknowledge those rows until this test's retry is
+    // reclaimed; never assume a globally empty tenant queue.
+    let second = loop {
+        let claimed = repository.claim_one("worker-retry", Duration::seconds(30), 2)
+            .await.expect("retry claim").expect("retry or fixture row becomes available");
+        if claimed.outbox_id == retry_outbox_id {
+            break claimed;
+        }
+        assert!(repository.mark_published(&claimed).await
+            .expect("acknowledge unrelated fixture row"),
+            "fixture row must still be owned by this worker");
+    };
     assert_eq!(second.attempt, 2);
     assert_eq!(
         repository.record_failure(&second, "permanent_failure", 2).await.unwrap(),
