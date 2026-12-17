@@ -48,7 +48,7 @@ pub struct OpenBaoAppRoleAuth {
 impl OpenBaoAppRoleAuth {
     pub fn new(base_url: &str, role_id: String, secret_id: String, timeout: Duration) -> Result<Self, String> {
         if role_id.trim().is_empty() || secret_id.trim().is_empty()
-            || [role_id.as_bytes(), secret_id.as_bytes()].iter().any(|v| v.iter().any(|b| *b == b'\\r' || *b == b'\\n')) {
+            || [role_id.as_bytes(), secret_id.as_bytes()].iter().any(|v| v.iter().any(|b| *b == b'\r' || *b == b'\n')) {
             return Err("OpenBao AppRole credentials are empty or malformed".into());
         }
         if timeout.is_zero() || timeout > Duration::from_secs(30) {
