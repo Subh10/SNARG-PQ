@@ -302,6 +302,10 @@ jobs:
         env:
           DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_test
         run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml --test postgres_openbao_key_resolver -- --ignored --nocapture
+      - name: Exercise Rust telemetry outbox repository against PostgreSQL
+        env:
+          DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_test
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml --test postgres_telemetry_outbox_dispatch -- --ignored --nocapture
 
   openbao-auth-integration:
     name: Disposable OpenBao workload-authenticated Transit lifecycle
