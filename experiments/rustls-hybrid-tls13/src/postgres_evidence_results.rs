@@ -256,8 +256,20 @@ impl TrustedPostgresEvidenceResults {
 mod tests {
     use super::*;
     use crate::read_only_evidence_worker::SanitizedEvidence;
+    use crate::evidence_envelope_encryption::EvidenceDekProvider;
     use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
     use std::{env, str::FromStr};
+
+    // Test-only provider: production deployments must inject a real KMS adapter.
+    struct TestDekProvider;
+    impl EvidenceDekProvider for TestDekProvider {
+        fn wrap_dek(&self, _: &EvidenceAad, dek: &[u8; 32]) -> Result<Vec<u8>, String> {
+            Ok(dek.to_vec())
+        }
+        fn unwrap_dek(&self, _: &EvidenceAad, wrapped: &[u8]) -> Result<[u8; 32], String> {
+            wrapped.try_into().map_err(|_| "invalid test wrapped DEK".into())
+        }
+    }
 
     #[tokio::test]
     async fn rejects_empty_identity_and_invalid_page_sizes() {
@@ -301,11 +313,15 @@ mod tests {
         for secret in ["private-secret", "token-value", "pw-value"] {
             assert!(!evidence.sanitized_text.contains(secret));
         }
-        repo.persist(&binding, &evidence).await.expect("persist authorized evidence receipt");
+        let provider = TestDekProvider;
+        let key_id = Uuid::parse_str("00000000-0000-4000-8000-000000000c11").unwrap();
+        repo.persist_encrypted(&binding, &evidence, &provider, key_id, 1).await
+            .expect("persist authorized ciphertext-only evidence receipt");
         let mut second_binding = binding.clone();
         second_binding.result_id = Uuid::parse_str("00000000-0000-4000-8000-000000000a22").unwrap();
         second_binding.idempotency_key = "tenant-a:adapter-evidence-result-second".into();
-        repo.persist(&second_binding, &evidence).await.expect("persist second authorized receipt");
+        repo.persist_encrypted(&second_binding, &evidence, &provider, key_id, 1).await
+            .expect("persist second authorized ciphertext-only receipt");
         // The SQL contract has already inserted its own valid receipt for this run.
         // Page at two rows so both adapter receipts are covered without assuming an empty fixture.
         let first_page = repo.list_for_run_page(binding.run_id, None, 2).await.expect("retrieve first tenant-scoped page");
@@ -316,11 +332,13 @@ mod tests {
         assert_eq!(second_page.records[0].result_id, second_binding.result_id);
         assert!(second_page.next_cursor.is_none(), "last page has no continuation");
         let record = first_page.records.iter().find(|row| row.result_id == binding.result_id).expect("first adapter receipt is on first page");
-        assert_eq!(record.sanitized_payload, evidence.sanitized_text);
-        assert!(!record.sanitized_payload.contains("super-secret-token"));
-        assert!(!record.sanitized_payload.contains("sk-live-example"));
-        for secret in ["private-secret", "token-value", "pw-value"] {
-            assert!(!record.sanitized_payload.contains(secret));
+        assert!(record.sanitized_payload.is_none(), "encrypted receipts must not persist plaintext");
+        assert_eq!(record.payload_storage, "envelope_v1");
+        let decrypted = repo.decrypt_record(&provider, record).expect("authenticate and decrypt evidence");
+        assert_eq!(decrypted, evidence.sanitized_text.as_bytes());
+        let ciphertext = record.ciphertext.as_ref().expect("ciphertext is persisted");
+        for secret in ["super-secret-token", "sk-live-example", "private-secret", "token-value", "pw-value"] {
+            assert!(!String::from_utf8_lossy(ciphertext).contains(secret));
         }
         assert_eq!(record.source_sha256, evidence.content_sha256.to_vec());
         assert_eq!(record.original_bytes, evidence.original_bytes as i32);
