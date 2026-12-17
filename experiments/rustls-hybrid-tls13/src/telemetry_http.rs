@@ -4,7 +4,7 @@
 //! trusted listener (prefer loopback or a private network) and enforce TLS at
 //! the listener/ingress boundary. Every route is bearer-authenticated.
 
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use axum::{
     body::Body,
@@ -23,7 +23,7 @@ use super::telemetry_outbox_worker_metrics::WorkerMetrics;
 #[derive(Clone)]
 struct TelemetryHttpState {
     metrics: Arc<WorkerMetrics>,
-    bearer_token: Arc<Zeroizing<Vec<u8>>>,
+    bearer_token: TelemetryBearerToken,
 }
 
 /// Construct an authenticated telemetry router.
@@ -39,28 +39,72 @@ pub fn telemetry_router(
         return Err(TelemetryHttpConfigError::BearerTokenTooShort);
     }
 
-    let state = TelemetryHttpState {
-        metrics,
-        bearer_token: Arc::new(Zeroizing::new(bearer_token)),
-    };
+    telemetry_router_with_token(metrics, TelemetryBearerToken::new(bearer_token)?)
+}
 
-    Ok(Router::new()
+/// Mutable in-process bearer-token authority for controlled credential rotation.
+/// Rotation is an embedding-service operation, never an unauthenticated HTTP route.
+#[derive(Clone)]
+pub struct TelemetryBearerToken {
+    current: Arc<RwLock<Zeroizing<Vec<u8>>>>,
+}
+
+impl TelemetryBearerToken {
+    pub fn new(token: Vec<u8>) -> Result<Self, TelemetryHttpConfigError> {
+        validate_bearer_token(&token)?;
+        Ok(Self { current: Arc::new(RwLock::new(Zeroizing::new(token))) })
+    }
+
+    /// Replace the active token. The previous secret is zeroized when dropped.
+    /// A poisoned lock fails closed.
+    pub fn rotate(&self, replacement: Vec<u8>) -> Result<(), TelemetryHttpConfigError> {
+        validate_bearer_token(&replacement)?;
+        let mut current = self.current.write().map_err(|_| TelemetryHttpConfigError::TokenStateUnavailable)?;
+        *current = Zeroizing::new(replacement);
+        Ok(())
+    }
+
+    fn matches(&self, candidate: &[u8]) -> bool {
+        self.current
+            .read()
+            .map(|current| bool::from(candidate.ct_eq(current.as_slice())))
+            .unwrap_or(false)
+    }
+}
+
+fn validate_bearer_token(token: &[u8]) -> Result<(), TelemetryHttpConfigError> {
+    if token.len() < 32 {
+        return Err(TelemetryHttpConfigError::BearerTokenTooShort);
+    }
+    Ok(())
+}
+
+/// Build a router with a shareable token authority. Retain a clone in the
+/// embedding service to rotate credentials without rebuilding the router.
+pub fn telemetry_router_with_token(
+    metrics: Arc<WorkerMetrics>,
+    bearer_token: TelemetryBearerToken,
+) -> Router {
+    let state = TelemetryHttpState { metrics, bearer_token };
+    Router::new()
         .route("/healthz", get(liveness))
         .route("/readyz", get(readiness))
         .route("/metrics", get(prometheus_metrics))
         .with_state(state.clone())
-        .layer(middleware::from_fn_with_state(state, authorize)))
+        .layer(middleware::from_fn_with_state(state, authorize))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TelemetryHttpConfigError {
     BearerTokenTooShort,
+    TokenStateUnavailable,
 }
 
 impl std::fmt::Display for TelemetryHttpConfigError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::BearerTokenTooShort => formatter.write_str("telemetry bearer token must contain at least 32 bytes"),
+            Self::TokenStateUnavailable => formatter.write_str("telemetry bearer token state is unavailable"),
         }
     }
 }
@@ -80,7 +124,7 @@ async fn authorize(
         .map(str::as_bytes);
 
     let authorized = supplied
-        .map(|candidate| bool::from(candidate.ct_eq(state.bearer_token.as_ref().as_slice())))
+        .map(|candidate| state.bearer_token.matches(candidate))
         .unwrap_or(false);
 
     if !authorized {
@@ -153,6 +197,30 @@ mod tests {
             let response = request(router.clone(), path, Some("wrong-token")).await;
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
         }
+    }
+
+    #[tokio::test]
+    async fn token_rotation_immediately_revokes_the_previous_credential() {
+        const NEXT: &[u8] = b"abcdef0123456789abcdef0123456789";
+        let authority = TelemetryBearerToken::new(TOKEN.to_vec()).unwrap();
+        let router = telemetry_router_with_token(Arc::new(WorkerMetrics::default()), authority.clone());
+
+        let old_before = request(router.clone(), "/healthz", Some(std::str::from_utf8(TOKEN).unwrap())).await;
+        assert_eq!(old_before.status(), StatusCode::OK);
+
+        authority.rotate(NEXT.to_vec()).unwrap();
+
+        let old_after = request(router.clone(), "/healthz", Some(std::str::from_utf8(TOKEN).unwrap())).await;
+        assert_eq!(old_after.status(), StatusCode::UNAUTHORIZED);
+        let new_after = request(router, "/healthz", Some(std::str::from_utf8(NEXT).unwrap())).await;
+        assert_eq!(new_after.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn token_rotation_rejects_short_replacement_without_changing_active_token() {
+        let authority = TelemetryBearerToken::new(TOKEN.to_vec()).unwrap();
+        assert_eq!(authority.rotate(b"too-short".to_vec()), Err(TelemetryHttpConfigError::BearerTokenTooShort));
+        assert!(authority.matches(TOKEN));
     }
 
     #[tokio::test]
