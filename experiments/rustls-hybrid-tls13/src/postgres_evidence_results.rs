@@ -144,19 +144,25 @@ mod tests {
             resource_path: "artifact:123/evidence.txt".into(),
             idempotency_key: "tenant-a:adapter-evidence-result".into(),
         };
-        let raw = b"status=ok\nAuthorization: Bearer super-secret-token\napi_key=sk-live-example\n";
+        let raw = b"status=ok\nAuthorization: Bearer super-secret-token\napi_key=sk-live-example\nsecret=private-secret\ntoken=token-value\npassword=pw-value\n";
         let evidence = crate::read_only_evidence_worker::sanitize_evidence(
             raw, &crate::read_only_evidence_worker::EvidenceReadPolicy::default()
         ).expect("sanitize raw evidence before persistence");
-        assert_eq!(evidence.redaction_count, 2);
+        assert_eq!(evidence.redaction_count, 5);
         assert!(!evidence.sanitized_text.contains("super-secret-token"));
         assert!(!evidence.sanitized_text.contains("sk-live-example"));
+        for secret in ["private-secret", "token-value", "pw-value"] {
+            assert!(!evidence.sanitized_text.contains(secret));
+        }
         repo.persist(&binding, &evidence).await.expect("persist authorized evidence receipt");
         let rows = repo.list_for_run(binding.run_id, 10).await.expect("retrieve tenant-scoped evidence");
         let record = rows.iter().find(|row| row.result_id == binding.result_id).expect("inserted receipt");
         assert_eq!(record.sanitized_payload, evidence.sanitized_text);
         assert!(!record.sanitized_payload.contains("super-secret-token"));
         assert!(!record.sanitized_payload.contains("sk-live-example"));
+        for secret in ["private-secret", "token-value", "pw-value"] {
+            assert!(!record.sanitized_payload.contains(secret));
+        }
         assert_eq!(record.source_sha256, evidence.content_sha256.to_vec());
         assert_eq!(record.original_bytes, evidence.original_bytes as i32);
         assert_eq!(record.redaction_count, 2);
