@@ -83,6 +83,74 @@ impl OpenBaoWorkloadTransitSession {
         Ok(())
     }
 
+    /// Recover from a failed renew-self by authenticating a replacement token.
+    /// The active provider is replaced only after fresh login and provider setup succeed.
+    pub fn renew_or_reauthenticate(&mut self) -> Result<LeaseRecovery, String> {
+        let current = self.lease.as_ref()
+            .ok_or("OpenBao Transit session is not authenticated")?;
+        match self.auth.renew(current) {
+            Ok(renewed) => {
+                let provider = match self.provider_for(&renewed) {
+                    Ok(provider) => provider,
+                    Err(error) => {
+                        let _ = self.auth.revoke(&renewed);
+                        return Err(error);
+                    }
+                };
+                self.lease = Some(renewed);
+                self.provider = Some(provider);
+                Ok(LeaseRecovery::Renewed)
+            }
+            Err(_) => {
+                let replacement = self.auth.login()
+                    .map_err(|_| "OpenBao renewal failed and fresh authentication also failed".to_owned())?;
+                let provider = match self.provider_for(&replacement) {
+                    Ok(provider) => provider,
+                    Err(error) => {
+                        let _ = self.auth.revoke(&replacement);
+                        return Err(error);
+                    }
+                };
+                let previous = self.lease.replace(replacement);
+                self.provider = Some(provider);
+                let previous_token_revoked = previous
+                    .as_ref()
+                    .is_some_and(|lease| self.auth.revoke(lease).is_ok());
+                Ok(LeaseRecovery::Reauthenticated { previous_token_revoked })
+            }
+        }
+    }
+
+    /// Rotate delivered AppRole credentials without interrupting the active session.
+    /// New credentials are tested and a replacement Transit provider is initialized
+    /// before promotion. Returns false if the old token could not be revoked after
+    /// the new session became active; operators should record and investigate that event.
+    pub fn rotate_credentials(
+        &mut self,
+        role_id: String,
+        secret_id: String,
+    ) -> Result<bool, String> {
+        let replacement_auth = OpenBaoAppRoleAuth::new(
+            &self.base_url,
+            role_id,
+            secret_id,
+            self.request_timeout,
+        )?;
+        let replacement_lease = replacement_auth.login()?;
+        let replacement_provider = match self.provider_for(&replacement_lease) {
+            Ok(provider) => provider,
+            Err(error) => {
+                let _ = replacement_auth.revoke(&replacement_lease);
+                return Err(error);
+            }
+        };
+
+        let old_auth = std::mem::replace(&mut self.auth, replacement_auth);
+        let old_lease = self.lease.replace(replacement_lease);
+        self.provider = Some(replacement_provider);
+        Ok(old_lease.as_ref().is_some_and(|lease| old_auth.revoke(lease).is_ok()))
+    }
+
     /// Revoke the active workload token and disable further Transit operations.
     pub fn revoke(&mut self) -> Result<(), String> {
         let lease = self.lease.as_ref()
