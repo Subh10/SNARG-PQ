@@ -55,3 +55,54 @@ private-network HTTP, not end-to-end TLS. Use an authenticated service mesh or
 listener-level TLS if the cluster threat model requires encryption and peer
 authentication on that hop. NetworkPolicy is an additional boundary, not a
 replacement for bearer authentication, RBAC, or node/cluster hardening.
+
+
+## Deployment-level probes (M34)
+
+`kubernetes/deployment.yaml` is an operator template for a two-replica Deployment.
+Replace the image placeholder with an immutable, scanned image digest before
+applying it. The image must include `/bin/sh` and `curl` for the readiness probe;
+if your production image is distroless, replace this probe with a purpose-built
+in-container probe binary rather than weakening endpoint authentication.
+
+- **Startup:** TCP probe allows bounded startup time before liveness begins.
+- **Liveness:** TCP probe detects a process that is no longer accepting connections.
+- **Readiness:** authenticated `/readyz` probe checks the worker's readiness state;
+  the bearer token is read from the pre-created `snarg-telemetry-auth` Secret.
+- **Termination:** the pod receives a 45-second grace period for application
+  graceful shutdown. Confirm the container entrypoint handles SIGTERM and drains
+  work within this budget.
+
+Create the Secret out-of-band using your approved secret manager. Do not commit
+a Secret manifest containing credentials. Ensure the application host reads
+`SNARG_TELEMETRY_BEARER_TOKEN` and uses the same token authority as its router.
+
+Apply the Deployment after provisioning the image and Secret:
+
+```sh
+kubectl apply -f deploy/telemetry/kubernetes/deployment.yaml
+kubectl rollout status deployment/snarg-telemetry -n snarg-system
+kubectl get pods -n snarg-system -l app.kubernetes.io/name=snarg-telemetry
+```
+
+### Live-cluster acceptance gate
+
+CI can validate repository-level manifests and code, but cannot prove your
+cluster's CNI enforcement, ingress controller selectors, certificate chain,
+DNS, secret delivery, or runtime probe behavior. Before production, verify:
+
+1. `/readyz` returns success only with the configured bearer token and when
+   the worker is ready; invalid/missing token returns unauthorized.
+2. Pods remain NotReady while the worker is starting or unhealthy and become
+   Ready only after readiness is reported.
+3. Liveness recovers a deliberately non-listening process; startup timing does
+   not cause premature restarts.
+4. HTTPS through the Ingress succeeds with a valid certificate; expired or
+   untrusted certificates fail client verification.
+5. Direct Service/pod access from an untrusted namespace is denied by the
+   enforced NetworkPolicy, while ingress-controller traffic succeeds.
+6. SIGTERM drains workers and exits inside the configured grace period.
+
+No live Kubernetes cluster or deployment credentials are available to this
+repository CI job; these checks must be executed against the operator's target
+cluster and recorded as release evidence.
