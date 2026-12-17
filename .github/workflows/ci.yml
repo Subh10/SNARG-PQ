@@ -288,3 +288,5 @@ jobs:
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0024_openbao_provider_registration.sql
       - name: Test trusted OpenBao tenant-key resolution boundary
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_openbao_tenant_resolution.sh
+      - name: Test Rust OpenBao resolver with trusted PostgreSQL LOGIN
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml --test postgres_openbao_key_resolver -- --nocapture
