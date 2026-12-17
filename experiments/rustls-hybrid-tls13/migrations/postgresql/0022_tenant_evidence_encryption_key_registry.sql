@@ -102,4 +102,10 @@ GRANT SELECT, INSERT (tenant_id,key_id,key_version,provider,key_reference,wrappi
  ON aegis_authority.tenant_evidence_encryption_keys TO snarg_evidence_retention_authority;
 GRANT SELECT, INSERT (tenant_id,event_id,key_id,key_version,event_type,event_reason)
  ON aegis_authority.tenant_evidence_encryption_key_events TO snarg_evidence_retention_authority;
+
+-- The tenant runtime may read only its own key-version metadata so the
+-- ciphertext receipt trigger can validate active key bindings under forced RLS.
+GRANT USAGE ON SCHEMA aegis_authority TO snarg_tenant_runtime;
+GRANT EXECUTE ON FUNCTION aegis_authority.current_tenant_id() TO snarg_tenant_runtime;
+GRANT SELECT ON aegis_authority.tenant_evidence_encryption_keys TO snarg_tenant_runtime;
 COMMIT;
