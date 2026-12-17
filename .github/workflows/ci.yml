@@ -288,6 +288,12 @@ jobs:
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0024_openbao_provider_registration.sql
       - name: Test trusted OpenBao tenant-key resolution boundary
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_openbao_tenant_resolution.sh
+      - name: Apply authenticated telemetry producer registry migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0025_authenticated_telemetry_producers.sql
+      - name: Test authenticated telemetry producer registry tenant isolation
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_telemetry_producers.sh
+      - name: Test authenticated telemetry ingestion validation
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml authenticated_telemetry_ingestion::tests::rejects_nested_secret_fields -- --exact
       - name: Test Rust OpenBao resolver with trusted PostgreSQL LOGIN
         env:
           DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_test
