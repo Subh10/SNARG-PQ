@@ -117,8 +117,8 @@ mod tests {
     use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
     use std::{env, str::FromStr};
 
-    #[test]
-    fn rejects_empty_identity_and_invalid_page_sizes() {
+    #[tokio::test]
+    async fn rejects_empty_identity_and_invalid_page_sizes() {
         let pool = PgPool::connect_lazy("postgres://unused:unused@localhost/unused").unwrap();
         assert!(TrustedPostgresEvidenceResults::new(pool.clone(), " ".into(), "tenant-a".into()).is_err());
         let repo = TrustedPostgresEvidenceResults::new(pool, "worker".into(), "tenant-a".into()).unwrap();
