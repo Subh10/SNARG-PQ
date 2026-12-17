@@ -90,7 +90,7 @@ pub fn decrypt_evidence(
     }
     let aad_bytes = aad.encode()?;
     let mut dek = Zeroizing::new(provider.unwrap_dek(aad, &encrypted.wrapped_dek)?);
-    let cipher = Aes256Gcm::new_from_slice(&dek).map_err(|_| "invalid AES-256 key")?;
+    let cipher = Aes256Gcm::new_from_slice(&dek[..]).map_err(|_| "invalid AES-256 key")?;
     let result = cipher.decrypt(Nonce::from_slice(&encrypted.nonce),
         Payload { msg: &encrypted.ciphertext, aad: &aad_bytes })
         .map_err(|_| "evidence authentication failed");
