@@ -54,7 +54,7 @@ RESET SESSION AUTHORIZATION;
 SQL
 
 # Confirm the database holds ciphertext and no plaintext payload for the new row.
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 'envelope_v1|true|21|32'
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 'envelope_v1|t|21|32'
 SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
 SET ROLE snarg_tenant_runtime;
 SELECT payload_storage,(sanitized_payload IS NULL),octet_length(ciphertext),
