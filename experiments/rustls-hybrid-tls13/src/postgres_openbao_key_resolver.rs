@@ -97,7 +97,7 @@ pub async fn resolve_active_openbao_key(
 fn parse_openbao_key_reference(reference: &str) -> Result<(String, String), String> {
     let rest = reference.strip_prefix("openbao-transit://")
         .ok_or("OpenBao Transit reference must use openbao-transit://")?;
-    if rest.contains(['?', '#', '@', '%', ':']) {
+    if rest.bytes().any(|b| matches!(b, b'?' | b'#' | b'@' | b'%' | b':')) {
         return Err("OpenBao Transit key reference contains unsupported components".into());
     }
     let (mount, key_name) = rest.split_once('/')
