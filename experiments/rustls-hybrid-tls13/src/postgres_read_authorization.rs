@@ -211,8 +211,7 @@ mod tests {
         let options = PgConnectOptions::from_str(&database_url)
             .expect("parse DATABASE_URL")
             .username("snarg_test_tenant_a_worker")
-            .password("snarg_test_worker_only")
-            .log_statements(log::LevelFilter::Off);
+            .password("snarg_test_worker_only");
         let pool = PgPoolOptions::new()
             .max_connections(1)
             .connect_with(options)
