@@ -65,8 +65,8 @@ impl OpenBaoTransitDekProvider {
         if url.host_str().is_none() {
             return Err("OpenBao base URL must include a host".into());
         }
-        let path = url.path().trim_end_matches('/');
-        url.set_path(path);
+        let path = url.path().trim_end_matches('/').to_owned();
+        url.set_path(&path);
         let client = Client::builder()
             .connect_timeout(timeout.min(Duration::from_secs(5)))
             .timeout(timeout)
@@ -105,7 +105,7 @@ impl OpenBaoTransitDekProvider {
             return Err(format!("OpenBao Transit returned HTTP {}", status.as_u16()));
         }
         response.json::<TransitResponse>()
-            .map_err(|_| "OpenBao Transit returned an invalid response")
+            .map_err(|_| "OpenBao Transit returned an invalid response".to_owned())
     }
 
     fn validate_aad(&self, aad: &EvidenceAad) -> Result<(), String> {
