@@ -34,8 +34,10 @@ Migration `0020_guarded_evidence_result_ingestion.sql` adds
 - Application integration must revalidate authorization immediately before
   persistence and must treat any timeout, revocation, lease loss, digest
   mismatch, or database error as a failed read with no success receipt.
-- Retention, encryption-at-rest/key management, pagination, analyst-facing
-  retrieval API, and independent security review remain separate gates.
+- Retention, encryption-at-rest/key management, an externally exposed analyst-facing
+  API, and independent security review remain separate gates. The repository now
+  provides a bounded internal keyset-paginated retrieval method; it is not yet an
+  HTTP/API endpoint.
 
 ## Acceptance tests required before M12 completion
 
@@ -53,3 +55,20 @@ Migration `0020_guarded_evidence_result_ingestion.sql` adds
 6. Verify no raw source payload or credential value appears in persisted result
    fields or audit metadata, including mixed-case markers, CRLF input, multiple
    credential markers on one line, and the `secret=`, `token=`, and `password=` forms.
+
+
+## M13 — internal cursor-paginated retrieval
+
+The evidence repository exposes `list_for_run_page`, which:
+- Requires the same verified PostgreSQL LOGIN and trusted tenant resolver used by
+  evidence persistence; the tenant filter and forced RLS both remain active.
+- Uses stable keyset ordering by `(recorded_at, result_id)`, not OFFSET pagination.
+- Caps each page at 100 records and fetches one extra row to determine whether a
+  continuation cursor is available.
+- Binds continuation cursors to both the tenant and run, rejecting cross-tenant
+  or cross-run cursor reuse before querying.
+- Keeps the previous bounded `list_for_run` method as a compatibility wrapper.
+
+This is an internal persistence adapter, not an externally exposed analyst API.
+Cursor serialization/signing, HTTP authentication/authorization, audit of analyst
+access, retention policy, and encryption/key management remain outstanding.
