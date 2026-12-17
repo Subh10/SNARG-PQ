@@ -65,10 +65,10 @@ pub fn encrypt_evidence(
     if plaintext.len() > 262_144 { return Err("evidence plaintext exceeds 256 KiB".into()); }
     let aad_bytes = aad.encode()?;
     let mut dek = Zeroizing::new([0u8; 32]);
-    getrandom::getrandom(&mut dek).map_err(|_| "cryptographic random generation failed")?;
+    getrandom::getrandom(&mut *dek).map_err(|_| "cryptographic random generation failed")?;
     let mut nonce = [0u8; 12];
     getrandom::getrandom(&mut nonce).map_err(|_| "cryptographic nonce generation failed")?;
-    let cipher = Aes256Gcm::new_from_slice(&dek).map_err(|_| "invalid AES-256 key")?;
+    let cipher = Aes256Gcm::new_from_slice(&dek[..]).map_err(|_| "invalid AES-256 key")?;
     let ciphertext = cipher.encrypt(Nonce::from_slice(&nonce), Payload { msg: plaintext, aad: &aad_bytes })
         .map_err(|_| "evidence encryption failed")?;
     let wrapped_dek = provider.wrap_dek(aad, &dek)?;
