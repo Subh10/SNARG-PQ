@@ -19,6 +19,7 @@ aes-gcm = "0.10"
 getrandom = "0.2"
 zeroize = "1"
 base64 = "0.22"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }
 
@@ -26,5 +27,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 rustls-pki-types = "1"
 rcgen = "0.13"
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
 
 [workspace]
