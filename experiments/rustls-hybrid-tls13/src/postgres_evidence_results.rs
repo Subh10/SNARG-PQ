@@ -25,6 +25,8 @@ pub struct EvidenceResultBinding {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EvidenceResultCursor {
+    pub tenant_id: String,
+    pub run_id: Uuid,
     pub recorded_at: chrono::DateTime<chrono::Utc>,
     pub result_id: Uuid,
 }
@@ -107,6 +109,9 @@ impl TrustedPostgresEvidenceResults {
         if !(1..=100).contains(&limit) {
             return Err(sqlx::Error::Protocol("evidence result page size must be between 1 and 100".into()));
         }
+        if after.as_ref().is_some_and(|cursor| cursor.tenant_id != self.expected_tenant_id || cursor.run_id != run_id) {
+            return Err(sqlx::Error::Protocol("evidence cursor is bound to a different tenant or run".into()));
+        }
         let mut tx = self.begin_verified().await?;
         let rows = sqlx::query(
             "SELECT result_id,intent_id,run_id,grant_id,fencing_token,action_digest,
@@ -125,6 +130,7 @@ impl TrustedPostgresEvidenceResults {
         if has_more { rows.truncate(limit as usize); }
         let next_cursor = if has_more {
             rows.last().map(|row| EvidenceResultCursor {
+                tenant_id: self.expected_tenant_id.clone(), run_id,
                 recorded_at: row.get("recorded_at"), result_id: row.get("result_id"),
             })
         } else { None };
@@ -158,6 +164,8 @@ mod tests {
         let run_id = Uuid::nil();
         assert!(repo.list_for_run_page(run_id, None, 0).await.is_err());
         assert!(repo.list_for_run_page(run_id, None, 101).await.is_err());
+        let foreign_cursor = EvidenceResultCursor { tenant_id: "tenant-b".into(), run_id, recorded_at: chrono::Utc::now(), result_id: Uuid::nil() };
+        assert!(repo.list_for_run_page(run_id, Some(foreign_cursor), 10).await.is_err());
     }
 
     #[tokio::test]
