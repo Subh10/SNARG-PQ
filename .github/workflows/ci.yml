@@ -329,15 +329,22 @@ jobs:
             --data '{"type":"transit"}' \
             "$bao_api/v1/sys/mounts/transit"
 
-          printf '%s\n' \
-            'path "transit/encrypt/snarg-ci-key" { capabilities = ["update"] }' \
-            'path "transit/decrypt/snarg-ci-key" { capabilities = ["update"] }' \
-            | curl --silent --show-error --fail \
-              --header "X-Vault-Token: $root_token" \
-              --header "Content-Type: application/json" \
-              --request PUT \
-              --data-binary @- \
-              "$bao_api/v1/sys/policies/acl/snarg-ci-transit"
+          policy=$(cat <<'POLICY'
+          path "transit/encrypt/snarg-ci-key" {
+            capabilities = ["update"]
+          }
+          path "transit/decrypt/snarg-ci-key" {
+            capabilities = ["update"]
+          }
+          POLICY
+          )
+          policy_json=$(printf '%s' "$policy" | python3 -c 'import json,sys; print(json.dumps({"policy":sys.stdin.read()}))')
+          curl --silent --show-error --fail \
+            --header "X-Vault-Token: $root_token" \
+            --header "Content-Type: application/json" \
+            --request PUT \
+            --data "$policy_json" \
+            "$bao_api/v1/sys/policies/acl/snarg-ci-transit"
 
           curl --silent --show-error --fail \
             --header "X-Vault-Token: $root_token" \
