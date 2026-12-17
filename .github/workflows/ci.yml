@@ -296,6 +296,8 @@ jobs:
         run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml authenticated_telemetry_ingestion::tests::rejects_nested_secret_fields -- --exact
       - name: Compile durable telemetry outbox repository
         run: cargo check --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml --lib
+      - name: Test durable telemetry outbox lease, fencing, retry, and dead-letter contract
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_telemetry_outbox_delivery.sh
       - name: Test Rust OpenBao resolver with trusted PostgreSQL LOGIN
         env:
           DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_test
