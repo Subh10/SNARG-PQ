@@ -199,7 +199,7 @@ mod tests {
         confined_evidence_reader::ConfinedEvidenceReader,
         read_only_evidence_worker::EvidenceReadPolicy,
     };
-    use sqlx::{postgres::{PgConnectOptions, PgPoolOptions}, ConnectOptions};
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
     use std::{env, fs, path::PathBuf, str::FromStr, sync::atomic::{AtomicUsize, Ordering}};
 
     static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
@@ -227,7 +227,7 @@ mod tests {
         fs::create_dir_all(root.join("artifact:123")).expect("create confined fixture");
         fs::write(
             root.join(&resource),
-            "service=healthy\\napi_key=must-not-escape\\n",
+            "service=healthy\napi_key=must-not-escape\n",
         )
         .expect("write evidence fixture");
 
