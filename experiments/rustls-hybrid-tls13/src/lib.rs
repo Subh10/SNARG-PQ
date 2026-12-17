@@ -31,6 +31,7 @@ pub mod telemetry_outbox_worker;
 pub mod telemetry_outbox_worker_host;
 pub mod telemetry_outbox_worker_metrics;
 pub mod telemetry_http;
+pub mod telemetry_listener_policy;
 
 #[cfg(test)]
 mod verifier_authenticated_trust_domain_tests;
