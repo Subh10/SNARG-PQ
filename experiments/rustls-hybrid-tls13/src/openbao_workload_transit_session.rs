@@ -12,6 +12,13 @@ use crate::{
 };
 use std::time::Duration;
 
+/// Outcome of recovering an OpenBao workload token lease.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeaseRecovery {
+    Renewed,
+    Reauthenticated { previous_token_revoked: bool },
+}
+
 /// Couples short-lived AppRole authentication to a tenant-scoped Transit KMS
 /// provider. Create one session per workload/tenant/key authorization scope.
 pub struct OpenBaoWorkloadTransitSession {
@@ -86,9 +93,12 @@ impl OpenBaoWorkloadTransitSession {
     /// Recover from a failed renew-self by authenticating a replacement token.
     /// The active provider is replaced only after fresh login and provider setup succeed.
     pub fn renew_or_reauthenticate(&mut self) -> Result<LeaseRecovery, String> {
-        let current = self.lease.as_ref()
-            .ok_or("OpenBao Transit session is not authenticated")?;
-        match self.auth.renew(current) {
+        let renewal = {
+            let current = self.lease.as_ref()
+                .ok_or("OpenBao Transit session is not authenticated")?;
+            self.auth.renew(current)
+        };
+        match renewal {
             Ok(renewed) => {
                 let provider = match self.provider_for(&renewed) {
                     Ok(provider) => provider,
@@ -130,6 +140,9 @@ impl OpenBaoWorkloadTransitSession {
         role_id: String,
         secret_id: String,
     ) -> Result<bool, String> {
+        if self.lease.is_none() || self.provider.is_none() {
+            return Err("OpenBao Transit session must be authenticated before credential rotation".into());
+        }
         let replacement_auth = OpenBaoAppRoleAuth::new(
             &self.base_url,
             role_id,
