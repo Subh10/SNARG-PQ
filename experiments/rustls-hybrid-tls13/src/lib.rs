@@ -28,6 +28,7 @@ pub mod openbao_kubernetes_auth;
 pub mod authenticated_telemetry_ingestion;
 pub mod telemetry_outbox_dispatch;
 pub mod telemetry_outbox_worker;
+pub mod telemetry_outbox_worker_host;
 
 #[cfg(test)]
 mod verifier_authenticated_trust_domain_tests;
