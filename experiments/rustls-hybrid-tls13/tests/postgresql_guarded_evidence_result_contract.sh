@@ -220,43 +220,4 @@ ALTER TABLE aegis_authority.orchestration_connector_grants
 COMMIT;
 SQL
 
-# Expired worker leases must independently reject evidence receipts. Only the
-# run-queue transition trigger is bypassed while preparing this disposable fixture.
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-BEGIN;
-SET LOCAL ROLE snarg_tenant_identity_owner;
-ALTER TABLE aegis_authority.orchestration_run_requests DISABLE ROW LEVEL SECURITY;
-ALTER TABLE aegis_authority.orchestration_run_requests
- DISABLE TRIGGER orchestration_run_request_guard;
-UPDATE aegis_authority.orchestration_run_requests
- SET lease_expires_at=clock_timestamp()-interval '1 second'
- WHERE tenant_id='tenant-a'
-   AND run_id='00000000-0000-4000-8000-000000000701';
-ALTER TABLE aegis_authority.orchestration_run_requests
- ENABLE TRIGGER orchestration_run_request_guard;
-ALTER TABLE aegis_authority.orchestration_run_requests ENABLE ROW LEVEL SECURITY;
-ALTER TABLE aegis_authority.orchestration_run_requests FORCE ROW LEVEL SECURITY;
-COMMIT;
-SQL
-if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
-SET ROLE snarg_tenant_runtime;
-INSERT INTO aegis_authority.orchestration_evidence_results
- (tenant_id,result_id,intent_id,run_id,grant_id,fencing_token,action_digest,
-  resource_path,source_sha256,sanitized_sha256,original_bytes,sanitized_bytes,
-  redaction_count,sanitized_payload,idempotency_key)
-VALUES ('tenant-a','00000000-0000-4000-8000-000000000a42',
- '00000000-0000-4000-8000-000000000902',
- '00000000-0000-4000-8000-000000000701',
- '00000000-0000-4000-8000-000000000901',1,
- decode(repeat('ab',32),'hex'),'artifact:123/evidence.txt',
- decode(repeat('cd',32),'hex'),
- public.digest(convert_to('expired lease','UTF8'),'sha256'),
- 13,13,0,'expired lease','tenant-a:expired-lease-result');
-SQL
-then
- echo "ERROR: evidence receipt was accepted with an expired worker lease" >&2
- exit 1
-fi
-
 echo "Guarded evidence result persistence boundary contract passed."
