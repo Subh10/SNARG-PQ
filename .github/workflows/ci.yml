@@ -284,3 +284,7 @@ jobs:
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_evidence_retention_contract.sh
       - name: Test tenant evidence encryption key registry and lifecycle audit
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_evidence_encryption_key_registry.sh
+      - name: Apply trusted OpenBao provider registration migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0024_openbao_provider_registration.sql
+      - name: Test trusted OpenBao tenant-key resolution boundary
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_openbao_tenant_resolution.sh
