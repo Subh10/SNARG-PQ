@@ -1,10 +1,10 @@
 [package]
-name = "aegis-pq-trust"
+name = "snarg-pq-trust"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Enterprise trust and PKI integration foundations for AEGIS-PQ"
+description = "Trust, identity, and PKI integration foundations for SNARG-PQ"
 
 [lib]
 path = "src/lib.rs"
