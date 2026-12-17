@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "product": "SNARG-PQ",
+  "last_reviewed": "2026-12-18",
+  "capabilities": [
+    {
+      "id": "rust_dependency_inventory",
+      "name": "Rust dependency inventory",
+      "status": "implemented",
+      "scope": "GitHub Action inventories recognized Cargo package names from Cargo.lock or Cargo.toml; registry coverage is deliberately limited."
+    },
+    {
+      "id": "github_actions_integration",
+      "name": "GitHub Actions integration",
+      "status": "implemented",
+      "scope": "Composite Action, report output and workflow integration."
+    },
+    {
+      "id": "local_discover_cli",
+      "name": "Local Discover CLI",
+      "status": "early_preview",
+      "scope": "Read-only Cargo workspace inventory; does not execute project code."
+    },
+    {
+      "id": "cryptographic_asset_graph",
+      "name": "Cryptographic asset graph",
+      "status": "under_development",
+      "scope": "Dependency relationships and normalized asset modelling are evolving; not a complete enterprise graph."
+    },
+    {
+      "id": "evidence_provenance",
+      "name": "Evidence provenance",
+      "status": "partially_implemented",
+      "scope": "Rule references and file/line evidence exist for supported findings; coverage is not comprehensive."
+    },
+    {
+      "id": "rust_source_discovery",
+      "name": "Rust source-level discovery",
+      "status": "early_lexical_scanner",
+      "scope": "Recognized crate-root syntax only; not a full Rust parser, data-flow engine or runtime detector."
+    },
+    {
+      "id": "ml_kem_768",
+      "name": "ML-KEM-768",
+      "status": "implemented_experimentally",
+      "scope": "Opt-in evaluation integration and pinned test vectors; not a production cryptographic API or validation certificate."
+    },
+    {
+      "id": "ml_dsa",
+      "name": "ML-DSA integration",
+      "status": "not_implemented",
+      "scope": "Registry recognition does not constitute an algorithm implementation."
+    },
+    {
+      "id": "slh_dsa",
+      "name": "SLH-DSA integration",
+      "status": "not_implemented",
+      "scope": "Standards tracking only; no algorithm integration."
+    },
+    {
+      "id": "cbom",
+      "name": "CBOM generation",
+      "status": "not_implemented",
+      "scope": "Current JSON is not a validated CBOM export."
+    },
+    {
+      "id": "sarif",
+      "name": "SARIF export",
+      "status": "not_implemented",
+      "scope": "No SARIF exporter."
+    },
+    {
+      "id": "ai_security_analysis",
+      "name": "AI-powered security analysis",
+      "status": "roadmap",
+      "scope": "No production AI analysis engine."
+    },
+    {
+      "id": "enterprise_governance",
+      "name": "Enterprise governance",
+      "status": "foundation_only",
+      "scope": "Early authorization, policy, identity and audit foundations; not a complete governance product."
+    },
+    {
+      "id": "saas_dashboard_api",
+      "name": "SaaS dashboard/API",
+      "status": "not_implemented",
+      "scope": "No generally available hosted dashboard or product API."
+    },
+    {
+      "id": "multi_tenant_architecture",
+      "name": "Multi-tenant architecture",
+      "status": "not_implemented",
+      "scope": "No supported multi-tenant SaaS architecture."
+    }
+  ],
+  "reporting_rules": [
+    "Do not promote experimental or early-preview capability without code and validation evidence.",
+    "Dependency or lexical source evidence does not prove runtime cryptographic use.",
+    "The current JSON envelope is not CBOM or SARIF.",
+    "Package registry recognition does not imply ML-DSA or SLH-DSA integration.",
+    "Unmerged pull requests and development branches are not shipped default-branch capabilities."
+  ],
+  "status_scope": "main_default_branch_only",
+  "note": "This registry describes shipped main-branch capability status. Unmerged integration-branch work is not counted as shipped."
+}
