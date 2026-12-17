@@ -1,7 +1,7 @@
 //! Low-cardinality operational telemetry for the managed outbox worker.
 //!
 //! This module intentionally exposes counters and a minimal readiness state,
-//! not a network endpoint or a metrics exporter. A service adapter can scrape
+//! not a network endpoint. A service adapter can scrape
 //! snapshots without exposing event payloads, tenant identifiers, credentials,
 //! or raw sink errors.
 
@@ -11,6 +11,8 @@ use super::telemetry_outbox_worker::DispatchOutcome;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct WorkerMetricsSnapshot {
+    pub ready: bool,
+    pub failed: bool,
     pub active_workers: u64,
     pub dispatch_attempts: u64,
     pub published: u64,
@@ -33,6 +35,41 @@ pub struct WorkerMetrics {
     dead_lettered: AtomicU64,
     lease_lost: AtomicU64,
     dispatch_errors: AtomicU64,
+}
+
+impl WorkerMetricsSnapshot {
+    /// Render a Prometheus text exposition with fixed metric names and no
+    /// labels. This prevents tenant/event cardinality and sensitive metadata
+    /// from entering the metrics surface.
+    pub fn to_prometheus_text(self) -> String {
+        let values = [
+            ("snarg_telemetry_worker_ready", if self.ready { 1 } else { 0 }, "Worker readiness (1=ready)."),
+            ("snarg_telemetry_worker_failed", if self.failed { 1 } else { 0 }, "Worker failure state (1=failed)."),
+            ("snarg_telemetry_worker_active", self.active_workers, "Currently active worker loops."),
+            ("snarg_telemetry_dispatch_attempts_total", self.dispatch_attempts, "Total outbox dispatch attempts."),
+            ("snarg_telemetry_published_total", self.published, "Total successfully published events."),
+            ("snarg_telemetry_idle_polls_total", self.idle_polls, "Total polls that found no event."),
+            ("snarg_telemetry_retries_scheduled_total", self.retries_scheduled, "Total scheduled delivery retries."),
+            ("snarg_telemetry_dead_lettered_total", self.dead_lettered, "Total events moved to dead letter."),
+            ("snarg_telemetry_lease_lost_total", self.lease_lost, "Total dispatches that lost their lease."),
+            ("snarg_telemetry_dispatch_errors_total", self.dispatch_errors, "Total dispatch errors."),
+        ];
+        let mut output = String::new();
+        for (name, value, help) in values {
+            output.push_str("# HELP ");
+            output.push_str(name);
+            output.push(' ');
+            output.push_str(help);
+            output.push_str("\n# TYPE ");
+            output.push_str(name);
+            output.push_str(if name.ends_with("_total") { " counter\n" } else { " gauge\n" });
+            output.push_str(name);
+            output.push(' ');
+            output.push_str(&value.to_string());
+            output.push('\n');
+        }
+        output
+    }
 }
 
 impl WorkerMetrics {
@@ -100,6 +137,8 @@ impl WorkerMetrics {
 
     pub fn snapshot(&self) -> WorkerMetricsSnapshot {
         WorkerMetricsSnapshot {
+            ready: self.is_ready(),
+            failed: self.is_failed(),
             active_workers: self.active_workers.load(Ordering::Relaxed),
             dispatch_attempts: self.dispatch_attempts.load(Ordering::Relaxed),
             published: self.published.load(Ordering::Relaxed),
@@ -131,6 +170,22 @@ mod tests {
     }
 
     #[test]
+    fn prometheus_exposition_has_fixed_unlabelled_series() {
+        let metrics = WorkerMetrics::default();
+        metrics.mark_ready();
+        metrics.record_dispatch(&DispatchOutcome::Published {
+            outbox_id: uuid::Uuid::nil(),
+        });
+        let exposition = metrics.snapshot().to_prometheus_text();
+        assert!(exposition.contains("# TYPE snarg_telemetry_published_total counter"));
+        assert!(exposition.contains("snarg_telemetry_worker_ready 1"));
+        assert!(exposition.contains("snarg_telemetry_published_total 1"));
+        assert!(!exposition.contains("tenant"));
+        assert!(!exposition.contains("event_id"));
+        assert!(!exposition.contains("{"));
+    }
+
+    #[test]
     fn records_low_cardinality_dispatch_outcomes() {
         let metrics = WorkerMetrics::default();
         metrics.worker_started();
@@ -153,6 +208,8 @@ mod tests {
         assert_eq!(
             metrics.snapshot(),
             WorkerMetricsSnapshot {
+                ready: false,
+                failed: false,
                 active_workers: 0,
                 dispatch_attempts: 5,
                 published: 1,
