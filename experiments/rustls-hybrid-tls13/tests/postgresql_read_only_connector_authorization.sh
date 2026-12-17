@@ -214,9 +214,9 @@ INSERT INTO aegis_authority.orchestration_evidence_results
   resource_path,source_sha256,sanitized_sha256,original_bytes,sanitized_bytes,
   redaction_count,sanitized_payload,idempotency_key)
 VALUES ('tenant-a','00000000-0000-4000-8000-000000000a42',
- '00000000-0000-4000-8000-000000000902',
+ '00000000-0000-4000-8000-000000000907',
  '00000000-0000-4000-8000-000000000701',
- '00000000-0000-4000-8000-000000000901',1,
+ '00000000-0000-4000-8000-000000000906',1,
  decode(repeat('ab',32),'hex'),'artifact:123/evidence.txt',
  decode(repeat('cd',32),'hex'),
  public.digest(convert_to('expired lease','UTF8'),'sha256'),
