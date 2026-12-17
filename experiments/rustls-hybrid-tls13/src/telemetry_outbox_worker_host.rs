@@ -25,6 +25,7 @@ pub enum WorkerError {
     InvalidConfiguration,
     Dispatch(DispatchError),
     Task(tokio::task::JoinError),
+    WorkerExitedUnexpectedly,
 }
 
 impl From<DispatchError> for WorkerError {
@@ -101,7 +102,39 @@ pub async fn run_worker<S: TelemetrySink + 'static>(
     // The caller owns the sender and decides when to initiate shutdown.
     // A dropped sender is treated exactly like an explicit shutdown signal.
     if !*shutdown.borrow() {
-        let _ = shutdown.changed().await;
+        loop {
+            tokio::select! {
+                changed = shutdown.changed() => {
+                    // An explicit true value or a dropped sender both initiate
+                    // shutdown. A spurious notification with false continues.
+                    if changed.is_err() || *shutdown.borrow() {
+                        break;
+                    }
+                }
+                result = tasks.join_next() => {
+                    match result {
+                        Some(Ok(Ok(()))) => {
+                            // Worker loops only return normally after shutdown.
+                            if !*shutdown.borrow() {
+                                tasks.abort_all();
+                                return Err(WorkerError::WorkerExitedUnexpectedly);
+                            }
+                        }
+                        Some(Ok(Err(error))) => {
+                            tasks.abort_all();
+                            while tasks.join_next().await.is_some() {}
+                            return Err(WorkerError::Dispatch(error));
+                        }
+                        Some(Err(error)) => {
+                            tasks.abort_all();
+                            while tasks.join_next().await.is_some() {}
+                            return Err(WorkerError::Task(error));
+                        }
+                        None => return Ok(()),
+                    }
+                }
+            }
+        }
     }
 
     let drain = async {
