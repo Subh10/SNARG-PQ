@@ -73,11 +73,14 @@ BEGIN
   RAISE EXCEPTION 'legal hold changes require a separate authorized retention operator'
    USING ERRCODE='42501';
  END IF;
- IF TG_TABLE_NAME='evidence_legal_holds' AND NEW.placed_by IS DISTINCT FROM session_user THEN
-  RAISE EXCEPTION 'legal hold actor must match authenticated database login' USING ERRCODE='42501';
- ELSIF TG_TABLE_NAME='evidence_legal_hold_releases'
-   AND NEW.released_by IS DISTINCT FROM session_user THEN
-  RAISE EXCEPTION 'legal hold release actor must match authenticated database login' USING ERRCODE='42501';
+ IF TG_TABLE_NAME='evidence_legal_holds' THEN
+  IF NEW.placed_by IS DISTINCT FROM session_user THEN
+   RAISE EXCEPTION 'legal hold actor must match authenticated database login' USING ERRCODE='42501';
+  END IF;
+ ELSE
+  IF NEW.released_by IS DISTINCT FROM session_user THEN
+   RAISE EXCEPTION 'legal hold release actor must match authenticated database login' USING ERRCODE='42501';
+  END IF;
  END IF;
  RETURN NEW;
 END; $$;
