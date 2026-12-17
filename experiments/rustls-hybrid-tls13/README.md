@@ -1,7 +1,7 @@
 # Rustls TLS 1.3 hybrid handshake experiment
 
 This crate is intentionally outside the root Cargo workspace. It is an
-interoperability/architecture experiment, not production AEGIS-PQ code.
+interoperability/architecture experiment, not production SNARG-PQ code.
 
 ## Scope
 
