@@ -291,4 +291,4 @@ jobs:
       - name: Test Rust OpenBao resolver with trusted PostgreSQL LOGIN
         env:
           DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_test
-        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml --test postgres_openbao_key_resolver -- --nocapture
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml --test postgres_openbao_key_resolver -- --ignored --nocapture
