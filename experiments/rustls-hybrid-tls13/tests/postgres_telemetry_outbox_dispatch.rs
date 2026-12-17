@@ -81,7 +81,7 @@ async fn rust_repository_enforces_concurrent_claims_fencing_retry_and_dead_lette
     let mut expire = pool.begin().await.expect("begin lease expiry");
     sqlx::query("SET LOCAL ROLE snarg_tenant_runtime").execute(&mut *expire).await.unwrap();
     sqlx::query(
-        "UPDATE aegis_authority.telemetry_outbox SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE outbox_id=$1"
+        "UPDATE aegis_authority.telemetry_outbox SET available_at='2000-01-01'::timestamptz, lease_expires_at=clock_timestamp()-interval '1 second' WHERE outbox_id=$1"
     ).bind(right.outbox_id).execute(&mut *expire).await.unwrap();
     expire.commit().await.unwrap();
     let reclaimed = repository.claim_one("worker-reclaimer", Duration::seconds(30), 3)
