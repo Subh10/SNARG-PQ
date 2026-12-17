@@ -274,13 +274,13 @@ jobs:
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0019_read_only_connector_authorization.sql
       - name: Apply guarded evidence result ingestion migration
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0020_guarded_evidence_result_ingestion.sql
-      - name: Test read-only connector authorization, revocation, and idempotent intents
-        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_read_only_connector_authorization.sh
       - name: Apply tenant evidence retention controls migration
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0021_tenant_evidence_retention_controls.sql
-      - name: Test tenant evidence retention and legal holds
-        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_evidence_retention_contract.sh
       - name: Apply tenant evidence encryption key registry migration
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0022_tenant_evidence_encryption_key_registry.sql
+      - name: Test read-only connector authorization, revocation, and encrypted evidence storage
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_read_only_connector_authorization.sh
+      - name: Test tenant evidence retention and legal holds
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_evidence_retention_contract.sh
       - name: Test tenant evidence encryption key registry and lifecycle audit
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_evidence_encryption_key_registry.sh
