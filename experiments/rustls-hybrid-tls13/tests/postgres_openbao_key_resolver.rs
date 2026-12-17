@@ -4,6 +4,7 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use aegis_pq_rustls_hybrid_tls13_harness::postgres_openbao_key_resolver::resolve_active_openbao_key;
 
 #[tokio::test]
+#[ignore = "requires the disposable PostgreSQL tenant-identity contract fixture"]
 async fn resolves_openbao_key_from_authenticated_postgres_login() {
     let database_url = std::env::var("DATABASE_URL")
         .expect("DATABASE_URL must point to the PostgreSQL contract database");
