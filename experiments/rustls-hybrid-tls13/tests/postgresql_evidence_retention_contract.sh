@@ -30,7 +30,7 @@ SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
 SET ROLE snarg_evidence_retention_authority;
 INSERT INTO aegis_authority.evidence_retention_policies
  (tenant_id,policy_id,policy_version,retention_days,effective_at)
-VALUES ('tenant-a','00000000-0000-4000-8000-000000000b01',1,1,clock_timestamp()-interval '2 days');
+VALUES ('tenant-a','00000000-0000-4000-8000-000000000b01',1,1,clock_timestamp());
 INSERT INTO aegis_authority.evidence_legal_holds
  (tenant_id,hold_id,result_id,hold_reason)
 VALUES ('tenant-a','00000000-0000-4000-8000-000000000b02',
