@@ -1,0 +1,177 @@
+//! Live PostgreSQL authorization for the confined local evidence reader.
+//!
+//! This adapter checks authenticated session identity and the complete M7-M10
+//! authority chain on every reader authorization callback. It performs no
+//! connector dispatch, network I/O, or external side effect.
+
+use crate::confined_evidence_reader::ReadAuthorization;
+use sqlx::PgPool;
+use std::{future::Future, pin::Pin};
+use uuid::Uuid;
+
+/// Authorization is pinned to one tenant LOGIN, run, grant, fencing token,
+/// proposal digest, and connector-relative resource path.
+#[derive(Clone)]
+pub struct TrustedPostgresReadAuthorization {
+    pool: PgPool,
+    expected_database_login: String,
+    expected_tenant_id: String,
+    run_id: Uuid,
+    grant_id: Uuid,
+    fencing_token: i64,
+    action_digest: [u8; 32],
+    resource_path: String,
+}
+
+impl TrustedPostgresReadAuthorization {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        pool: PgPool,
+        expected_database_login: String,
+        expected_tenant_id: String,
+        run_id: Uuid,
+        grant_id: Uuid,
+        fencing_token: i64,
+        action_digest: [u8; 32],
+        resource_path: String,
+    ) -> Result<Self, String> {
+        if expected_database_login.trim().is_empty()
+            || expected_tenant_id.trim().is_empty()
+            || resource_path.trim().is_empty()
+            || fencing_token <= 0
+        {
+            return Err("read authorization binding contains an empty or invalid value".into());
+        }
+        Ok(Self {
+            pool,
+            expected_database_login,
+            expected_tenant_id,
+            run_id,
+            grant_id,
+            fencing_token,
+            action_digest,
+            resource_path,
+        })
+    }
+
+    async fn check(&self) -> Result<(), String> {
+        let mut tx = self.pool.begin().await
+            .map_err(|e| format!("begin trusted read authorization transaction: {e}"))?;
+        sqlx::query("SET LOCAL ROLE snarg_tenant_runtime")
+            .execute(&mut *tx).await
+            .map_err(|e| format!("set tenant runtime role: {e}"))?;
+
+        let (database_login, tenant_id): (String, Option<String>) = sqlx::query_as(
+            "SELECT session_user::text, aegis_authority.current_tenant_id()"
+        )
+        .fetch_one(&mut *tx).await
+        .map_err(|e| format!("resolve authenticated PostgreSQL identity: {e}"))?;
+
+        if database_login != self.expected_database_login
+            || tenant_id.as_deref() != Some(self.expected_tenant_id.as_str())
+        {
+            return Err("PostgreSQL session identity does not match the pinned tenant LOGIN".into());
+        }
+
+        let authorized: bool = sqlx::query_scalar(
+            r#"
+            SELECT EXISTS (
+              SELECT 1
+                FROM aegis_authority.orchestration_run_requests r
+                JOIN aegis_authority.orchestration_workflows w
+                  ON w.tenant_id=r.tenant_id
+                 AND w.workflow_id=r.workflow_id
+                 AND w.workflow_version=r.workflow_version
+                JOIN aegis_authority.orchestration_approval_decisions d
+                  ON d.tenant_id=r.tenant_id AND d.approval_id=r.approval_id
+                JOIN aegis_authority.orchestration_approval_requests ar
+                  ON ar.tenant_id=d.tenant_id AND ar.approval_id=d.approval_id
+                JOIN aegis_authority.orchestration_preflight_checks p
+                  ON p.tenant_id=r.tenant_id AND p.run_id=r.run_id
+                JOIN aegis_authority.orchestration_connector_grants g
+                  ON g.tenant_id=r.tenant_id
+                 AND g.workflow_id=r.workflow_id
+                 AND g.workflow_version=r.workflow_version
+                 AND g.step_id=r.step_id
+                JOIN aegis_authority.orchestration_dispatch_intents i
+                  ON i.tenant_id=r.tenant_id AND i.run_id=r.run_id
+                 AND i.grant_id=g.grant_id
+                 AND i.workflow_id=r.workflow_id
+                 AND i.workflow_version=r.workflow_version
+                 AND i.step_id=r.step_id
+               WHERE r.tenant_id=$1
+                 AND r.run_id=$2
+                 AND g.grant_id=$3
+                 AND r.status='leased'
+                 AND r.lease_owner=session_user
+                 AND r.lease_expires_at > clock_timestamp()
+                 AND r.fencing_token=$4
+                 AND r.action_digest=$5
+                 AND w.status='active'
+                 AND w.workflow->>'dry_run'='true'
+                 AND w.workflow->>'execution_enabled'='false'
+                 AND d.decision='approved'
+                 AND ar.workflow_id=r.workflow_id
+                 AND ar.workflow_version=r.workflow_version
+                 AND ar.step_id=r.step_id
+                 AND p.workflow_id=r.workflow_id
+                 AND p.workflow_version=r.workflow_version
+                 AND p.approval_id=r.approval_id
+                 AND p.step_id=r.step_id
+                 AND p.lease_owner=session_user
+                 AND p.fencing_token=r.fencing_token
+                 AND p.action_digest=r.action_digest
+                 AND g.connector_id='local_evidence_reader'
+                 AND g.authorized_database_login=session_user
+                 AND g.expires_at > clock_timestamp()
+                 AND g.scope->>'access'='read_only'
+                 AND g.scope->>'external_side_effects'='false'
+                 AND COALESCE(g.scope->>'resource_prefix','') <> ''
+                 AND left($6, length(g.scope->>'resource_prefix'))=g.scope->>'resource_prefix'
+                 AND i.connector_id='local_evidence_reader'
+                 AND i.authorized_database_login=session_user
+                 AND i.fencing_token=r.fencing_token
+                 AND i.action_digest=r.action_digest
+                 AND i.intent_kind='read_only_evidence_request'
+                 AND NOT EXISTS (
+                   SELECT 1
+                     FROM aegis_authority.orchestration_connector_revocations rev
+                    WHERE rev.tenant_id=g.tenant_id AND rev.grant_id=g.grant_id
+                 )
+                 AND EXISTS (
+                   SELECT 1
+                     FROM jsonb_array_elements(w.workflow->'steps') step
+                    WHERE step->>'id'=r.step_id
+                      AND step->>'connector'='local_evidence_reader'
+                      AND step->>'action'='collect_additional_evidence'
+                      AND step->>'requires_human_approval'='true'
+                 )
+            )
+            "#
+        )
+        .bind(&self.expected_tenant_id)
+        .bind(self.run_id)
+        .bind(self.grant_id)
+        .bind(self.fencing_token)
+        .bind(self.action_digest.to_vec())
+        .bind(&self.resource_path)
+        .fetch_one(&mut *tx).await
+        .map_err(|e| format!("revalidate trusted read authorization: {e}"))?;
+
+        tx.commit().await
+            .map_err(|e| format!("commit trusted read authorization check: {e}"))?;
+        if authorized {
+            Ok(())
+        } else {
+            Err("read denied: lease, approval, preflight, grant, scope, or revocation check failed".into())
+        }
+    }
+}
+
+impl ReadAuthorization for TrustedPostgresReadAuthorization {
+    fn revalidate_before_access<'a>(
+        &'a self,
+    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
+        Box::pin(async move { self.check().await })
+    }
+}
