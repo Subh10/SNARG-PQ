@@ -155,11 +155,13 @@ then
 fi
 
 # Tenant B cannot enumerate tenant A's evidence results, even with GUC spoofing.
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx '0|0'
 SET SESSION AUTHORIZATION snarg_test_tenant_b;
 SET ROLE snarg_tenant_runtime;
 SET snarg.tenant_id='tenant-a';
-SELECT count(*) FROM aegis_authority.orchestration_evidence_results;
+SELECT (SELECT count(*) FROM aegis_authority.orchestration_evidence_results),
+       (SELECT count(*) FROM aegis_authority.orchestration_evidence_results
+         WHERE run_id='00000000-0000-4000-8000-000000000701');
 SQL
 
 echo "Guarded evidence result persistence boundary contract passed."
