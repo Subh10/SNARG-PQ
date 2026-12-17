@@ -92,7 +92,7 @@ pub fn decrypt_evidence(
         Payload { msg: &encrypted.ciphertext, aad: &aad_bytes })
         .map_err(|_| "evidence authentication failed");
     dek.fill(0);
-    result
+    result.map_err(str::to_string)
 }
 
 #[cfg(test)]
