@@ -50,7 +50,7 @@ fn workload_login_transit_wrap_unwrap_renew_and_revoke() {
     assert!(session.unwrap_dek(&wrong_tenant, &wrapped).is_err());
 
     assert!(session.rotate_credentials(
-        "snarg-ci".to_owned(),
+        role_id.clone(),
         rotated_secret_id,
     ).expect("rotate to newly delivered AppRole SecretID"), "old workload token should be revoked after promotion");
     assert!(session.wrap_dek(&aad, &dek).is_ok(), "new credential session must remain usable");
