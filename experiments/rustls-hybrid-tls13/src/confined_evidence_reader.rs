@@ -14,6 +14,8 @@
 mod linux {
     use std::{
         ffi::{CString, c_long, c_void},
+        future::Future,
+        pin::Pin,
         fs::{File, OpenOptions},
         io::Read,
         os::fd::{AsRawFd, FromRawFd},
@@ -48,8 +50,10 @@ mod linux {
     /// Authorization must query trusted server/database state, not caller GUCs.
     /// Implementations should verify session identity, current lease and
     /// fencing token, exact approval/digest binding, and grant non-revocation.
-    pub trait ReadAuthorization {
-        fn revalidate_before_access(&self) -> Result<(), String>;
+    pub trait ReadAuthorization: Send + Sync {
+        fn revalidate_before_access<'a>(
+            &'a self,
+        ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
     }
 
     pub struct ConfinedEvidenceReader {
@@ -75,7 +79,7 @@ mod linux {
         /// Read one regular file beneath the pinned root. Both the kernel
         /// resolution policy and the post-open file-type/size checks are
         /// mandatory; no symlink or magic-link traversal is permitted.
-        pub fn read<A: ReadAuthorization>(
+        pub async fn read<A: ReadAuthorization>(
             &self,
             relative_path: &str,
             authorization: &A,
@@ -84,7 +88,7 @@ mod linux {
             let path = CString::new(relative_path)
                 .map_err(|_| "resource path contains NUL".to_owned())?;
 
-            authorization.revalidate_before_access()?;
+            authorization.revalidate_before_access().await?;
             let how = OpenHow {
                 flags: (O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK) as u64,
                 mode: 0,
@@ -121,7 +125,7 @@ mod linux {
             // Revalidate as close as possible to the actual byte read. The
             // filesystem read and a later network side effect are not atomic
             // with this authorization check.
-            authorization.revalidate_before_access()?;
+            authorization.revalidate_before_access().await?;
             let mut bytes = Vec::with_capacity(
                 metadata.len().min(self.policy.max_input_bytes as u64) as usize,
             );
@@ -146,13 +150,15 @@ compile_error!("confined evidence reader currently requires Linux openat2; refus
 mod confined_tests {
     use super::*;
     use crate::read_only_evidence_worker::EvidenceReadPolicy;
-    use std::{fs, path::PathBuf, sync::atomic::{AtomicUsize, Ordering}};
+    use std::{fs, future::Future, pin::Pin, path::PathBuf, sync::atomic::{AtomicUsize, Ordering}};
 
     static NEXT: AtomicUsize = AtomicUsize::new(0);
 
     struct Permit;
     impl ReadAuthorization for Permit {
-        fn revalidate_before_access(&self) -> Result<(), String> { Ok(()) }
+        fn revalidate_before_access<'a>(&'a self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
+            Box::pin(async { Ok(()) })
+        }
     }
 
     fn temp_root() -> PathBuf {
@@ -165,19 +171,19 @@ mod confined_tests {
         path
     }
 
-    #[test]
-    fn reads_regular_file_beneath_pinned_root_and_sanitizes_it() {
+    #[tokio::test]
+    async fn reads_regular_file_beneath_pinned_root_and_sanitizes_it() {
         let root = temp_root();
         fs::write(root.join("evidence.txt"), "status=ok\napi_key=hidden\n").unwrap();
         let reader = ConfinedEvidenceReader::open(&root, EvidenceReadPolicy::default()).unwrap();
-        let result = reader.read("evidence.txt", &Permit).unwrap();
+        let result = reader.read("evidence.txt", &Permit).await.unwrap();
         assert!(result.sanitized_text.contains("status=ok"));
         assert!(!result.sanitized_text.contains("hidden"));
         fs::remove_dir_all(root).unwrap();
     }
 
-    #[test]
-    fn rejects_symlink_escape_and_symlinked_root() {
+    #[tokio::test]
+    async fn rejects_symlink_escape_and_symlinked_root() {
         use std::os::unix::fs::symlink;
         let root = temp_root();
         let outside = root.with_extension("outside");
@@ -185,7 +191,7 @@ mod confined_tests {
         fs::write(outside.join("secret.txt"), "not for this connector").unwrap();
         symlink(outside.join("secret.txt"), root.join("escape.txt")).unwrap();
         let reader = ConfinedEvidenceReader::open(&root, EvidenceReadPolicy::default()).unwrap();
-        assert!(reader.read("escape.txt", &Permit).is_err());
+        assert!(reader.read("escape.txt", &Permit).await.is_err());
         let linked_root = root.with_extension("linked");
         symlink(&root, &linked_root).unwrap();
         assert!(ConfinedEvidenceReader::open(&linked_root, EvidenceReadPolicy::default()).is_err());
@@ -194,31 +200,33 @@ mod confined_tests {
         fs::remove_dir_all(outside).unwrap();
     }
 
-    #[test]
-    fn revalidates_authorization_before_open_and_before_read() {
+    #[tokio::test]
+    async fn revalidates_authorization_before_open_and_before_read() {
         struct DenySecond(std::sync::atomic::AtomicUsize);
         impl ReadAuthorization for DenySecond {
-            fn revalidate_before_access(&self) -> Result<(), String> {
-                if self.0.fetch_add(1, Ordering::SeqCst) == 1 {
-                    Err("grant revoked".into())
-                } else { Ok(()) }
+            fn revalidate_before_access<'a>(&'a self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
+                Box::pin(async move {
+                    if self.0.fetch_add(1, Ordering::SeqCst) == 1 {
+                        Err("grant revoked".into())
+                    } else { Ok(()) }
+                })
             }
         }
         let root = temp_root();
         fs::write(root.join("evidence.txt"), "safe").unwrap();
         let reader = ConfinedEvidenceReader::open(&root, EvidenceReadPolicy::default()).unwrap();
         let auth = DenySecond(AtomicUsize::new(0));
-        assert_eq!(reader.read("evidence.txt", &auth).unwrap_err(), "grant revoked");
+        assert_eq!(reader.read("evidence.txt", &auth).await.unwrap_err(), "grant revoked");
         fs::remove_dir_all(root).unwrap();
     }
 
-    #[test]
-    fn rejects_oversized_file_before_reading() {
+    #[tokio::test]
+    async fn rejects_oversized_file_before_reading() {
         let root = temp_root();
         fs::write(root.join("large.txt"), "12345").unwrap();
         let policy = EvidenceReadPolicy { max_input_bytes: 4, max_output_bytes: 4 };
         let reader = ConfinedEvidenceReader::open(&root, policy).unwrap();
-        assert!(reader.read("large.txt", &Permit).is_err());
+        assert!(reader.read("large.txt", &Permit).await.is_err());
         fs::remove_dir_all(root).unwrap();
     }
 }
