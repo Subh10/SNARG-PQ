@@ -63,14 +63,46 @@ mod linux {
     }
 
     impl ConfinedEvidenceReader {
-        /// Open an administrator-configured allowlisted root. The final root
-        /// component itself may not be a symlink.
+        /// Open an administrator-configured absolute allowlisted root without
+        /// following symlinks in *any* path component. Pin the resulting
+        /// directory descriptor; later reads are resolved beneath this fd.
         pub fn open(root: impl AsRef<Path>, policy: EvidenceReadPolicy) -> Result<Self, String> {
-            let root = OpenOptions::new()
+            let root_path = root.as_ref();
+            if !root_path.is_absolute() {
+                return Err("allowlisted evidence root must be an absolute path".into());
+            }
+            let relative_root = root_path.strip_prefix("/").map_err(|e| e.to_string())?;
+            let root_c = CString::new(relative_root.as_os_str().as_encoded_bytes())
+                .map_err(|_| "allowlisted evidence root contains NUL".to_owned())?;
+            let filesystem_root = OpenOptions::new()
                 .read(true)
                 .custom_flags(O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-                .open(root.as_ref())
-                .map_err(|e| format!("open allowlisted evidence root: {e}"))?;
+                .open("/")
+                .map_err(|e| format!("open filesystem root: {e}"))?;
+            let how = OpenHow {
+                flags: (O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW) as u64,
+                mode: 0,
+                resolve: RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS,
+            };
+            // SAFETY: filesystem_root is a live directory fd, root_c is
+            // NUL-terminated, and OpenHow matches the openat2 ABI.
+            let fd = unsafe {
+                syscall(
+                    SYS_OPENAT2,
+                    filesystem_root.as_raw_fd(),
+                    root_c.as_ptr(),
+                    &how as *const OpenHow as *const c_void,
+                    std::mem::size_of::<OpenHow>(),
+                )
+            };
+            if fd < 0 {
+                return Err(format!(
+                    "open allowlisted root failed (openat2 required; no fallback): {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+            // SAFETY: successful openat2 returned a new owned descriptor.
+            let root = unsafe { File::from_raw_fd(fd as i32) };
             if !root.metadata().map_err(|e| e.to_string())?.is_dir() {
                 return Err("allowlisted evidence root is not a directory".into());
             }
