@@ -51,6 +51,16 @@ impl TelemetryOutboxRepository {
         }
         let mut tx = self.pool.begin().await?;
         sqlx::query("SET LOCAL ROLE snarg_tenant_runtime").execute(&mut *tx).await?;
+        // A worker may crash on its final permitted attempt. Expired final
+        // leases must be terminalized rather than stranded forever.
+        sqlx::query(
+            "UPDATE aegis_authority.telemetry_outbox
+             SET status='dead_letter',lease_owner=NULL,lease_expires_at=NULL,
+                 last_error_code='lease_expired_max_attempts',updated_at=clock_timestamp()
+             WHERE tenant_id=aegis_authority.current_tenant_id()
+               AND status='leased' AND lease_expires_at <= clock_timestamp()
+               AND attempts >= $1"
+        ).bind(max_attempts).execute(&mut *tx).await?;
         let row = sqlx::query(
             r#"WITH candidate AS (
                  SELECT outbox_id
