@@ -180,7 +180,13 @@ impl TrustedPostgresReadAuthorization {
 impl ReadAuthorization for TrustedPostgresReadAuthorization {
     fn revalidate_before_access<'a>(
         &'a self,
+        resource_path: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
-        Box::pin(async move { self.check().await })
+        Box::pin(async move {
+            if resource_path != self.resource_path {
+                return Err("read denied: requested resource differs from the authorized resource".into());
+            }
+            self.check().await
+        })
     }
 }
