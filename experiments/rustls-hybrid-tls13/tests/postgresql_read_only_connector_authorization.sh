@@ -26,7 +26,7 @@ INSERT INTO aegis_authority.orchestration_connector_grants
 VALUES ('tenant-a','00000000-0000-4000-8000-000000000901',
  'workflow-a','1.0.0','step-review','local_evidence_reader',
  'snarg_test_tenant_a_worker',
- '{"access":"read_only","external_side_effects":false,"resource_prefix":"artifact:"}',
+ '{"access":"read_only","external_side_effects":false,"resource_prefix":"artifact:123/"}',
  clock_timestamp()+interval '1 hour');
 RESET SESSION AUTHORIZATION;
 SQL
@@ -53,7 +53,7 @@ SQL
 SNARG_EXPECT_READ_AUTH=allow cargo test \
   --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml \
   postgres_read_authorization::tests::live_postgres_authorization_tracks_connector_grant_revocation \
-  -- --exact --nocapture
+  -- --exact --ignored --nocapture
 
 # Duplicate idempotency key must fail closed.
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
@@ -87,7 +87,7 @@ SQL
 SNARG_EXPECT_READ_AUTH=deny cargo test \
   --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml \
   postgres_read_authorization::tests::live_postgres_authorization_tracks_connector_grant_revocation \
-  -- --exact --nocapture
+  -- --exact --ignored --nocapture
 
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
