@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn redacts_secret_marker_and_multiple_credentials_on_same_line() {
-        let input = b"prefix=ok secret=first-secret token=second-secret password=third-secret\\r\\napi_key=fourth-secret\\nauthorization: bearer fifth-secret\\n";
+        let input = b"prefix=ok secret=first-secret token=second-secret password=third-secret\r\napi_key=fourth-secret\nauthorization: bearer fifth-secret\n";
         let result = sanitize_evidence(input, &EvidenceReadPolicy::default()).unwrap();
         assert_eq!(result.redaction_count, 3);
         for secret in [
