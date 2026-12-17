@@ -25,6 +25,7 @@ pub mod postgres_openbao_key_resolver;
 pub mod openbao_workload_auth;
 pub mod openbao_workload_transit_session;
 pub mod openbao_kubernetes_auth;
+pub mod authenticated_telemetry_ingestion;
 
 #[cfg(test)]
 mod verifier_authenticated_trust_domain_tests;
