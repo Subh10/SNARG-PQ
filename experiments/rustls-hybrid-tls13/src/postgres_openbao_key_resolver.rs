@@ -4,7 +4,6 @@
 //! SECURITY DEFINER current_tenant_id() resolver. Callers cannot supply a
 //! tenant ID, provider, key ID, or key version to this lookup.
 
-use reqwest::Url;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
@@ -96,20 +95,14 @@ pub async fn resolve_active_openbao_key(
 /// Parse only the non-secret canonical reference form
 /// openbao-transit://<mount>/<key-name>.
 fn parse_openbao_key_reference(reference: &str) -> Result<(String, String), String> {
-    let url = Url::parse(reference).map_err(|_| "invalid OpenBao Transit key reference")?;
-    if url.scheme() != "openbao-transit"
-        || url.username() != ""
-        || url.password().is_some()
-        || url.port().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
+    let rest = reference.strip_prefix("openbao-transit://")
+        .ok_or("OpenBao Transit reference must use openbao-transit://")?;
+    if rest.contains(['?', '#', '@', '%', ':']) {
         return Err("OpenBao Transit key reference contains unsupported components".into());
     }
-    let mount = url.host_str().ok_or("OpenBao Transit mount is missing")?;
-    let key_name = url.path().strip_prefix('/')
-        .ok_or("OpenBao Transit key name is missing")?;
-    if !valid_segment(mount) || !valid_segment(key_name) {
+    let (mount, key_name) = rest.split_once('/')
+        .ok_or("OpenBao Transit key reference must include mount and key name")?;
+    if key_name.contains('/') || !valid_segment(mount) || !valid_segment(key_name) {
         return Err("OpenBao Transit mount and key must be simple path segments".into());
     }
     Ok((mount.to_owned(), key_name.to_owned()))
