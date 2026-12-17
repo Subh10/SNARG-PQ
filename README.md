@@ -2,39 +2,46 @@
 
 **Unified cryptographic intelligence, security governance, and security automation for sovereign institutions and large enterprises.**
 
-SNARG-PQ is an early-stage platform combining a cryptographic intelligence engine with an evolving security governance and authorization-aware automation architecture. Its current, usable entry point is a Rust cryptographic dependency inventory Action and a read-only Discover CLI. The repository also contains an opt-in ML-KEM-768 evaluation track with pinned NIST vectors and OpenSSL interoperability tests.
+SNARG-PQ is an evolving platform for cryptographic discovery, post-quantum readiness, security governance, and approval-controlled automation. Its usable entry points today are a Rust cryptographic dependency inventory GitHub Action and an early-preview, read-only Rust Discover CLI. Additional platform capabilities are being built in staged increments; this repository is not yet a complete enterprise SaaS or production cryptographic service.
 
-The long-term product direction brings together three capability areas:
+## Current implementation status
 
-- **Cryptographic intelligence:** discover cryptographic assets, preserve evidence provenance, map dependencies, and assess post-quantum migration exposure.
-- **Security governance:** build accountable asset inventories, ownership and policy controls, and auditable compliance evidence.
-- **Security automation:** coordinate investigation and remediation workflows through scoped authorization, approvals, and audit trails.
+The authoritative, machine-readable status registry is [docs/implementation-status.json](docs/implementation-status.json); the readable summary is [docs/implementation-status.md](docs/implementation-status.md). Statuses describe what is actually implemented and validated, not the long-term product vision.
 
-These are platform goals, not a claim that every capability is currently implemented. See the implementation status and roadmap below.
+| Capability | Status | Scope / qualification |
+|---|---|---|
+| Rust dependency inventory | **Implemented** | GitHub Action inventories recognized package names from Cargo.lock or Cargo.toml; classification is intentionally limited. |
+| GitHub Actions integration | **Implemented** | Composite Action, report output and workflow integration. |
+| Local Discover CLI | **Early preview** | Read-only Cargo workspace inventory; does not execute project code. |
+| Cryptographic asset graph | **Under development** | Dependency relationships and normalized asset modelling are evolving; not a complete enterprise graph. |
+| Evidence provenance | **Partially implemented** | Rule references and file/line evidence exist for supported findings; provenance coverage is not comprehensive. |
+| Rust source-level discovery | **Early lexical scanner** | Recognized crate-root syntax only; not a full Rust parser, data-flow engine, or runtime detector. |
+| ML-KEM-768 | **Implemented experimentally** | Opt-in evaluation integration and pinned test vectors; not a production cryptographic API or validation certificate. |
+| ML-DSA integration | **Not implemented** | Registry recognition is not an algorithm implementation. |
+| SLH-DSA integration | **Not implemented** | Standards tracking only. |
+| CBOM generation | **Not implemented** | Current JSON is not a validated CBOM export. |
+| SARIF export | **Not implemented** | No SARIF exporter. |
+| AI-powered security analysis | **Roadmap** | No production AI analysis engine. |
+| Enterprise governance | **Foundation only** | Early authorization, policy, identity and audit foundations; not a complete governance product. |
+| SaaS dashboard/API | **Not implemented** | No generally available hosted dashboard or product API. |
+| Multi-tenant architecture | **Not implemented** | Do not treat experimental tenant-isolation work or unmerged development branches as a supported multi-tenant SaaS. |
 
-> **Security status:** The GitHub Action is a dependency inventory, not a cryptographic audit or quantum-safety certification. The ML-KEM code is an evaluation integration, not a stable production cryptographic API. Do not use this repository as a production cryptographic service or to protect real data.
-
-## Available today: GitHub Action — Rust PQC Inventory
-
-Use SNARG-PQ to inventory recognized post-quantum packages and selected classical public-key cryptography dependencies in a Rust repository.
+## Available today: GitHub Action — Rust cryptographic dependency inventory
 
 ```yaml
-name: PQC dependency inventory
-
+name: SNARG-PQ inventory
 on:
   pull_request:
   push:
     branches: [main]
-
 permissions:
   contents: read
-
 jobs:
-  pqc-inventory:
+  inventory:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Inventory cryptography dependencies
+      - name: Inventory cryptographic dependencies
         id: snarg-pq
         uses: Subh10/SNARG-PQ@v0.1.0
         with:
@@ -42,58 +49,35 @@ jobs:
           fail-on-classical: "false"
 ```
 
-The action reads `Cargo.lock` when available, otherwise it falls back to direct dependencies in `Cargo.toml`. It writes a Markdown summary to the Actions job summary and a JSON report to the runner temporary directory; the report path and category counts are exposed as action outputs.
+The Action prefers Cargo.lock and falls back to Cargo.toml when needed. It publishes a Markdown job summary and a JSON report path, with package category counts as outputs. The registry is narrow and package-name-based: dependency presence does not prove runtime use, enabled algorithms, protocol configuration, or quantum safety. The Action is inventory assistance, not a cryptographic audit or certification.
 
-Inputs:
-- `path`: Rust workspace directory, default `.`.
-- `fail-on-classical`: optional policy gate that fails when selected classical public-key package names are found. Default `false`.
+## Local Discover CLI — early preview
 
-Outputs:
-- `report`: path to the generated JSON report.
-- `pqc-count`: recognized post-quantum package entries.
-- `classical-count`: selected classical public-key package entries.
-
-**Important limitations:** classification is based on package names and a deliberately limited list. Dependency presence does not prove runtime use; absence does not prove that no cryptography is present. The action does not inspect algorithms, key sizes, protocols, source-level usage, or runtime behavior. A finding is a prompt for engineering review, not a vulnerability verdict.
-
-For a report artifact, add `actions/upload-artifact` to your workflow using the `report` output path. Pin third-party actions to reviewed immutable commit SHAs in security-sensitive workflows.
-
-## Local Discover CLI (early preview)
-
-Build and run the read-only Rust CLI against a Cargo project:
+Build and run the read-only CLI:
 
 ```bash
-cargo run -p aegis-pq-core --bin aegis-pq-discover -- scan /path/to/rust-project > aegis-pq-report.json
+cargo run -p snarg-pq-core --bin snarg-pq-discover -- scan /path/to/rust-project > snarg-pq-report.json
 ```
 
-The CLI prefers `Cargo.lock` and falls back to the root `Cargo.toml` plus bounded workspace member manifests. JSON is written to stdout; a concise scan summary is written to stderr. It does not invoke Cargo, execute project code, or write into the scanned repository. Manifest fallback supports explicit workspace members and one-level trailing-wildcard patterns such as `crates/*`, `[workspace.dependencies]` inheritance via `workspace = true`, and normal, development, build, and target-specific dependency tables. Excluded members are skipped. It does not invoke Cargo, execute project code, or write into the scanned repository. Lockfiles are limited to 64 MiB; each manifest is limited to 4 MiB and workspace discovery to 2,000 members. Symlinks resolving outside the scan root are rejected.
+The CLI reads Cargo.lock when available, otherwise bounded Cargo.toml workspace manifests. It emits JSON to stdout and a concise summary to stderr. It does not invoke Cargo, execute project code, or write into the scanned repository. Workspace discovery and source scanning have explicit bounds; source findings are lexical syntax evidence, not proof of call reachability or runtime use.
 
-**Current registry and CLI limitations:** the CLI applies a bundled, versioned registry (`2026.12.0`) using exact Cargo package names for named crates and one explicit `pqcrypto-` family prefix. Rules include a stable rule ID and source reference in each finding. Unknown names remain `unclassified`; package-name matches do not establish runtime use, enabled algorithms, algorithm configuration, or quantum safety. The registry is intentionally narrow and is not a complete cryptographic ecosystem catalogue. Workspace discovery supports explicit member paths and one-level trailing-wildcard patterns; complex glob patterns are not supported. When a lockfile and identifiable workspace package roots are present, the CLI follows Cargo.lock dependency edges and labels reachable packages direct or transitive by graph distance. Ambiguous edges are skipped rather than guessed. Cargo.lock does not preserve dev/build/target dependency kinds, and this graph view does not prove runtime use. Without identifiable workspace roots, lockfile package scope remains unknown. The CLI also scans bounded Rust source files for recognized crate-root paths, ignoring comments and string literals and recording file/line evidence. This is lexical syntax evidence only: it does not resolve aliases, type-check code, establish call reachability, or prove runtime use. A pinned upstream-excerpt regression corpus covers ML-DSA, ML-KEM, RSA, and X25519 crate paths; see [the source scanner corpus notes](docs/source-scanner-benchmark.md). A separate reproducible benchmark runner compares findings against reviewed labels in four complete, commit-pinned upstream source files; see [the audited-file benchmark](benchmarks/source-scanner/README.md). Its first measured run detected all five labelled package references across the four audited files (5 TP, 0 FP, 0 FN); precision and recall were both 1.00 within that narrow benchmark. These figures are not estimates of whole-repository or Rust-ecosystem accuracy. CBOM, SARIF, and runtime observation are not implemented. A small hand-labelled regression corpus contains 14 positive crate-root examples, 8 negative examples, and 1 deliberate false positive (a nested module named like a recognized crate). Fixture-only precision is 14/15 (93.3%) and recall is 14/14 (100%); these figures are not estimates of real-world accuracy.
+## Rust workspace
 
-## Platform architecture
+- `snarg-pq-core` — dependency inventory, Discover CLI, evidence model, source scanner, and opt-in experimental ML-KEM evaluation.
+- `snarg-pq-trust` — trust/identity/PKI integration boundary; currently a foundation/scaffold, not a complete provider product.
+- `snarg-pq-research` — isolated research and benchmark boundary; not a production dependency.
 
-SNARG-PQ is being developed around an evidence-first cryptographic asset graph, policy-aware trust controls, and auditable workflow execution. Existing Rust workspace crates retain their historical `aegis-pq-*` package identifiers for compatibility; these are implementation identifiers, not the public product brand.
+The directory names, Cargo package names, CLI invocation and documentation use the SNARG-PQ identity. Historical references in immutable release artifacts or external consumer workflows may remain as compatibility history; they are not current product branding.
 
-## Cryptographic direction
+## Cryptographic evaluation boundary
 
-The standards roadmap prioritizes:
-- **ML-KEM** (FIPS 203) for key encapsulation.
-- **ML-DSA** (FIPS 204) for digital signatures.
-- **SLH-DSA** (FIPS 205) for hash-based digital signatures.
+The ML-KEM-768 evaluation is feature-gated. The repository includes pinned FIPS 203 test material and a separate OpenSSL interoperability harness for the tested cases. Those results are not ACVP validation, FIPS 140 validation, side-channel assessment, independent cryptographic review, or production-security certification. Do not use the experimental code to protect real data.
 
-### ML-KEM-768 evaluation evidence
+ML-DSA and SLH-DSA algorithm integrations are not implemented. Their appearance in a package registry or roadmap does not imply implementation.
 
-The opt-in ML-KEM evaluation uses RustCrypto `ml-kem` 0.3.4. The repository's pinned ML-KEM-768 test corpus includes 80 NIST ACVP-Server FIPS 203 test cases across key generation, encapsulation, decapsulation, and key checks. A separate OpenSSL 3.5.10 harness matched 25 encapsulation and 10 decapsulation expected outputs byte-for-byte.
+## Product direction
 
-These are test results for the covered cases, not ACVP validation, FIPS 140 validation, a side-channel assessment, independent security audit, or production-security certification. The OpenSSL deterministic `ikme` parameter is used only in the isolated interoperability test harness.
-
-Enable evaluation tests locally with:
-
-```bash
-cargo test --workspace --features aegis-pq-core/ml-kem-eval
-cargo test --workspace --features aegis-pq-core/ml-kem-nist-vectors
-```
-
-Do not enable the test-only `ml-kem-nist-vectors` feature in production builds.
+The long-term objective is a unified platform combining cryptographic posture intelligence, asset governance, and approval-controlled security automation. AI-assisted analysis, broader asset graph coverage, CBOM/SARIF, hosted APIs, SaaS dashboards, and multi-tenant SaaS remain future work or partial foundations as identified in the status registry.
 
 ## Development
 
@@ -104,19 +88,13 @@ cargo test --workspace
 python3 -m unittest discover -s tests -v
 ```
 
-Rust 1.87 is the minimum supported toolchain. Python 3.11+ is required for the inventory scanner.
+Rust 1.87 is the minimum supported toolchain; Python 3.11+ is required for the inventory Action.
 
-## SNARG-PQ product direction and implementation status
+## Security and documentation
 
-The current implementation includes a Rust dependency inventory Action, a read-only Discover CLI, a canonical cryptographic asset graph, evidence provenance, typed asset relationships, and an evolving authorization-aware workload and policy foundation. These components are under active development and are not yet a complete enterprise platform.
+See [SECURITY.md](SECURITY.md), [docs/threat-model.md](docs/threat-model.md), [docs/architecture.md](docs/architecture.md), [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md), and [docs/repository-audit.md](docs/repository-audit.md).
 
-Planned capabilities include broader cryptographic asset discovery, continuous cryptographic posture assessment, CBOM-conformant export, contextual AI-assisted AppSec, security asset governance, integrations, and approval-controlled security automation. Each capability will be marked as implemented only when its code and validation evidence are present. The repository audit, product specification, and architecture are documented in [docs/repository-audit.md](docs/repository-audit.md), [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md), and [docs/architecture.md](docs/architecture.md).
-
-## Security and project status
-
-Read [SECURITY.md](SECURITY.md), [docs/threat-model.md](docs/threat-model.md), [docs/ml-kem-validation-plan.md](docs/ml-kem-validation-plan.md), [docs/marketplace-preview-scope.md](docs/marketplace-preview-scope.md), and the [GitHub Marketplace listing](docs/marketplace-listing.md).
-
-SNARG-PQ and its GitHub Action are early developer previews. The cryptographic workspace remains under evaluation; production APIs, fuzzing of public parsing boundaries, ML-DSA/SLH-DSA integrations, and independent security review remain future work.
+SNARG-PQ remains an early developer preview. Do not interpret feature status as a production-readiness claim.
 
 ## License
 
