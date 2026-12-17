@@ -48,7 +48,7 @@ pub struct OpenBaoKubernetesAuth {
 
 impl OpenBaoKubernetesAuth {
     pub fn new(base_url: &str, role: String, jwt: String, timeout: Duration) -> Result<Self, String> {
-        if role.trim().is_empty() || role.contains(['\r', '\n'])
+        if role.trim().is_empty() || role.as_bytes().iter().any(|b| *b == b'\r' || *b == b'\n')
             || jwt.trim().is_empty()
             || jwt.as_bytes().iter().any(|b| *b == b'\r' || *b == b'\n') {
             return Err("OpenBao Kubernetes role or projected JWT is empty or malformed".into());
