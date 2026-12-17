@@ -4,7 +4,7 @@
 
 M15 begins the tenant-scoped key-management control plane for evidence encryption at rest. PostgreSQL stores external KMS key references and immutable lifecycle events only; it never stores raw key material.
 
-Supported provider identifiers are AWS KMS, Azure Key Vault, Google Cloud KMS, Vault Transit, and an explicitly managed external KMS. A registered key reference is metadata, not proof that a provider is reachable or correctly configured.
+OpenBao Transit is the first implementation target. AWS KMS, Azure Key Vault, Google Cloud KMS, and other providers remain possible future adapters behind the same provider trait. A registered key reference is metadata, not proof that a provider is reachable or correctly configured.
 
 ## Security invariants
 
