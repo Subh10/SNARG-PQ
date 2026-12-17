@@ -55,6 +55,9 @@ SNARG_EXPECT_READ_AUTH=allow cargo test \
   postgres_read_authorization::tests::live_postgres_authorization_tracks_connector_grant_revocation \
   -- --exact --ignored --nocapture
 
+# Persist and validate a positive evidence receipt before this fixture revokes its grant.
+bash experiments/rustls-hybrid-tls13/tests/postgresql_guarded_evidence_result_contract.sh
+
 # Duplicate idempotency key must fail closed.
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
