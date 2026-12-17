@@ -16,6 +16,7 @@ pub mod stripe_payment_intents;
 pub mod tool_execution;
 pub mod workload_identity_repository;
 pub mod read_only_evidence_worker;
+pub mod confined_evidence_reader;
 
 #[cfg(test)]
 mod verifier_authenticated_trust_domain_tests;
