@@ -43,9 +43,13 @@ Migration `0020_guarded_evidence_result_ingestion.sql` adds
 2. Insert a bounded sanitized receipt using a live authorized worker and exact
    dispatch intent.
 3. Reject payload digest/length mismatch, expired lease, stale fencing token,
-   mismatched intent, expired/revoked grant, and resource-prefix escape.
+   mismatched intent, expired/revoked grant, and resource-prefix escape. The
+   disposable SQL fixture changes expiry state only while the relevant upstream
+   append-only/lease-transition trigger is temporarily disabled; the M12 receipt
+   validation trigger remains enabled for each rejection assertion.
 4. Prove tenant B cannot read tenant A results, including after spoofing
    `snarg.tenant_id`.
 5. Reject UPDATE and DELETE; reject duplicate tenant-scoped idempotency keys.
 6. Verify no raw source payload or credential value appears in persisted result
-   fields or audit metadata.
+   fields or audit metadata, including mixed-case markers, CRLF input, multiple
+   credential markers on one line, and the `secret=`, `token=`, and `password=` forms.
