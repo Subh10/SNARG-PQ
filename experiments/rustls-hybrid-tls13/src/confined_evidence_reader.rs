@@ -8,13 +8,13 @@
 //! The raw syscall number below is verified for x86_64, aarch64, and riscv64.
 //! Other Linux architectures are rejected at compile time rather than risking
 //! an incorrect syscall invocation.
-#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "riscv64")))]
-compile_error!("confined evidence reader supports Linux x86_64, aarch64, and riscv64 only");
-
 //! This module does not execute connectors or perform network/mutation work.
 //! The caller supplies an authorization hook that must re-check the live
 //! lease, fencing token, approval binding, grant, and revocation state before
 //! each open and again immediately before reading bytes.
+
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "riscv64")))]
+compile_error!("confined evidence reader supports Linux x86_64, aarch64, and riscv64 only");
 
 #[cfg(target_os = "linux")]
 mod linux {
