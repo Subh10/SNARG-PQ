@@ -39,7 +39,7 @@ pub fn telemetry_router(
         return Err(TelemetryHttpConfigError::BearerTokenTooShort);
     }
 
-    telemetry_router_with_token(metrics, TelemetryBearerToken::new(bearer_token)?)
+    Ok(telemetry_router_with_token(metrics, TelemetryBearerToken::new(bearer_token)?))
 }
 
 /// Mutable in-process bearer-token authority for controlled credential rotation.
