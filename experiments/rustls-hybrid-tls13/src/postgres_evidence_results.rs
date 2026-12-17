@@ -321,7 +321,7 @@ mod tests {
             assert!(!evidence.sanitized_text.contains(secret));
         }
         let provider = TestDekProvider;
-        let key_id = Uuid::parse_str("00000000-0000-4000-8000-000000000c11").unwrap();
+        let key_id = Uuid::parse_str("00000000-0000-4000-8000-000000000c01").unwrap();
         repo.persist_encrypted(&binding, &evidence, &provider, key_id, 1).await
             .expect("persist authorized ciphertext-only evidence receipt");
         let mut second_binding = binding.clone();
