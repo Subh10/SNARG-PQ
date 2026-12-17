@@ -1,6 +1,6 @@
-# AEGIS-PQ GitHub Marketplace Preview — Product Scope
+# SNARG-PQ GitHub Marketplace Preview — Product Scope
 
-**Working product:** AEGIS-PQ Rust PQC Inventory  
+**Working product:** SNARG-PQ Rust PQC Inventory  
 **Distribution:** GitHub Marketplace Action, backed by a small dependency-free Python scanner  
 **Target:** First public developer-preview release, not a cryptographic product certification.
 
@@ -22,7 +22,7 @@ The action will:
 - It does not inspect cryptographic correctness, runtime usage, key sizes, protocol negotiation, or cryptographic configuration.
 - It does not certify that a repository is quantum-safe or vulnerable.
 - A dependency's presence does not prove that the code uses it; absence does not prove that no cryptography is present.
-- It does not invoke AEGIS-PQ's experimental ML-KEM evaluation feature in a user's project.
+- It does not invoke SNARG-PQ's experimental ML-KEM evaluation feature in a user's project.
 - It does not issue, store, or process keys or secrets.
 
 ## Implementation constraints
@@ -48,8 +48,8 @@ The action will:
 - [x] Marketplace listing copy, categories/search terms, and action branding/icon metadata.
 - [x] Marketplace submission and public listing visibility confirmed.
 - [x] Released Action install smoke test passed for PQC-only, classical-only, mixed, and classical-policy failure scenarios in the source repository.
-- [x] Separate public demo repository populated and independently tested: [Subh10/aegis-pq-marketplace-demo](https://github.com/Subh10/aegis-pq-marketplace-demo).
-- [x] Published Subh10/Subh10-aegis-pq@v0.1.0 integration workflow passed in the separate demo repository: [Actions run #47152909696](https://github.com/Subh10/aegis-pq-marketplace-demo/actions/runs/47152909696).
+- [x] Separate public demo repository populated and independently tested: [Subh10/snarg-pq-marketplace-demo](https://github.com/Subh10/snarg-pq-marketplace-demo).
+- [x] Published Subh10/Subh10-snarg-pq@v0.1.0 integration workflow passed in the separate demo repository: [Actions run #47152909696](https://github.com/Subh10/snarg-pq-marketplace-demo/actions/runs/47152909696).
 - [x] Review rendered Marketplace listing screenshots: title, icon, short description, version, publisher, tags, security/status disclosure, and the full visible License section (`Apache-2.0. See LICENSE.`) reviewed.
 - [x] Verify repository license independently: root `LICENSE` contains Apache License 2.0; GitHub repository metadata reports `license.key=apache-2.0` and `spdx_id=Apache-2.0`.
 - [x] Independently inspect the rendered Marketplace Inputs and Outputs sections; names, defaults, descriptions, and limitation notice are visible and consistent with the documented Action interface.
