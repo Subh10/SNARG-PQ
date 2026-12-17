@@ -209,6 +209,7 @@ fi
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE snarg_tenant_identity_owner;
+ALTER TABLE aegis_authority.orchestration_connector_grants DISABLE ROW LEVEL SECURITY;
 ALTER TABLE aegis_authority.orchestration_connector_grants
  DISABLE TRIGGER orchestration_connector_grants_append_only;
 UPDATE aegis_authority.orchestration_connector_grants
@@ -217,6 +218,8 @@ UPDATE aegis_authority.orchestration_connector_grants
    AND grant_id='00000000-0000-4000-8000-000000000901';
 ALTER TABLE aegis_authority.orchestration_connector_grants
  ENABLE TRIGGER orchestration_connector_grants_append_only;
+ALTER TABLE aegis_authority.orchestration_connector_grants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE aegis_authority.orchestration_connector_grants FORCE ROW LEVEL SECURITY;
 COMMIT;
 SQL
 
