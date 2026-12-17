@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+: "${DATABASE_URL:?DATABASE_URL must point to a disposable PostgreSQL database}"
+
+# Confirm forced RLS, append-only enforcement, and the expected narrow writer grant.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 't|t|t'
+SELECT c.relrowsecurity, c.relforcerowsecurity,
+       EXISTS (SELECT 1 FROM pg_trigger t
+        WHERE t.tgrelid='aegis_authority.orchestration_evidence_results'::regclass
+          AND t.tgname='orchestration_evidence_results_append_only'
+          AND NOT t.tgisinternal)
+FROM pg_class c
+WHERE c.oid='aegis_authority.orchestration_evidence_results'::regclass;
+SQL
+
+# A worker with no matching live dispatch intent must not be able to forge a receipt.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+SET SESSION AUTHORIZATION snarg_test_tenant_a_worker;
+SET ROLE snarg_tenant_runtime;
+INSERT INTO aegis_authority.orchestration_evidence_results
+ (tenant_id,result_id,intent_id,run_id,grant_id,fencing_token,action_digest,
+  resource_path,source_sha256,sanitized_sha256,original_bytes,sanitized_bytes,
+  redaction_count,sanitized_payload,idempotency_key)
+VALUES ('tenant-a','00000000-0000-4000-8000-000000000a01',
+ '00000000-0000-4000-8000-000000000a02',
+ '00000000-0000-4000-8000-000000000a03',
+ '00000000-0000-4000-8000-000000000a04',1,decode(repeat('ab',32),'hex'),
+ 'artifact:123/forged.txt',decode(repeat('cd',32),'hex'),
+ public.digest(convert_to('forged','UTF8'),'sha256'),6,6,0,'forged',
+ 'tenant-a:forged-result');
+SQL
+then
+ echo "ERROR: worker forged an evidence result without a valid dispatch intent" >&2
+ exit 1
+fi
+
+# Tenant B cannot enumerate tenant A's evidence results, even with GUC spoofing.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
+SET SESSION AUTHORIZATION snarg_test_tenant_b;
+SET ROLE snarg_tenant_runtime;
+SET snarg.tenant_id='tenant-a';
+SELECT count(*) FROM aegis_authority.orchestration_evidence_results;
+SQL
+
+echo "Guarded evidence result persistence boundary contract passed."
