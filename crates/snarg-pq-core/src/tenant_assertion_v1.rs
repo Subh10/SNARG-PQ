@@ -193,7 +193,10 @@ mod tests {
         );
         let mut value = fixture();
         value.tenant_id = "x".repeat(129);
-        assert_eq!(value.encode(), Err(AssertionError::InvalidString("tenant_id")));
+        assert_eq!(
+            value.encode(),
+            Err(AssertionError::InvalidString("tenant_id"))
+        );
         let mut value = fixture();
         value.key_id = "bad\0key".into();
         assert_eq!(value.encode(), Err(AssertionError::InvalidString("key_id")));
