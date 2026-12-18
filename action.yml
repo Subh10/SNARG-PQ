@@ -29,8 +29,8 @@ runs:
     - id: scan
       shell: bash
       env:
-        AEGIS_PQ_SCAN_PATH: ${{ inputs.path }}
-        AEGIS_PQ_FAIL_ON_CLASSICAL: ${{ inputs.fail-on-classical }}
-        AEGIS_PQ_REPORT: ${{ runner.temp }}/snarg-pq-inventory.json
-        AEGIS_PQ_SUMMARY: ${{ runner.temp }}/snarg-pq-inventory.md
+        SNARG_PQ_SCAN_PATH: ${{ inputs.path }}
+        SNARG_PQ_FAIL_ON_CLASSICAL: ${{ inputs.fail-on-classical }}
+        SNARG_PQ_REPORT: ${{ runner.temp }}/snarg-pq-inventory.json
+        SNARG_PQ_SUMMARY: ${{ runner.temp }}/snarg-pq-inventory.md
       run: python3 "${{ github.action_path }}/tools/pqc_inventory.py"
