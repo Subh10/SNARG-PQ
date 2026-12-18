@@ -240,3 +240,5 @@ jobs:
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_certificate_identity_contract.sh
       - name: Test tenant control-plane registry and RLS contracts
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_tenant_control_plane.sh
+      - name: Test Rust security ingestion batch rollback
+        run: cargo test -p aegis-control-plane security_ingestion::tests::rolls_back_events_when_evidence_insert_fails -- --exact --nocapture
