@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create deterministic, bounded seed corpora for AEGIS-PQ fuzz targets."""
+"""Create deterministic, bounded seed corpora for SNARG-PQ fuzz targets."""
 
 from pathlib import Path
 
