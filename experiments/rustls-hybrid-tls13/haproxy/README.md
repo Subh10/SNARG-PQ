@@ -6,7 +6,7 @@ This experiment places HAProxy in front of the existing Rustls TLS 1.3 test serv
 
 ## Why HAProxy first
 
-HAProxy's documented `tcp` mode is Layer 4 bidirectional forwarding; its `http` mode performs Layer 7 request/response processing. The first AEGIS-PQ gateway experiment deliberately uses only TCP mode so that HAProxy does not terminate TLS.
+HAProxy's documented `tcp` mode is Layer 4 bidirectional forwarding; its `http` mode performs Layer 7 request/response processing. The first SNARG-PQ gateway experiment deliberately uses only TCP mode so that HAProxy does not terminate TLS.
 
 Official reference: [HAProxy Configuration Manual — TCP and HTTP modes](https://www.haproxy.com/documentation/haproxy-configuration-manual/new/latest/).
 
