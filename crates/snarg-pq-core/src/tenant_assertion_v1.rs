@@ -379,7 +379,10 @@ mod tests {
             Err(AssertionError::InvalidActorType)
         );
         invalid_actor[34] = 4;
-        assert_eq!(TenantAssertionV1::decode(&invalid_actor), Err(AssertionError::InvalidActorType));
+        assert_eq!(
+            TenantAssertionV1::decode(&invalid_actor),
+            Err(AssertionError::InvalidActorType)
+        );
 
         // The fixed fields follow the six length-prefixed strings and actor byte.
         let issued_at_offset =
@@ -464,5 +467,4 @@ mod tests {
             );
         }
     }
-
 }
