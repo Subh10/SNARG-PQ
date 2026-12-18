@@ -490,6 +490,29 @@ mod tests {
     }
 
     #[test]
+    fn rejects_batch_when_metadata_pushes_full_serialization_over_limit() {
+        let mut events = Vec::with_capacity(8);
+        for index in 0..8 {
+            let mut value = event(&format!("event-{index}"));
+            value.attributes = serde_json::json!({"payload": "x".repeat(1_048_500)});
+            events.push(value);
+        }
+        let batch = IngestionBatch {
+            events,
+            evidence: vec![],
+        };
+
+        let attributes_only_bytes: usize = batch
+            .events
+            .iter()
+            .map(|value| serde_json::to_vec(&value.attributes).unwrap().len())
+            .sum();
+        assert!(attributes_only_bytes <= MAX_BATCH_PAYLOAD_BYTES);
+        assert!(serde_json::to_vec(&batch).unwrap().len() > MAX_BATCH_PAYLOAD_BYTES);
+        assert_eq!(batch.validate(), Err(IngestionError::BatchTooLarge));
+    }
+
+    #[test]
     fn accepts_a_valid_batch() {
         let batch = IngestionBatch {
             events: vec![event("event-1")],
