@@ -1,4 +1,4 @@
-# AEGIS-PQ protocol v1: design requirements and open decisions
+# SNARG-PQ protocol v1: design requirements and open decisions
 
 **Status:** requirements and threat-model document only. This is not a wire-protocol specification, cryptographic construction, or implementation plan ready for production. It is intentionally stacked on the feature-gated primitive work and does not change the public API.
 

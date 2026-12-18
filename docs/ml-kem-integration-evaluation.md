@@ -31,7 +31,7 @@ Evaluate ML-KEM-768 first as the proposed general-purpose default, while retaini
 
 ## Initial implementation spike
 
-The crate is added as an exact, optional dependency with only the `getrandom` and `zeroize` features enabled. The isolated `aegis-pq-core::ml_kem_eval` module exposes a self-test that generates an ML-KEM-768 keypair, encapsulates a shared secret, decapsulates it, and compares the results. It is gated behind `ml-kem-eval`; it is not a stable application API and must not be used as one. CI is configured to exercise this feature on stable and Rust 1.87.0. Execution evidence is required before marking either job as passing.
+The crate is added as an exact, optional dependency with only the `getrandom` and `zeroize` features enabled. The isolated `snarg_pq_core::ml_kem_eval` module exposes a self-test that generates an ML-KEM-768 keypair, encapsulates a shared secret, decapsulates it, and compares the results. It is gated behind `ml-kem-eval`; it is not a stable application API and must not be used as one. CI is configured to exercise this feature on stable and Rust 1.87.0. Execution evidence is required before marking either job as passing.
 
 ## Remaining implementation spike
 

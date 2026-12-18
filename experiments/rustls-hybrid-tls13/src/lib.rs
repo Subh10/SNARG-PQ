@@ -1,6 +1,6 @@
 //! Isolated TLS 1.3 hybrid-key-exchange integration smoke test.
 //!
-//! This experiment is not part of the AEGIS-PQ workspace and is not production
+//! This experiment is not part of the SNARG-PQ workspace and is not production
 //! TLS support. It tests one Rustls/AWS-LC client-server handshake through a
 //! byte-forwarding TCP proxy. The proxy does not terminate TLS.
 
@@ -272,7 +272,7 @@ mod tests {
             .expect("configure test server certificate");
 
         // Bind a fixed destination address when the HAProxy CI job requests it.
-        let backend_bind = env::var("AEGIS_HAPROXY_BACKEND_ADDR")
+        let backend_bind = env::var("SNARG_HAPROXY_BACKEND_ADDR").or_else(|_| env::var("AEGIS_HAPROXY_BACKEND_ADDR"))
             .unwrap_or_else(|_| "127.0.0.1:0".to_owned());
         let server_listener = TcpListener::bind(&backend_bind).expect("bind TLS server");
         let server_address = server_listener.local_addr().expect("server address");
@@ -291,7 +291,7 @@ mod tests {
         });
 
         // In HAProxy mode, the client connects only to the intermediary.
-        let haproxy_frontend = env::var("AEGIS_HAPROXY_FRONTEND_ADDR").ok();
+        let haproxy_frontend = env::var("SNARG_HAPROXY_FRONTEND_ADDR").ok().or_else(|| env::var("AEGIS_HAPROXY_FRONTEND_ADDR").ok());
         let (client_address, proxy_handle) = if let Some(address) = haproxy_frontend {
             (address.parse().expect("valid HAProxy frontend address"), None)
         } else {

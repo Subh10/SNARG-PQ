@@ -1,6 +1,6 @@
 //! Private, test-only probe for the pinned AES-256-GCM-SIV backend.
 //!
-//! This is not the AEGIS-PQ AEAD API. It verifies dependency compatibility,
+//! This is not the SNARG-PQ AEAD API. It verifies dependency compatibility,
 //! basic RFC 8452 backend operation, and AES key-schedule zeroization traits.
 
 #[cfg(test)]
@@ -16,8 +16,8 @@ mod tests {
         let key_bytes = [0x42_u8; 32];
         let cipher = Aes256GcmSiv::new_from_slice(&key_bytes).expect("AES-256-GCM-SIV key length");
         let nonce = Nonce::generate();
-        let plaintext = b"AEGIS-PQ backend probe";
-        let aad = b"AEGIS-PQ/backend-probe/v1";
+        let plaintext = b"SNARG-PQ backend probe";
+        let aad = b"SNARG-PQ/backend-probe/v1";
 
         let ciphertext = cipher
             .encrypt(

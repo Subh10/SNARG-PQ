@@ -1,4 +1,6 @@
-# AEGIS-PQ Repository Audit
+# SNARG-PQ Repository Audit
+
+> **Historical snapshot:** This audit records the repository structure and implementation state under the former AEGIS-PQ repository identity. Historical crate paths, repository names, and scaffold assessments below are retained as evidence of that point in time; they are not current path or product-status guidance.
 
 **Audit snapshot:** 2026-12-04  
 **Repository:** `Subh10/Subh10-aegis-pq`  
@@ -8,7 +10,7 @@
 
 ## 1. Executive assessment
 
-AEGIS-PQ is a working early-stage open-source developer tool with a Rust workspace, a composite GitHub Action backed by a Python Cargo dependency inventory scanner, an opt-in ML-KEM-768 evaluation integration, pinned NIST FIPS 203 test fixtures, and a separate OpenSSL interoperability harness.
+SNARG-PQ is a working early-stage open-source developer tool with a Rust workspace, a composite GitHub Action backed by a Python Cargo dependency inventory scanner, an opt-in ML-KEM-768 evaluation integration, pinned NIST FIPS 203 test fixtures, and a separate OpenSSL interoperability harness.
 
 It is **not yet an enterprise cryptographic intelligence SaaS platform**. The Rust Trust and Research crates are scaffolds. There is no API server, database, web application, organization or tenant model, identity provider integration, persistent scan service, billing system, certificate inventory connector, or enterprise deployment package.
 
@@ -173,7 +175,7 @@ This is GitHub Actions evidence for that commit, not a substitute for future tes
 
 ## 6. Product recommendation: smallest commercially valuable MVP
 
-Build **AEGIS-PQ Discover — Rust Cryptographic Inventory & Evidence**, not the full five-pillar platform.
+Build **SNARG-PQ Discover — Rust Cryptographic Inventory & Evidence**, not the full five-pillar platform.
 
 Initial target customer: a software security / product security team responsible for multiple Rust repositories and needing a repeatable, reviewable cryptographic dependency inventory.
 

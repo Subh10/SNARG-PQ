@@ -6,7 +6,7 @@
 
 ## 1. Decision boundary
 
-AEGIS-PQ's authoritative transactional state remains in PostgreSQL and/or MySQL/InnoDB. Optional vector/search systems are derived retrieval indexes, not authoritative transaction stores.
+SNARG-PQ's authoritative transactional state remains in PostgreSQL and/or MySQL/InnoDB. Optional vector/search systems are derived retrieval indexes, not authoritative transaction stores.
 
 Candidate integrations:
 - Qdrant — dedicated vector retrieval and metadata filtering.
@@ -73,6 +73,6 @@ For every provider adapter:
 
 ## 7. Scope and exit status
 
-Vector search is an optional application capability, not a dependency of the AEGIS-PQ TLS/protocol core or durable idempotency state machine. Initial implementation should begin only after the transactional outbox and source-of-truth boundaries are stable.
+Vector search is an optional application capability, not a dependency of the SNARG-PQ TLS/protocol core or durable idempotency state machine. Initial implementation should begin only after the transactional outbox and source-of-truth boundaries are stable.
 
 **Status:** Architecture boundary approved by project owner (2026-12-11). No Qdrant, Milvus, or Elasticsearch provider has been selected, integrated, benchmarked, or security-validated.

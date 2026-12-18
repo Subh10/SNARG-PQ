@@ -1,4 +1,4 @@
-//! Runtime workload identity resolution for the isolated AEGIS-PQ experiment.
+//! Runtime workload identity resolution for the isolated SNARG-PQ experiment.
 //!
 //! The TLS connection must have completed TLS 1.3 with mandatory client-certificate
 //! verification configured by the server. The caller must supply a tenant context

@@ -198,7 +198,7 @@ def render_markdown(findings: list[dict[str, str]], source: str, root: str) -> s
     pqc = [item for item in findings if item["category"] == "post-quantum"]
     classical = [item for item in findings if item["category"] == "classical-public-key"]
     lines = [
-        "## AEGIS-PQ Rust cryptography dependency inventory",
+        "## SNARG-PQ Rust cryptography dependency inventory",
         "",
         f"- **Workspace:** {markdown_cell(root)}",
         f"- **Inventory source:** `{source}`",
@@ -220,8 +220,13 @@ def render_markdown(findings: list[dict[str, str]], source: str, root: str) -> s
     return "\n".join(lines)
 
 
+def env_value(primary: str, legacy: str, default: str) -> str:
+    """Prefer the SNARG-PQ name while retaining backward compatibility."""
+    return os.environ.get(primary, os.environ.get(legacy, default))
+
+
 def main() -> int:
-    root_arg = os.environ.get("AEGIS_PQ_SCAN_PATH", ".")
+    root_arg = env_value("SNARG_PQ_SCAN_PATH", "AEGIS_PQ_SCAN_PATH", ".")
     try:
         root = resolve_scan_root(root_arg)
         findings, source = load_packages(root)
@@ -233,7 +238,7 @@ def main() -> int:
     classical_count = sum(item["category"] == "classical-public-key" for item in findings)
     report = {
         "schema_version": 1,
-        "scanner": "aegis-pq-rust-inventory",
+        "scanner": "snarg-pq-rust-inventory",
         "scan_path": str(Path(root_arg)),
         "inventory_source": source,
         "limitations": [
@@ -247,8 +252,8 @@ def main() -> int:
         },
         "findings": findings,
     }
-    report_path = Path(os.environ.get("AEGIS_PQ_REPORT", "aegis-pq-inventory.json"))
-    summary_path = Path(os.environ.get("AEGIS_PQ_SUMMARY", "aegis-pq-inventory.md"))
+    report_path = Path(env_value("SNARG_PQ_REPORT", "AEGIS_PQ_REPORT", "snarg-pq-inventory.json"))
+    summary_path = Path(env_value("SNARG_PQ_SUMMARY", "AEGIS_PQ_SUMMARY", "snarg-pq-inventory.md"))
     report_path.parent.mkdir(parents=True, exist_ok=True)
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -264,8 +269,8 @@ def main() -> int:
             handle.write(f"report={report_path}\n")
             handle.write(f"pqc-count={pqc_count}\n")
             handle.write(f"classical-count={classical_count}\n")
-    print(f"AEGIS-PQ inventory: {pqc_count} PQC, {classical_count} selected classical entries")
-    if os.environ.get("AEGIS_PQ_FAIL_ON_CLASSICAL", "false").lower() == "true" and classical_count:
+    print(f"SNARG-PQ inventory: {pqc_count} PQC, {classical_count} selected classical entries")
+    if env_value("SNARG_PQ_FAIL_ON_CLASSICAL", "AEGIS_PQ_FAIL_ON_CLASSICAL", "false").lower() == "true" and classical_count:
         print("error: selected classical public-key dependencies detected (inventory is heuristic)", file=sys.stderr)
         return 1
     return 0

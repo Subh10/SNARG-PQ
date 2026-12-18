@@ -38,7 +38,7 @@ Dates and scope may change based on review findings and upstream standards or im
 
 ## Enterprise Discover roadmap
 
-The enterprise platform vision is being delivered incrementally. The first commercial wedge is AEGIS-PQ Discover: a trustworthy, evidence-based Rust cryptographic inventory engine. See [the repository audit](repository-audit.md) and [Discover product specification](PRODUCT_SPEC.md).
+The enterprise platform vision is being delivered incrementally. The first commercial wedge is SNARG-PQ Discover: a trustworthy, evidence-based Rust cryptographic inventory engine. See [the repository audit](repository-audit.md) and [Discover product specification](PRODUCT_SPEC.md).
 
 ### Phase 0 — Repository audit
 - [x] Inspect current source, workflows, tests, dependencies and documentation.

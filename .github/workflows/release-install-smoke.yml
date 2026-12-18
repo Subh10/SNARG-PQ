@@ -17,7 +17,7 @@ jobs:
 
       - name: PQC-only inventory
         id: pqc
-        uses: Subh10/Subh10-aegis-pq@v0.1.0
+        uses: Subh10/SNARG-PQ@v0.1.0
         with:
           path: tests/fixtures/marketplace/pqc
           fail-on-classical: "true"
@@ -41,7 +41,7 @@ jobs:
 
       - name: Classical-only inventory
         id: classical
-        uses: Subh10/Subh10-aegis-pq@v0.1.0
+        uses: Subh10/SNARG-PQ@v0.1.0
         with:
           path: tests/fixtures/marketplace/classical
           fail-on-classical: "false"
@@ -58,7 +58,7 @@ jobs:
 
       - name: Mixed inventory
         id: mixed
-        uses: Subh10/Subh10-aegis-pq@v0.1.0
+        uses: Subh10/SNARG-PQ@v0.1.0
         with:
           path: tests/fixtures/marketplace/mixed
           fail-on-classical: "false"
@@ -76,7 +76,7 @@ jobs:
       - name: Classical policy gate must fail
         id: policy
         continue-on-error: true
-        uses: Subh10/Subh10-aegis-pq@v0.1.0
+        uses: Subh10/SNARG-PQ@v0.1.0
         with:
           path: tests/fixtures/marketplace/classical
           fail-on-classical: "true"

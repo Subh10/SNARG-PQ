@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "benchmark": "AEGIS-PQ synthetic Rust source-scanner negative controls",
+  "benchmark": "SNARG-PQ synthetic Rust source-scanner negative controls",
   "scope": "Binary per-file detection benchmark over explicitly labelled synthetic Rust source snippets. A positive fixture contains one supported crate-root path; a negative fixture contains no supported crate-root path in code. Results measure this fixture set only.",
   "positive": [
     {

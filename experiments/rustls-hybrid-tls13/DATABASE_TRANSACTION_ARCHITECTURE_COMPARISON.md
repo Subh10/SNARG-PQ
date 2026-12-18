@@ -114,7 +114,7 @@ Use separate processes and independent database connections. In-memory locks, mo
 ## 8. Owner/deployment inputs required before selection
 
 - Existing production database(s), versions, hosting model and operational owner.
-- Whether AEGIS-PQ must integrate with an existing application database or can own a separate transactional store.
+- Whether SNARG-PQ must integrate with an existing application database or can own a separate transactional store.
 - Required availability, RPO/RTO, acknowledged-commit durability and failover topology.
 - Expected write concurrency, throughput, payload/result size and retention volume.
 - Backup, point-in-time recovery, encryption, access control, audit and data-residency constraints.
@@ -123,6 +123,6 @@ Use separate processes and independent database connections. In-memory locks, mo
 
 ## 9. Exit status
 
-**Owner-approved direction (2026-12-11):** AEGIS-PQ should support both PostgreSQL and MySQL/InnoDB. PostgreSQL is the first reference implementation and conformance baseline; MySQL/InnoDB is a first-class supported target, not a fallback with weaker guarantees. SQLite remains local/test use by default.
+**Owner-approved direction (2026-12-11):** SNARG-PQ should support both PostgreSQL and MySQL/InnoDB. PostgreSQL is the first reference implementation and conformance baseline; MySQL/InnoDB is a first-class supported target, not a fallback with weaker guarantees. SQLite remains local/test use by default.
 
 **Deployment status: NO PRODUCTION DATABASE OR VERSION SELECTED.** Supporting both does not mean both must be deployed in every installation. Each engine/version/configuration must independently pass the same behavioral and failure conformance suite. Before production use, record the actual deployment choice(s), operational owner, durability/failover settings, and engine versions. Implementation acceptance requires engine-specific schema and transaction logic, multi-connection/multi-process failure tests on both engines, failover/recovery evidence, provider reconciliation tests, and independent application-security review.

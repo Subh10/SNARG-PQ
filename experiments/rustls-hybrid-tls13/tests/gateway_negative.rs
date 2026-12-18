@@ -17,9 +17,12 @@ fn hybrid_provider() -> Arc<rustls::crypto::CryptoProvider> {
 
 #[test]
 fn rejects_wrong_destination_name_through_haproxy_passthrough() {
-    let backend = env::var("AEGIS_HAPROXY_BACKEND_ADDR")
+    // Prefer current SNARG-PQ names; retain legacy names for older CI callers.
+    let backend = env::var("SNARG_HAPROXY_BACKEND_ADDR")
+        .or_else(|_| env::var("AEGIS_HAPROXY_BACKEND_ADDR"))
         .expect("CI must provide the HAProxy destination bind address");
-    let frontend = env::var("AEGIS_HAPROXY_FRONTEND_ADDR")
+    let frontend = env::var("SNARG_HAPROXY_FRONTEND_ADDR")
+        .or_else(|_| env::var("AEGIS_HAPROXY_FRONTEND_ADDR"))
         .expect("CI must provide the HAProxy frontend address");
 
     // The certificate is trusted but is valid only for localhost. The client
@@ -73,4 +76,3 @@ fn rejects_wrong_destination_name_through_haproxy_passthrough() {
     assert!(rejected, "client unexpectedly accepted a trusted certificate with the wrong SAN");
     server.join().expect("join destination server");
 }
-

@@ -1,4 +1,4 @@
-# AEGIS-PQ API profile: consolidated threat model and review checklist
+# SNARG-PQ API profile: consolidated threat model and review checklist
 
 **Status:** pre-implementation threat model for independent review. This is not a completed security assessment, protocol specification, or implementation approval.
 
@@ -6,7 +6,7 @@
 
 The proposed system provides application-layer protection for synchronous API requests and responses between a client and a destination application service. The intended property is that selected payloads remain confidential and authenticated between those endpoints even when network intermediaries terminate TLS.
 
-TLS 1.3 remains mandatory on every network hop. AEGIS-PQ is intended to supplement, not replace, transport security.
+TLS 1.3 remains mandatory on every network hop. SNARG-PQ is intended to supplement, not replace, transport security.
 
 ### Trust boundaries
 
@@ -162,7 +162,7 @@ Use these evidence labels consistently:
 
 Passing unit tests, NIST sample vectors, a single implementation's self-test, or primitive interoperability does not establish end-to-end protocol security or formal validation.
 
-## 10. Current AEGIS-PQ evidence boundary
+## 10. Current SNARG-PQ evidence boundary
 
 Current work includes experimental ML-KEM-768, HKDF-SHA-256, and AES-256-GCM-SIV primitive integrations and design-stage documents for the API communication profile, recipient-key identity, session/key schedule, and message framing.
 

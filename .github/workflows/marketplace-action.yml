@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Run AEGIS-PQ inventory action
+      - name: Run SNARG-PQ inventory action
         id: inventory
         uses: ./
         with:
@@ -29,7 +29,7 @@ jobs:
           from pathlib import Path
           report = json.loads(Path(sys.argv[1]).read_text())
           assert report["schema_version"] == 1
-          assert report["scanner"] == "aegis-pq-rust-inventory"
+          assert report["scanner"] == "snarg-pq-rust-inventory"
           assert isinstance(report["findings"], list)
           print("Marketplace action report validated")
           PY
