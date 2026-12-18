@@ -1,6 +1,6 @@
-# AEGIS-PQ GitHub Marketplace Preview — Product Scope
+# SNARG-PQ GitHub Marketplace Preview — Product Scope
 
-**Working product:** AEGIS-PQ Rust PQC Inventory  
+**Working product:** SNARG-PQ Rust PQC Inventory  
 **Distribution:** GitHub Marketplace Action, backed by a small dependency-free Python scanner  
 **Target:** First public developer-preview release, not a cryptographic product certification.
 
@@ -22,7 +22,7 @@ The action will:
 - It does not inspect cryptographic correctness, runtime usage, key sizes, protocol negotiation, or cryptographic configuration.
 - It does not certify that a repository is quantum-safe or vulnerable.
 - A dependency's presence does not prove that the code uses it; absence does not prove that no cryptography is present.
-- It does not invoke AEGIS-PQ's experimental ML-KEM evaluation feature in a user's project.
+- It does not invoke SNARG-PQ's experimental ML-KEM evaluation feature in a user's project.
 - It does not issue, store, or process keys or secrets.
 
 ## Implementation constraints
