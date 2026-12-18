@@ -53,7 +53,7 @@ jobs:
           test -n "$IMAGE_REF"
           echo "HAProxy image: $IMAGE_REF"
           docker image inspect "$IMAGE_REF" --format 'Image ID: {{.Id}}'
-          cat > "$RUNNER_TEMP/aegis-haproxy.cfg" <<'HAPROXY'
+          cat > "$RUNNER_TEMP/snarg-haproxy.cfg" <<'HAPROXY'
           global
               log stdout format raw local0
           defaults
@@ -63,53 +63,53 @@ jobs:
               timeout connect 5s
               timeout client 60s
               timeout server 60s
-          frontend aegis_tls_passthrough
+          frontend snarg_tls_passthrough
               bind 127.0.0.1:19443
               mode tcp
-              default_backend aegis_tls_destination
-          backend aegis_tls_destination
+              default_backend snarg_tls_destination
+          backend snarg_tls_destination
               mode tcp
               server destination 127.0.0.1:18443
           HAPROXY
-          docker run --detach --name aegis-haproxy --network host \
-            --volume "$RUNNER_TEMP/aegis-haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro" \
+          docker run --detach --name snarg-haproxy --network host \
+            --volume "$RUNNER_TEMP/snarg-haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro" \
             "$IMAGE_REF" -f /usr/local/etc/haproxy/haproxy.cfg
           for attempt in $(seq 1 20); do
-            if docker exec aegis-haproxy haproxy -c -f /usr/local/etc/haproxy/haproxy.cfg; then
+            if docker exec snarg-haproxy haproxy -c -f /usr/local/etc/haproxy/haproxy.cfg; then
               break
             fi
             sleep 1
           done
-          docker logs aegis-haproxy
+          docker logs snarg-haproxy
       - name: Run isolated integration tests through HAProxy
         working-directory: experiments/rustls-hybrid-tls13
         env:
           OPENSSL_BIN: ${{ runner.temp }}/openssl-install/bin/openssl
-          AEGIS_HAPROXY_BACKEND_ADDR: 127.0.0.1:18443
-          AEGIS_HAPROXY_FRONTEND_ADDR: 127.0.0.1:19443
+          SNARG_HAPROXY_BACKEND_ADDR: 127.0.0.1:18443
+          SNARG_HAPROXY_FRONTEND_ADDR: 127.0.0.1:19443
         run: cargo test --verbose tests::tls13_hybrid_handshake_succeeds_through_configured_passthrough_gateway -- --exact --nocapture
       - name: Verify classical-only peer cannot downgrade through HAProxy
         working-directory: experiments/rustls-hybrid-tls13
         env:
-          AEGIS_HAPROXY_BACKEND_ADDR: 127.0.0.1:18443
-          AEGIS_HAPROXY_FRONTEND_ADDR: 127.0.0.1:19443
+          SNARG_HAPROXY_BACKEND_ADDR: 127.0.0.1:18443
+          SNARG_HAPROXY_FRONTEND_ADDR: 127.0.0.1:19443
         run: cargo test --test gateway_no_classical_fallback -- --nocapture
       - name: Verify wrong destination SAN is rejected through HAProxy
         working-directory: experiments/rustls-hybrid-tls13
         env:
-          AEGIS_HAPROXY_BACKEND_ADDR: 127.0.0.1:18443
-          AEGIS_HAPROXY_FRONTEND_ADDR: 127.0.0.1:19443
+          SNARG_HAPROXY_BACKEND_ADDR: 127.0.0.1:18443
+          SNARG_HAPROXY_FRONTEND_ADDR: 127.0.0.1:19443
         run: cargo test --test gateway_negative -- --nocapture
       - name: Verify unavailable HAProxy backend fails closed
         working-directory: experiments/rustls-hybrid-tls13
         env:
-          AEGIS_HAPROXY_FRONTEND_ADDR: 127.0.0.1:19443
+          SNARG_HAPROXY_FRONTEND_ADDR: 127.0.0.1:19443
         run: cargo test --test gateway_unavailable_backend -- --nocapture
       - name: Capture HAProxy logs
         if: always()
         run: |
-          docker logs aegis-haproxy || true
-          docker rm --force aegis-haproxy || true
+          docker logs snarg-haproxy || true
+          docker rm --force snarg-haproxy || true
       - name: Run remaining isolated integration tests
 
         working-directory: experiments/rustls-hybrid-tls13
