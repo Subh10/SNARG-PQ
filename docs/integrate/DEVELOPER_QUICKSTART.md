@@ -1,4 +1,4 @@
-# AEGIS-PQ Integrate: developer quickstart (preview)
+# SNARG-PQ Integrate: developer quickstart (preview)
 
 This quickstart demonstrates the current opt-in ML-KEM-768 → HKDF-SHA-256 → AES-256-GCM-SIV primitive APIs. It is a developer example, not a protocol specification or production deployment guide.
 
