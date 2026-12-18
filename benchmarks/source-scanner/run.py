@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare AEGIS-PQ source-reference findings with audited upstream file labels.
+"""Compare SNARG-PQ source-reference findings with audited upstream file labels.
 
 No network access or repository cloning is performed. Prepare local clones at the
 pinned commits listed in the manifest, then point this script at that directory.
