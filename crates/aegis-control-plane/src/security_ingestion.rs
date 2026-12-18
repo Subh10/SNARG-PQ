@@ -690,10 +690,9 @@ mod tests {
             "subject-a",
         )
         .unwrap();
-        let mut session =
-            crate::tenant_session::begin_tenant_session(&pool, &identity, "tenant-a")
-                .await
-                .unwrap();
+        let mut session = crate::tenant_session::begin_tenant_session(&pool, &identity, "tenant-a")
+            .await
+            .unwrap();
 
         let mut event = event("event-atomic-rollback");
         event.source_event_id = "source-atomic-rollback".into();
