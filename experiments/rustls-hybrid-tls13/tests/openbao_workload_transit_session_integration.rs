@@ -1,7 +1,7 @@
 //! End-to-end workload-authenticated OpenBao Transit DEK lifecycle.
 //!
 //! Runs only against the disposable OpenBao instance provisioned by CI.
-use aegis_pq_rustls_hybrid_tls13_harness::{
+use snarg_pq_rustls_hybrid_tls13_harness::{
     evidence_envelope_encryption::{EvidenceAad, EvidenceDekProvider},
     openbao_workload_transit_session::OpenBaoWorkloadTransitSession,
 };
@@ -61,7 +61,7 @@ fn workload_login_transit_wrap_unwrap_renew_and_revoke() {
     ).is_err(), "failed replacement credentials must not replace the active session");
 
     assert_eq!(session.renew_or_reauthenticate().expect("renew or safely reauthenticate"),
-        aegis_pq_rustls_hybrid_tls13_harness::openbao_workload_transit_session::LeaseRecovery::Renewed);
+        snarg_pq_rustls_hybrid_tls13_harness::openbao_workload_transit_session::LeaseRecovery::Renewed);
     let wrapped_after_renewal = session.wrap_dek(&aad, &dek)
         .expect("Transit encrypt after lease recovery");
     assert_eq!(
