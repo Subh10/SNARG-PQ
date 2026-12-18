@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "benchmark": "AEGIS-PQ Rust source scanner audited-file benchmark",
+  "benchmark": "SNARG-PQ Rust source scanner audited-file benchmark",
   "scope": "Only the explicitly listed complete upstream source files are labelled. Findings outside these files are ignored. Unlabelled files and projects are not treated as negatives.",
   "repositories": [
     {
