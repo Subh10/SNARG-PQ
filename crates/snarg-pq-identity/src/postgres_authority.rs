@@ -113,31 +113,50 @@ impl PostgresIdentityAuthority {
     }
 
     async fn acquire_client(&self) -> Result<tokio::sync::MutexGuard<'_, Client>, AuthorityError> {
-        let pool_len = self.clients.len();
-        let start = self.next_client.fetch_add(1, Ordering::Relaxed) % pool_len;
-        let deadline = tokio::time::Instant::now() + POOL_ACQUIRE_DEADLINE;
+        acquire_healthy_slot(
+            &self.clients,
+            &self.health,
+            &self.next_client,
+            POOL_ACQUIRE_DEADLINE,
+        )
+        .await
+        .map_err(|_| AuthorityError::Unavailable)
+    }
+}
 
-        loop {
-            for offset in 0..pool_len {
-                let index = (start + offset) % pool_len;
-                if !*self.health[index].borrow() {
-                    continue;
-                }
-                if let Ok(client) = self.clients[index].try_lock() {
-                    // A connection may fail between the initial health check
-                    // and acquiring its mutex. Never return a stale slot.
-                    if *self.health[index].borrow() {
-                        return Ok(client);
-                    }
+async fn acquire_healthy_slot<'a, T>(
+    clients: &'a [Mutex<T>],
+    health: &[watch::Receiver<bool>],
+    next_client: &AtomicUsize,
+    acquire_deadline: Duration,
+) -> Result<tokio::sync::MutexGuard<'a, T>, ()> {
+    if clients.is_empty() || clients.len() != health.len() {
+        return Err(());
+    }
+    let pool_len = clients.len();
+    let start = next_client.fetch_add(1, Ordering::Relaxed) % pool_len;
+    let deadline = tokio::time::Instant::now() + acquire_deadline;
+
+    loop {
+        for offset in 0..pool_len {
+            let index = (start + offset) % pool_len;
+            if !*health[index].borrow() {
+                continue;
+            }
+            if let Ok(client) = clients[index].try_lock() {
+                // A connection may fail between the initial health check
+                // and acquiring its mutex. Never return a stale slot.
+                if *health[index].borrow() {
+                    return Ok(client);
                 }
             }
-
-            let now = tokio::time::Instant::now();
-            if now >= deadline {
-                return Err(AuthorityError::Unavailable);
-            }
-            tokio::time::sleep(Duration::from_millis(5).min(deadline - now)).await;
         }
+
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return Err(());
+        }
+        tokio::time::sleep(Duration::from_millis(5).min(deadline - now)).await;
     }
 }
 
@@ -446,5 +465,128 @@ mod tests {
             parse_state("enabled", &[("active", PrincipalState::Active)]),
             Err(AuthorityError::InvalidResponse)
         );
+    }
+}
+
+#[cfg(test)]
+mod pool_acquisition_tests {
+    use super::*;
+    use tokio::sync::watch;
+
+    fn healthy_slot() -> (Mutex<()>, watch::Receiver<bool>) {
+        let (sender, receiver) = watch::channel(true);
+        drop(sender);
+        (Mutex::new(()), receiver)
+    }
+
+    #[tokio::test]
+    async fn skips_busy_slot_and_acquires_another_healthy_slot() {
+        let (first, first_health) = healthy_slot();
+        let (second, second_health) = healthy_slot();
+        let clients = vec![first, second];
+        let health = vec![first_health, second_health];
+        let _held = clients[0].lock().await;
+        let next = AtomicUsize::new(0);
+
+        let guard = acquire_healthy_slot(&clients, &health, &next, Duration::from_millis(50))
+            .await
+            .expect("second healthy slot should be selected");
+        drop(guard);
+    }
+
+    #[tokio::test]
+    async fn skips_unhealthy_slot_even_when_it_is_unlocked() {
+        let (unhealthy, _) = healthy_slot();
+        let (healthy, healthy_health) = healthy_slot();
+        let (health_tx, unhealthy_health) = watch::channel(false);
+        drop(health_tx);
+        let clients = vec![unhealthy, healthy];
+        let health = vec![unhealthy_health, healthy_health];
+        let next = AtomicUsize::new(0);
+
+        let guard = acquire_healthy_slot(&clients, &health, &next, Duration::from_millis(50))
+            .await
+            .expect("healthy slot should be selected");
+        drop(guard);
+    }
+
+    #[tokio::test]
+    async fn returns_unavailable_when_all_healthy_slots_are_busy() {
+        let (first, first_health) = healthy_slot();
+        let (second, second_health) = healthy_slot();
+        let clients = vec![first, second];
+        let health = vec![first_health, second_health];
+        let _first_held = clients[0].lock().await;
+        let _second_held = clients[1].lock().await;
+        let next = AtomicUsize::new(0);
+        let started = tokio::time::Instant::now();
+
+        let result =
+            acquire_healthy_slot(&clients, &health, &next, Duration::from_millis(30)).await;
+
+        assert!(result.is_err());
+        assert!(started.elapsed() >= Duration::from_millis(30));
+        assert!(started.elapsed() < Duration::from_millis(250));
+    }
+    #[tokio::test]
+    async fn returns_unavailable_when_all_slots_are_unhealthy() {
+        let (first, _) = healthy_slot();
+        let (second, _) = healthy_slot();
+        let (first_tx, first_health) = watch::channel(false);
+        let (second_tx, second_health) = watch::channel(false);
+        drop((first_tx, second_tx));
+        let clients = vec![first, second];
+        let health = vec![first_health, second_health];
+        let next = AtomicUsize::new(0);
+        let started = tokio::time::Instant::now();
+
+        let result =
+            acquire_healthy_slot(&clients, &health, &next, Duration::from_millis(20)).await;
+
+        assert!(result.is_err());
+        assert!(started.elapsed() < Duration::from_millis(100));
+    }
+
+    #[tokio::test]
+    async fn rejects_empty_or_mismatched_pool_metadata() {
+        let clients: Vec<Mutex<()>> = Vec::new();
+        let health: Vec<watch::Receiver<bool>> = Vec::new();
+        let next = AtomicUsize::new(0);
+        assert!(
+            acquire_healthy_slot(&clients, &health, &next, Duration::ZERO)
+                .await
+                .is_err()
+        );
+
+        let (client, _) = healthy_slot();
+        let (health_tx, health_rx) = watch::channel(true);
+        drop(health_tx);
+        assert!(
+            acquire_healthy_slot(&[client], &[], &next, Duration::ZERO)
+                .await
+                .is_err()
+        );
+        drop(health_rx);
+    }
+
+    #[tokio::test]
+    async fn rotates_starting_slot_across_successful_acquisitions() {
+        let clients = vec![Mutex::new(0usize), Mutex::new(1usize)];
+        let (first_tx, first_health) = watch::channel(true);
+        let (second_tx, second_health) = watch::channel(true);
+        let health = vec![first_health, second_health];
+        let next = AtomicUsize::new(0);
+
+        let first = acquire_healthy_slot(&clients, &health, &next, Duration::from_millis(20))
+            .await
+            .expect("first slot should be available");
+        assert_eq!(*first, 0);
+        drop(first);
+        let second = acquire_healthy_slot(&clients, &health, &next, Duration::from_millis(20))
+            .await
+            .expect("second slot should be available");
+        assert_eq!(*second, 1);
+        drop(second);
+        drop((first_tx, second_tx));
     }
 }
