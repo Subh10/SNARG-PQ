@@ -1,6 +1,6 @@
 # Durable Workload Identity and Certificate Lifecycle
 
-**Status:** design contract for the experimental AEGIS-PQ identity boundary.  
+**Status:** design contract for the experimental SNARG-PQ identity boundary.  
 **Scope:** persistent workload registration, certificate-to-principal binding, revocation, rotation, and emergency disable.  
 **Not approval:** this document does not establish production PKI, certificate issuance, gateway integration, or independent security assurance.
 
