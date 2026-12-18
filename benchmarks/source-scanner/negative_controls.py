@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run deterministic synthetic positive/negative controls through AEGIS-PQ Discover."""
+"""Run deterministic synthetic positive/negative controls through SNARG-PQ Discover."""
 from __future__ import annotations
 
 import argparse
