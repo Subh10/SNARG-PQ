@@ -677,9 +677,8 @@ mod tests {
 
     #[tokio::test]
     async fn rolls_back_events_when_evidence_insert_fails() {
-        let Ok(database_url) = std::env::var("DATABASE_URL") else {
-            return;
-        };
+        let database_url = std::env::var("DATABASE_URL")
+            .expect("DATABASE_URL must be set for the PostgreSQL rollback regression test");
         let pool = sqlx::postgres::PgPoolOptions::new()
             .max_connections(1)
             .connect(&database_url)
@@ -693,6 +692,19 @@ mod tests {
         let mut session = crate::tenant_session::begin_tenant_session(&pool, &identity, "tenant-a")
             .await
             .unwrap();
+
+        // The migration contract fixture seeds this key. Assert the collision
+        // exists so this test cannot pass because of an unrelated DB failure.
+        let existing_evidence: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM aegis_control_plane.security_evidence
+             WHERE tenant_id = $1 AND evidence_id = $2",
+        )
+        .bind("tenant-a")
+        .bind("evidence-a")
+        .fetch_one(&mut **session.transaction())
+        .await
+        .unwrap();
+        assert_eq!(existing_evidence, 1, "expected seeded evidence collision");
 
         let mut event = event("event-atomic-rollback");
         event.source_event_id = "source-atomic-rollback".into();
@@ -724,6 +736,20 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(remaining, 0, "failed batch left its event row behind");
+
+        let evidence_remaining: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM aegis_control_plane.security_evidence
+             WHERE tenant_id = $1 AND evidence_id = $2",
+        )
+        .bind("tenant-a")
+        .bind("evidence-a")
+        .fetch_one(&mut **session.transaction())
+        .await
+        .unwrap();
+        assert_eq!(
+            evidence_remaining, 1,
+            "failed batch altered the pre-existing evidence row"
+        );
 
         // The caller's outer tenant transaction remains usable after savepoint rollback.
         session.commit().await.unwrap();
