@@ -5,7 +5,7 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
-use aegis_pq_rustls_hybrid_tls13_harness::telemetry_outbox_dispatch::{
+use snarg_pq_rustls_hybrid_tls13_harness::telemetry_outbox_dispatch::{
     DeliveryFailureOutcome, TelemetryOutboxRepository,
 };
 
