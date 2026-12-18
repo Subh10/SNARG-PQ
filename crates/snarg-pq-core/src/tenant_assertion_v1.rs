@@ -52,8 +52,14 @@ struct PayloadCursor<'a> {
 
 impl<'a> PayloadCursor<'a> {
     fn take(&mut self, len: usize) -> Result<&'a [u8], AssertionError> {
-        let end = self.offset.checked_add(len).ok_or(AssertionError::Truncated)?;
-        let value = self.bytes.get(self.offset..end).ok_or(AssertionError::Truncated)?;
+        let end = self
+            .offset
+            .checked_add(len)
+            .ok_or(AssertionError::Truncated)?;
+        let value = self
+            .bytes
+            .get(self.offset..end)
+            .ok_or(AssertionError::Truncated)?;
         self.offset = end;
         Ok(value)
     }
@@ -80,11 +86,7 @@ impl<'a> PayloadCursor<'a> {
             .map_err(|_| AssertionError::Truncated)
     }
 
-    fn read_string(
-        &mut self,
-        field: &'static str,
-        max: usize,
-    ) -> Result<String, AssertionError> {
+    fn read_string(&mut self, field: &'static str, max: usize) -> Result<String, AssertionError> {
         let len = usize::from(self.read_u16()?);
         if len == 0 || len > max {
             return Err(AssertionError::InvalidString(field));
@@ -120,7 +122,10 @@ impl TenantAssertionV1 {
         if payload.len() > MAX_PAYLOAD_LEN {
             return Err(AssertionError::PayloadTooLarge);
         }
-        let mut cursor = PayloadCursor { bytes: payload, offset: 0 };
+        let mut cursor = PayloadCursor {
+            bytes: payload,
+            offset: 0,
+        };
         if cursor.take(8)? != MAGIC {
             return Err(AssertionError::InvalidMagic);
         }
