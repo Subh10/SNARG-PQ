@@ -1,13 +1,13 @@
-# Vertical AI Architecture for AEGIS-PQ
+# Vertical AI Architecture for SNARG-PQ
 
 **Status:** Proposed architecture baseline; not an implementation or production-readiness claim.  
-**Scope:** Vertical AI models and agent capabilities that use AEGIS-PQ's identity, authorization, cryptographic transport, durable execution, and audit controls.
+**Scope:** Vertical AI models and agent capabilities that use SNARG-PQ's identity, authorization, cryptographic transport, durable execution, and audit controls.
 
 ## 1. Product direction
 
-AEGIS-PQ should support domain-specialized AI systems rather than become a single monolithic model. The product direction takes inspiration from the general idea of vertical AI products and extensible business applications (including Croma.ai and Twenty), without depending on or reproducing their proprietary implementations.
+SNARG-PQ should support domain-specialized AI systems rather than become a single monolithic model. The product direction takes inspiration from the general idea of vertical AI products and extensible business applications (including Croma.ai and Twenty), without depending on or reproducing their proprietary implementations.
 
-The intended outcome is a platform where a business can deploy domain-focused AI assistants and agents over governed enterprise data and tools, while AEGIS-PQ remains the independent authority and execution-security layer.
+The intended outcome is a platform where a business can deploy domain-focused AI assistants and agents over governed enterprise data and tools, while SNARG-PQ remains the independent authority and execution-security layer.
 
 ## 2. Four-layer architecture
 
@@ -23,7 +23,7 @@ The intended outcome is a platform where a business can deploy domain-focused AI
    - Typed tool contracts, schema validation, timeouts, budgets, and traceable model/tool versions.
    - Treat model output, retrieved documents, and tool responses as untrusted input.
 
-3. **AEGIS-PQ authority and execution layer**
+3. **SNARG-PQ authority and execution layer**
    - Authenticated workload and user identity; tenant/principal mapping.
    - Policy evaluation, least-privilege tool grants, approval gates, and separation of duties.
    - TLS 1.3 protected service communication under the approved opaque pass-through reference architecture where applicable.
@@ -78,7 +78,7 @@ Routing is a policy-controlled decision, not an autonomous model decision.
 
 Every tool must have a typed schema, declared side-effect class, required scopes, tenant/resource constraints, timeout, idempotency behavior, and audit policy.
 
-Read-only tools may run under narrowly scoped access. Consequential tools must pass AEGIS-PQ authorization independently of model output and must use durable idempotency and reconciliation. Human approval is required where policy says so. Never let a model-generated plan, retrieved text, prompt, or tool result modify its own permissions.
+Read-only tools may run under narrowly scoped access. Consequential tools must pass SNARG-PQ authorization independently of model output and must use durable idempotency and reconciliation. Human approval is required where policy says so. Never let a model-generated plan, retrieved text, prompt, or tool result modify its own permissions.
 
 Do not expose raw database credentials or unrestricted SQL, shell, cloud-admin, or payment credentials to a model. Use narrow service APIs and short-lived workload credentials.
 
@@ -121,7 +121,7 @@ These decisions require workload, jurisdiction, threat-model, and deployment evi
 - Tests prove that a user from tenant A cannot retrieve tenant B content through direct queries, vector search, caches, or tool calls.
 - Prompt-injection content cannot expand scopes or invoke ungranted tools.
 - Every model and retrieval result is traceable to versioned configuration and source references.
-- A consequential tool call is denied unless AEGIS-PQ independently authorizes it; duplicate and ambiguous submissions follow the durable idempotency profile.
+- A consequential tool call is denied unless SNARG-PQ independently authorizes it; duplicate and ambiguous submissions follow the durable idempotency profile.
 - Provider outage, timeout, and disallowed-region scenarios fail safely without unauthorized fallback.
 - Evaluation results, limitations, and reviewer sign-off are recorded before any production claim.
 
@@ -132,7 +132,7 @@ The intended references are [Corma](https://www.corma.ai/) and [Torq](https://to
 
 ### Corma-inspired capability: SaaS, identity, and IT governance
 
-Corma's public product positioning covers SaaS discovery and management, license/spend optimization, identity and access governance, access reviews, provisioning/deprovisioning, and IT workflow automation. Its materials also describe governing AI-agent identities and access. AEGIS-PQ could support a vertical suite with:
+Corma's public product positioning covers SaaS discovery and management, license/spend optimization, identity and access governance, access reviews, provisioning/deprovisioning, and IT workflow automation. Its materials also describe governing AI-agent identities and access. SNARG-PQ could support a vertical suite with:
 
 - **SaaS asset intelligence:** discover connected applications, owners, identities, entitlements, licenses, usage, contracts, and shadow-IT evidence from authorized connectors.
 - **License and procurement intelligence:** identify unused/duplicate seats, renewals, spend anomalies, and negotiation opportunities; recommend rather than autonomously commit spend.
@@ -144,7 +144,7 @@ Provisioning, access revocation, role changes, credential actions, and procureme
 
 ### Torq-inspired capability: AI-native security operations and hyperautomation
 
-Torq's public positioning is an AI SOC platform that spans security alert triage, investigation, case management, response, specialized configurable agents, and hyperautomation across integrations. Its materials describe agent coordination, visible/auditable execution, and deterministic workflows alongside agentic reasoning. AEGIS-PQ could support:
+Torq's public positioning is an AI SOC platform that spans security alert triage, investigation, case management, response, specialized configurable agents, and hyperautomation across integrations. Its materials describe agent coordination, visible/auditable execution, and deterministic workflows alongside agentic reasoning. SNARG-PQ could support:
 
 - **Security alert triage agent:** normalize and enrich alerts, correlate signals, prioritize cases, and explain verdicts with evidence.
 - **Investigation agents:** collect authorized telemetry, build timelines, map evidence to threat frameworks, and summarize likely impact.
@@ -155,14 +155,14 @@ Torq's public positioning is an AI SOC platform that spans security alert triage
 
 Security response is especially sensitive: disabling accounts, isolating endpoints, blocking network traffic, rotating secrets, or deleting resources can disrupt operations. Use simulation/dry-run first, then approval-gated execution, with emergency policy, rollback/recovery procedures, and durable audit evidence. Autonomy should expand only per action type after measured precision, false-positive analysis, and operational sign-off.
 
-### Combined AEGIS-PQ product thesis
+### Combined SNARG-PQ product thesis
 
 The combined direction is an **AI-native enterprise governance and operations platform**, with two initial vertical suites:
 
 1. **Corma-like IT and identity governance:** understand and govern applications, human and non-human identities, access, licenses, and employee lifecycle.
 2. **Torq-like security operations:** detect, investigate, coordinate, and respond to security events through specialized agents and deterministic workflows.
 3. **Shared agent/workflow runtime:** reusable model gateway, agent registry, typed connectors, workflow engine, case/evidence model, evaluation, and observability.
-4. **AEGIS-PQ authority and execution plane:** independently authenticate identities, evaluate policy, enforce approvals and least privilege, execute durably, reconcile uncertain outcomes, and audit every consequential action.
+4. **SNARG-PQ authority and execution plane:** independently authenticate identities, evaluate policy, enforce approvals and least privilege, execute durably, reconcile uncertain outcomes, and audit every consequential action.
 5. **Optional model and retrieval providers:** frontier/specialist models and Qdrant/Milvus/Elasticsearch behind governed interfaces.
 
 The differentiation should not be framed as training one giant frontier model. It is the combination of deep domain workflows, connector coverage, governed context, specialized agents, reliable execution, and measurable operational outcomes. Use general frontier models for reasoning where appropriate, smaller task-specific models for classification/extraction where evaluation justifies them, and retrieval/tools for current enterprise context.
@@ -191,7 +191,7 @@ I recommend two connected workstreams, with one shared foundation:
 
 ### Non-negotiable architecture boundary
 
-A model or agent may recommend an action; it cannot create its own identity, expand its scopes, approve its own request, or decide that its own output is trustworthy. AEGIS-PQ must authorize every tool action outside the model context. Retrieval results, prompts, documents, alerts, and model outputs are untrusted inputs. Consequential actions use durable idempotency and reconciliation. This is the core role of AEGIS-PQ—not a claim that the platform already implements either product's feature set.
+A model or agent may recommend an action; it cannot create its own identity, expand its scopes, approve its own request, or decide that its own output is trustworthy. SNARG-PQ must authorize every tool action outside the model context. Retrieval results, prompts, documents, alerts, and model outputs are untrusted inputs. Consequential actions use durable idempotency and reconciliation. This is the core role of SNARG-PQ—not a claim that the platform already implements either product's feature set.
 
 ### Official product references checked
 
