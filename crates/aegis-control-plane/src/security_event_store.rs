@@ -151,14 +151,15 @@ mod tests {
     }
 }
 
-
 /// Insert an event through the savepoint owned by a batch ingestion operation.
 pub(crate) async fn insert_security_event_in_transaction(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     tenant_id: &str,
     event: &SecurityEvent,
 ) -> Result<(), SecurityStoreError> {
-    event.validate().map_err(|_| SecurityStoreError::InvalidContract)?;
+    event
+        .validate()
+        .map_err(|_| SecurityStoreError::InvalidContract)?;
     if event.tenant_id != tenant_id {
         return Err(SecurityStoreError::TenantMismatch);
     }
@@ -193,7 +194,9 @@ pub(crate) async fn insert_evidence_record_in_transaction(
     tenant_id: &str,
     evidence: &EvidenceRecord,
 ) -> Result<(), SecurityStoreError> {
-    evidence.validate().map_err(|_| SecurityStoreError::InvalidContract)?;
+    evidence
+        .validate()
+        .map_err(|_| SecurityStoreError::InvalidContract)?;
     if evidence.tenant_id != tenant_id {
         return Err(SecurityStoreError::TenantMismatch);
     }
