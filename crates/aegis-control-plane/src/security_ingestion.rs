@@ -674,4 +674,60 @@ mod tests {
             Err(IngestionError::TooManyEvidenceRecords)
         );
     }
+
+    #[tokio::test]
+    async fn rolls_back_events_when_evidence_insert_fails() {
+        let Ok(database_url) = std::env::var("DATABASE_URL") else {
+            return;
+        };
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&database_url)
+            .await
+            .unwrap();
+        let identity = crate::tenant_session::VerifiedOidcIdentity::from_verified_claims(
+            "https://idp.example",
+            "subject-a",
+        )
+        .unwrap();
+        let mut session =
+            crate::tenant_session::begin_tenant_session(&pool, &identity, "tenant-a")
+                .await
+                .unwrap();
+
+        let mut event = event("event-atomic-rollback");
+        event.source_event_id = "source-atomic-rollback".into();
+        let mut evidence = evidence("evidence-a");
+        evidence.event_id = event.event_id.clone();
+        evidence.source_record_id = event.source_event_id.clone();
+        let batch = IngestionBatch {
+            events: vec![event.clone()],
+            evidence: vec![evidence],
+        };
+        let connector = ConnectorDescriptor {
+            connector_id: "edr".into(),
+            display_name: "Test EDR".into(),
+            version: "1".into(),
+        };
+
+        assert_eq!(
+            ingest_batch(&mut session, &connector, &batch).await,
+            Err(IngestionError::PersistenceFailed)
+        );
+
+        let remaining: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM aegis_control_plane.security_events
+             WHERE tenant_id = $1 AND event_id = $2",
+        )
+        .bind("tenant-a")
+        .bind(&event.event_id)
+        .fetch_one(&mut **session.transaction())
+        .await
+        .unwrap();
+        assert_eq!(remaining, 0, "failed batch left its event row behind");
+
+        // The caller's outer tenant transaction remains usable after savepoint rollback.
+        session.commit().await.unwrap();
+        pool.close().await;
+    }
 }
