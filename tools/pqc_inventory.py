@@ -198,7 +198,7 @@ def render_markdown(findings: list[dict[str, str]], source: str, root: str) -> s
     pqc = [item for item in findings if item["category"] == "post-quantum"]
     classical = [item for item in findings if item["category"] == "classical-public-key"]
     lines = [
-        "## AEGIS-PQ Rust cryptography dependency inventory",
+        "## SNARG-PQ Rust cryptography dependency inventory",
         "",
         f"- **Workspace:** {markdown_cell(root)}",
         f"- **Inventory source:** `{source}`",
@@ -264,7 +264,7 @@ def main() -> int:
             handle.write(f"report={report_path}\n")
             handle.write(f"pqc-count={pqc_count}\n")
             handle.write(f"classical-count={classical_count}\n")
-    print(f"AEGIS-PQ inventory: {pqc_count} PQC, {classical_count} selected classical entries")
+    print(f"SNARG-PQ inventory: {pqc_count} PQC, {classical_count} selected classical entries")
     if os.environ.get("AEGIS_PQ_FAIL_ON_CLASSICAL", "false").lower() == "true" and classical_count:
         print("error: selected classical public-key dependencies detected (inventory is heuristic)", file=sys.stderr)
         return 1
