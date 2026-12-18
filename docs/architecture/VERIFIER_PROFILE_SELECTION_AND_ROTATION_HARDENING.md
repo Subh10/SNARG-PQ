@@ -2,7 +2,7 @@
 
 ## Status
 
-Design proposal for the experimental AEGIS-PQ workload identity and dispatch path. This document is not production approval, PKI deployment evidence, or an independent security assessment.
+Design proposal for the experimental SNARG-PQ workload identity and dispatch path. This document is not production approval, PKI deployment evidence, or an independent security assessment.
 
 ## Problem statement
 
