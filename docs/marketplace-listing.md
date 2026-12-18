@@ -1,10 +1,10 @@
-# GitHub Marketplace Listing — AEGIS-PQ Rust PQC Inventory
+# GitHub Marketplace Listing — SNARG-PQ Rust PQC Inventory
 
 Recommended public listing metadata for the v0.1.0 developer preview.
 
 ## Listing identity
 
-- **Marketplace title:** AEGIS-PQ Rust PQC Inventory
+- **Marketplace title:** SNARG-PQ Rust PQC Inventory
 - **Short description:** Inventory post-quantum and classical cryptography dependencies in Rust projects.
 - **Primary category:** Code quality
 - **Secondary positioning:** Security (select if the Marketplace submission UI offers a suitable secondary category)
@@ -21,7 +21,7 @@ Recommended public listing metadata for the v0.1.0 developer preview.
 
 Prepare for the post-quantum transition with a lightweight inventory of cryptography-related dependencies in your Rust projects.
 
-AEGIS-PQ Rust PQC Inventory scans Cargo.lock or Cargo.toml workspace manifests, identifies recognized post-quantum cryptography (PQC) package names and a documented selection of classical public-key cryptography dependencies, then generates a machine-readable JSON report and a human-readable Markdown summary.
+SNARG-PQ Rust PQC Inventory scans Cargo.lock or Cargo.toml workspace manifests, identifies recognized post-quantum cryptography (PQC) package names and a documented selection of classical public-key cryptography dependencies, then generates a machine-readable JSON report and a human-readable Markdown summary.
 
 Use it as an inventory step in your post-quantum migration workflow—not as a cryptographic security scanner, audit, or compliance verdict.
 
