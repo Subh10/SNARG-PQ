@@ -66,4 +66,4 @@ The repository includes a local ML-KEM-768 round trip, pinned NIST ACVP sample-v
 
 - RFC 5869: https://www.rfc-editor.org/rfc/rfc5869\n- FIPS 203: https://csrc.nist.gov/pubs/fips/203/final
 - RustCrypto ML-KEM: https://github.com/RustCrypto/KEMs/tree/master/ml-kem
-- Existing evaluation implementation: `crates/aegis-pq-core/src/ml_kem_eval.rs`
+- Existing evaluation implementation: `crates/snarg-pq-core/src/ml_kem_eval.rs`
