@@ -185,6 +185,7 @@ pub enum IngestionError {
     ConnectorSourceMismatch,
     TenantMismatch,
     PersistenceFailed,
+    RollbackFailed,
 }
 
 impl fmt::Display for IngestionError {
@@ -203,6 +204,7 @@ impl fmt::Display for IngestionError {
             }
             Self::TenantMismatch => "record tenant does not match the verified tenant session",
             Self::PersistenceFailed => "security ingestion persistence failed",
+            Self::RollbackFailed => "security ingestion savepoint rollback failed",
         })
     }
 }
@@ -300,10 +302,10 @@ pub async fn ingest_batch(
             .commit()
             .await
             .map_err(|_| IngestionError::PersistenceFailed),
-        Err(error) => {
-            let _ = savepoint.rollback().await;
-            Err(error)
-        }
+        Err(error) => match savepoint.rollback().await {
+            Ok(()) => Err(error),
+            Err(_) => Err(IngestionError::RollbackFailed),
+        },
     }
 }
 
