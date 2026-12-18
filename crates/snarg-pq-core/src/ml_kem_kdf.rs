@@ -62,7 +62,7 @@ impl MlKem768DerivedKey {
 ///
 /// The salt is the protocol's HKDF salt (it may be empty where the protocol
 /// specifies that). Context must be a non-empty, protocol-defined byte
-/// string. A fixed AEGIS-PQ domain separator is prepended to the context
+/// string. A fixed SNARG-PQ domain separator is prepended to the context
 /// before HKDF-Expand, preventing accidental cross-protocol reuse.
 ///
 /// The returned bytes are generic key material, not an application-data
