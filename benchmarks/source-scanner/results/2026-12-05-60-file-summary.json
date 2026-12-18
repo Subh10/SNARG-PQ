@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "benchmark": "AEGIS-PQ Rust source scanner audited-file benchmark",
+  "benchmark": "SNARG-PQ Rust source scanner audited-file benchmark",
   "measured_at": "2026-12-05",
   "source_commit": "2fe37b41b23c2ccbcd3f92b81b5b830a918a64f3",
   "audited_files": 60,
