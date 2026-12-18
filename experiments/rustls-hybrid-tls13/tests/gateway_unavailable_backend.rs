@@ -4,7 +4,9 @@ use rustls::{ClientConfig, ClientConnection, RootCertStore, crypto::aws_lc_rs, p
 
 #[test]
 fn unavailable_backend_fails_closed_through_haproxy() {
-    let frontend = env::var("AEGIS_HAPROXY_FRONTEND_ADDR")
+    // Prefer the current SNARG-PQ name; retain the legacy name for older CI callers.
+    let frontend = env::var("SNARG_HAPROXY_FRONTEND_ADDR")
+        .or_else(|_| env::var("AEGIS_HAPROXY_FRONTEND_ADDR"))
         .expect("CI must provide the HAProxy frontend address");
     // CI runs this as a separate process after the wrong-SAN test has exited,
     // so the destination listener is closed while HAProxy remains available.
