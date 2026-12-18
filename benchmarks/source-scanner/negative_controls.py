@@ -38,10 +38,10 @@ def main() -> int:
     details = []
     tp = fp = fn = tn = 0
     package_mismatches = []
-    with tempfile.TemporaryDirectory(prefix="aegis-pq-negative-controls-") as temp:
+    with tempfile.TemporaryDirectory(prefix="snarg-pq-negative-controls-") as temp:
         root = Path(temp)
         (root / "Cargo.toml").write_text(
-            '[package]\nname = "aegis-pq-negative-controls"\nversion = "0.1.0"\nedition = "2021"\n',
+            '[package]\nname = "snarg-pq-negative-controls"\nversion = "0.1.0"\nedition = "2021"\n',
             encoding="utf-8",
         )
         source_dir = root / "src" / "controls"
