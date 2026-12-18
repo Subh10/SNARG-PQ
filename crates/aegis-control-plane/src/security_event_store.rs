@@ -134,23 +134,6 @@ pub async fn insert_evidence_record(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn severity_labels_match_database_constraint() {
-        assert_eq!(
-            severity_label(SecuritySeverity::Informational),
-            "informational"
-        );
-        assert_eq!(severity_label(SecuritySeverity::Low), "low");
-        assert_eq!(severity_label(SecuritySeverity::Medium), "medium");
-        assert_eq!(severity_label(SecuritySeverity::High), "high");
-        assert_eq!(severity_label(SecuritySeverity::Critical), "critical");
-    }
-}
-
 /// Insert an event through the savepoint owned by a batch ingestion operation.
 pub(crate) async fn insert_security_event_in_transaction(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -221,4 +204,22 @@ pub(crate) async fn insert_evidence_record_in_transaction(
     .await
     .map_err(|_| SecurityStoreError::Database)?;
     Ok(())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn severity_labels_match_database_constraint() {
+        assert_eq!(
+            severity_label(SecuritySeverity::Informational),
+            "informational"
+        );
+        assert_eq!(severity_label(SecuritySeverity::Low), "low");
+        assert_eq!(severity_label(SecuritySeverity::Medium), "medium");
+        assert_eq!(severity_label(SecuritySeverity::High), "high");
+        assert_eq!(severity_label(SecuritySeverity::Critical), "critical");
+    }
 }
