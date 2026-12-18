@@ -52,7 +52,8 @@ impl RawSecurityRecord {
         if self.observed_at_unix_ms <= 0 {
             return Err(IngestionError::InvalidRecord);
         }
-        let encoded = serde_json::to_vec(&self.payload).map_err(|_| IngestionError::InvalidRecord)?;
+        let encoded =
+            serde_json::to_vec(&self.payload).map_err(|_| IngestionError::InvalidRecord)?;
         if encoded.len() > MAX_RAW_RECORD_BYTES {
             return Err(IngestionError::RecordTooLarge);
         }
@@ -100,7 +101,10 @@ pub fn normalize_record(
     let source_record_id = record.source_record_id.clone();
     let observed_at_unix_ms = record.observed_at_unix_ms;
     let normalized = connector.normalize(record, tenant_id, ingested_at_unix_ms)?;
-    normalized.event.validate().map_err(|_| IngestionError::InvalidRecord)?;
+    normalized
+        .event
+        .validate()
+        .map_err(|_| IngestionError::InvalidRecord)?;
     if normalized.event.tenant_id != tenant_id
         || normalized.event.source != connector.descriptor().connector_id
         || normalized.event.source_event_id != source_record_id
@@ -150,8 +154,8 @@ impl IngestionBatch {
         let mut evidence_ids = HashSet::with_capacity(self.evidence.len());
         let mut encoded_bytes = 0usize;
         for event in &self.events {
-            let attributes = serde_json::to_vec(&event.attributes)
-                .map_err(|_| IngestionError::InvalidRecord)?;
+            let attributes =
+                serde_json::to_vec(&event.attributes).map_err(|_| IngestionError::InvalidRecord)?;
             encoded_bytes = encoded_bytes
                 .checked_add(attributes.len())
                 .ok_or(IngestionError::BatchTooLarge)?;
@@ -402,12 +406,7 @@ mod tests {
             payload: serde_json::json!({"process": "example"}),
         };
         assert_eq!(
-            normalize_record(
-                &test_connector(true),
-                record,
-                "tenant-a",
-                1_800_000_000_100,
-            ),
+            normalize_record(&test_connector(true), record, "tenant-a", 1_800_000_000_100,),
             Err(IngestionError::ConnectorSourceMismatch)
         );
     }
@@ -562,7 +561,10 @@ mod tests {
             observed_at_unix_ms: 0,
             payload: serde_json::json!({"ok": true}),
         };
-        assert_eq!(invalid_timestamp.validate(), Err(IngestionError::InvalidRecord));
+        assert_eq!(
+            invalid_timestamp.validate(),
+            Err(IngestionError::InvalidRecord)
+        );
 
         let oversized = RawSecurityRecord {
             source_record_id: "record-2".into(),
