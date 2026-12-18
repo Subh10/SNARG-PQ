@@ -12,9 +12,9 @@ The detached Ed25519 signature is computed over the exact concatenation:
 
 `DOMAIN || PAYLOAD`
 
-where DOMAIN is the 31-byte ASCII sequence `SNARG-PQ/TENANT-ASSERTION/v1\0` and PAYLOAD is the binary record below. The domain is new and specific to tenant assertions; it does not replace or rename existing cryptographic domain separators.
+where DOMAIN is the **29-byte** ASCII sequence `SNARG-PQ/TENANT-ASSERTION/v1\0` and PAYLOAD is the binary record below. The domain is new and specific to tenant assertions; it does not replace or rename existing cryptographic domain separators.
 
-The transport response carries `payload` and a 64-byte detached signature separately. The key identifier is inside the signed payload. The verifier must select a trusted public key using the parsed issuer and key_id, then verify the signature over DOMAIN || PAYLOAD before establishing a tenant binding.
+The transport response carries `payload` and a 64-byte detached signature separately. The key identifier is inside the signed payload. The verifier must select a trusted public key using the parsed issuer and key_id, then verify the signature over DOMAIN || PAYLOAD.
 
 ## 2. Payload layout
 
@@ -40,7 +40,7 @@ All integers are unsigned, big-endian. Strings are strict UTF-8, must be non-emp
 | 16 | membership_version | u64 | authoritative membership version checked by broker |
 | 17 | decision_id | 16 fixed bytes | opaque audit correlation identifier |
 
-The complete payload is at most 1,200 bytes. Implementations must enforce the total-size bound before allocating or parsing. The parser must consume every byte and reject truncation, overflow, unsupported enum values, empty strings, duplicate/extra fields (not representable in this fixed layout), and any version/algorithm other than the values above.
+The maximum payload size under these field bounds is **939 bytes**. Implementations must enforce that exact maximum before parsing or allocating. The parser must consume every byte and reject truncation, overflow, unsupported enum values, empty strings, duplicate/extra fields (not representable in this fixed layout), and any version/algorithm other than the values above.
 
 ## 3. Authorization semantics
 
@@ -50,34 +50,27 @@ The complete payload is at most 1,200 bytes. Implementations must enforce the to
 - audience is fixed by verifier deployment configuration.
 - membership_version identifies the exact authority version checked. The deployment must define how revocation is enforced between issuance and verification; a short expiry alone is not an instantaneous revocation mechanism.
 - decision_id correlates the signed assertion with a durable authority decision/audit record. It is not a bearer credential.
-- The database still validates challenge nonce, backend PID, transaction ID, time bounds, issuer, audience, key status, and signature. The binary format does not itself establish membership; that trust comes from the broker's authenticated authority decision.
+- The database validates challenge nonce, backend PID, transaction ID, time bounds, issuer, audience, key status, and signature. The binary format does not itself establish membership; that trust comes from the broker's authenticated authority decision.
 
 ## 4. Parsing and verification order
 
 1. Reject NULL, undersized, or oversized payloads and signatures not exactly 64 bytes.
-2. Parse the fixed fields with checked offset arithmetic; reject malformed lengths, invalid UTF-8, invalid enum values, and trailing bytes.
+2. Parse fixed fields with checked offset arithmetic; reject malformed lengths, invalid UTF-8, invalid enum values, and trailing bytes.
 3. Enforce magic, version, algorithm, configured audience, issuer/key_id syntax, timestamp range, and <=60-second lifetime.
 4. Locate an active trusted public key by the signed issuer + key_id pair.
 5. Verify Ed25519 over DOMAIN || exact original PAYLOAD bytes. Never re-encode parsed fields before signature verification.
 6. Compare nonce, backend PID, and top-level transaction ID to the live, unconsumed challenge in the same transaction.
 7. Atomically consume the challenge and establish the transaction binding. Any failure returns denial without a partially usable binding.
 
-The SQL implementation must use checked bounds before every `substring`, `get_byte`, integer conversion, or text conversion. It must not cast attacker-controlled oversized numeric values before validating their encoded width. Signature verification must occur over the original byte sequence.
+The SQL implementation must use checked bounds before every `substring`, `get_byte`, integer conversion, or text conversion. It must not cast attacker-controlled oversized numeric values before validating their encoded width. Signature verification must use the original input bytes.
 
 ## 5. Cross-language conformance vectors
 
-A vector bundle must be committed alongside the first implementation and consumed unchanged by both Rust and PostgreSQL tests. Each vector contains:
-- human-readable field values;
-- payload bytes as lowercase hex;
-- domain bytes as lowercase hex;
-- signed-message bytes (domain || payload) as lowercase hex;
-- public key and detached signature as lowercase hex for positive vectors;
-- expected parser and verifier outcome.
+The fixture `SNARG_PQ_TENANT_ASSERTION_V1_VECTORS.md` defines a deterministic positive vector and its signed bytes. Both Rust and PostgreSQL tests must consume the same fixture unchanged and assert byte-for-byte equality before checking signatures.
 
-Required positive vector: one valid human assertion with a 60-second lifetime and matching challenge.
 Required negative vectors: 61-second lifetime; expiry; future issued_at beyond allowed clock skew; wrong audience; wrong issuer; unknown/revoked key; invalid actor enum; malformed UTF-8; truncated length/value; trailing byte; oversized payload; wrong signature; changed tenant; changed operation_scope; wrong nonce; wrong backend PID; wrong transaction ID; replayed challenge; stale membership version according to the deployment revocation policy.
 
-The vector generator must be deterministic (fixed test key, fixed timestamps, fixed identifiers and nonce). Test private keys are fixtures only and must never be reused outside tests. Rust and PostgreSQL tests must assert byte-for-byte equality before checking signatures. CI must fail if either implementation silently normalizes or re-encodes payload bytes.
+The vector generator must be deterministic (fixed test key, fixed timestamps, fixed identifiers and nonce). Test private keys are fixtures only and must never be reused outside tests. CI must fail if either implementation silently normalizes or re-encodes payload bytes.
 
 ## 6. PostgreSQL feasibility gate
 
@@ -87,7 +80,7 @@ The prototype verifier currently parses JSONB and uses pgsodium for Ed25519. Bef
 - preserve exact input bytes for signature verification;
 - reject all malformed vectors without raising an unhandled error or creating a binding.
 
-The SQL parser should be implemented as a small, auditable, schema-qualified function with fixed safe search_path and a dedicated NOLOGIN owner. Avoid dynamic SQL and unbounded allocations. A provider that cannot support the required signature primitive is unsupported; do not silently downgrade to HMAC or caller-supplied identity.
+The SQL parser should be a small, auditable, schema-qualified function with fixed safe search_path and a dedicated NOLOGIN owner. Avoid dynamic SQL and unbounded allocations. A provider that cannot support the required signature primitive is unsupported; do not silently downgrade to HMAC or caller-supplied identity.
 
 ## 7. Decisions still required
 
