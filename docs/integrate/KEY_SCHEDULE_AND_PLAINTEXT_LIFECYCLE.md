@@ -2,7 +2,7 @@
 
 ## Scope
 
-This is a source-level review of the exact direct dependency versions pinned in `crates/aegis-pq-core/Cargo.toml` on this branch:
+This is a source-level review of the exact direct dependency versions pinned in `crates/snarg-pq-core/Cargo.toml` on this branch:
 
 - `aws-lc-rs = 1.18.1`
 - `aes-gcm-siv = 0.12.1`
