@@ -3,7 +3,7 @@
 //! The CI workflow provisions a disposable OpenBao dev server and a one-use
 //! test AppRole. Never point this test at a production OpenBao cluster.
 
-use aegis_pq_rustls_hybrid_tls13_harness::openbao_workload_auth::OpenBaoAppRoleAuth;
+use snarg_pq_rustls_hybrid_tls13_harness::openbao_workload_auth::OpenBaoAppRoleAuth;
 use std::time::Duration;
 
 #[test]
