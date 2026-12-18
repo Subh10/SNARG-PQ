@@ -41,6 +41,60 @@ pub enum AssertionError {
     InvalidSignatureLength,
     InvalidPublicKeyLength,
     InvalidSignature,
+    InvalidUtf8(&'static str),
+    TrailingBytes,
+}
+
+struct PayloadCursor<'a> {
+    bytes: &'a [u8],
+    offset: usize,
+}
+
+impl<'a> PayloadCursor<'a> {
+    fn take(&mut self, len: usize) -> Result<&'a [u8], AssertionError> {
+        let end = self.offset.checked_add(len).ok_or(AssertionError::Truncated)?;
+        let value = self.bytes.get(self.offset..end).ok_or(AssertionError::Truncated)?;
+        self.offset = end;
+        Ok(value)
+    }
+
+    fn read_u8(&mut self) -> Result<u8, AssertionError> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn read_u16(&mut self) -> Result<u16, AssertionError> {
+        Ok(u16::from_be_bytes(self.read_array::<2>()?))
+    }
+
+    fn read_u32(&mut self) -> Result<u32, AssertionError> {
+        Ok(u32::from_be_bytes(self.read_array::<4>()?))
+    }
+
+    fn read_u64(&mut self) -> Result<u64, AssertionError> {
+        Ok(u64::from_be_bytes(self.read_array::<8>()?))
+    }
+
+    fn read_array<const N: usize>(&mut self) -> Result<[u8; N], AssertionError> {
+        self.take(N)?
+            .try_into()
+            .map_err(|_| AssertionError::Truncated)
+    }
+
+    fn read_string(
+        &mut self,
+        field: &'static str,
+        max: usize,
+    ) -> Result<String, AssertionError> {
+        let len = usize::from(self.read_u16()?);
+        if len == 0 || len > max {
+            return Err(AssertionError::InvalidString(field));
+        }
+        let bytes = self.take(len)?;
+        if bytes.contains(&0) {
+            return Err(AssertionError::InvalidString(field));
+        }
+        String::from_utf8(bytes.to_vec()).map_err(|_| AssertionError::InvalidUtf8(field))
+    }
 }
 
 fn put_string(
@@ -60,6 +114,63 @@ fn put_string(
 }
 
 impl TenantAssertionV1 {
+    /// Decode the complete fixed-order v1 payload. Rejects malformed strings,
+    /// invalid field values, truncation, and any trailing bytes.
+    pub fn decode(payload: &[u8]) -> Result<Self, AssertionError> {
+        if payload.len() > MAX_PAYLOAD_LEN {
+            return Err(AssertionError::PayloadTooLarge);
+        }
+        let mut cursor = PayloadCursor { bytes: payload, offset: 0 };
+        if cursor.take(8)? != MAGIC {
+            return Err(AssertionError::InvalidMagic);
+        }
+        if cursor.read_u8()? != 1 || cursor.read_u8()? != 1 {
+            return Err(AssertionError::UnsupportedVersionOrAlgorithm);
+        }
+
+        let tenant_id = cursor.read_string("tenant_id", 128)?;
+        let subject_id = cursor.read_string("subject_id", 256)?;
+        let actor_type = cursor.read_u8()?;
+        if !(1..=3).contains(&actor_type) {
+            return Err(AssertionError::InvalidActorType);
+        }
+        let issuer = cursor.read_string("issuer", 128)?;
+        let audience = cursor.read_string("audience", 128)?;
+        let key_id = cursor.read_string("key_id", 64)?;
+        let operation_scope = cursor.read_string("operation_scope", 128)?;
+        let issued_at = cursor.read_u64()?;
+        let expires_at = cursor.read_u64()?;
+        if expires_at <= issued_at || expires_at - issued_at > 60 {
+            return Err(AssertionError::InvalidLifetime);
+        }
+        let backend_pid = cursor.read_u32()?;
+        let transaction_id = cursor.read_u64()?;
+        let nonce = cursor.read_array::<32>()?;
+        let membership_version = cursor.read_u64()?;
+        let decision_id = cursor.read_array::<16>()?;
+
+        if cursor.offset != payload.len() {
+            return Err(AssertionError::TrailingBytes);
+        }
+
+        Ok(Self {
+            tenant_id,
+            subject_id,
+            actor_type,
+            issuer,
+            audience,
+            key_id,
+            operation_scope,
+            issued_at,
+            expires_at,
+            backend_pid,
+            transaction_id,
+            nonce,
+            membership_version,
+            decision_id,
+        })
+    }
+
     /// Encode the fixed-order v1 payload. No normalization or re-encoding occurs
     /// after this byte sequence is produced; these exact bytes are signed.
     pub fn encode(&self) -> Result<Vec<u8>, AssertionError> {
@@ -102,18 +213,7 @@ pub fn verify_detached(
     public_key: &[u8],
     signature: &[u8],
 ) -> Result<(), AssertionError> {
-    if payload.len() > MAX_PAYLOAD_LEN {
-        return Err(AssertionError::PayloadTooLarge);
-    }
-    if payload.len() < 10 {
-        return Err(AssertionError::Truncated);
-    }
-    if &payload[..8] != MAGIC {
-        return Err(AssertionError::InvalidMagic);
-    }
-    if payload[8] != 1 || payload[9] != 1 {
-        return Err(AssertionError::UnsupportedVersionOrAlgorithm);
-    }
+    TenantAssertionV1::decode(payload)?;
     if public_key.len() != 32 {
         return Err(AssertionError::InvalidPublicKeyLength);
     }
@@ -220,6 +320,35 @@ mod tests {
         assert_eq!(
             verify_detached(&changed, &public_key, &signature),
             Err(AssertionError::InvalidSignature)
+        );
+    }
+
+    #[test]
+    fn decodes_exact_vector_and_round_trips() {
+        let payload = hex::decode(PAYLOAD_HEX).unwrap();
+        let decoded = TenantAssertionV1::decode(&payload).unwrap();
+        assert_eq!(decoded, fixture());
+        assert_eq!(decoded.encode().unwrap(), payload);
+    }
+
+    #[test]
+    fn parser_rejects_truncation_trailing_bytes_and_invalid_utf8() {
+        let payload = hex::decode(PAYLOAD_HEX).unwrap();
+        assert_eq!(
+            TenantAssertionV1::decode(&payload[..payload.len() - 1]),
+            Err(AssertionError::Truncated)
+        );
+        let mut trailing = payload.clone();
+        trailing.push(0);
+        assert_eq!(
+            TenantAssertionV1::decode(&trailing),
+            Err(AssertionError::TrailingBytes)
+        );
+        let mut invalid_utf8 = payload;
+        invalid_utf8[22] = 0xff;
+        assert_eq!(
+            TenantAssertionV1::decode(&invalid_utf8),
+            Err(AssertionError::InvalidUtf8("issuer"))
         );
     }
 
