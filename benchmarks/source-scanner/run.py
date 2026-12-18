@@ -26,7 +26,7 @@ def git_output(repo: Path, *args: str) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--discover-bin", required=True, type=Path,
-                        help="built aegis-pq-discover executable")
+                        help="built snarg-pq-discover executable")
     parser.add_argument("--repos-dir", required=True, type=Path,
                         help="directory containing the local pinned repository clones")
     parser.add_argument("--manifest", type=Path,
@@ -59,7 +59,6 @@ def main() -> int:
             finding = record.get("finding", record)
             if finding.get("evidence_type") == "source-api-reference":
                 evidence_path = finding.get("evidence_path") or ""
-                # The CLI appends #L<line>; benchmark labels are file-level.
                 observed.add((evidence_path.split("#L", 1)[0], finding.get("package")))
                 source_records.append({
                     "evidence_path": finding.get("evidence_path"),
