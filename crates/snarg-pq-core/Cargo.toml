@@ -29,6 +29,7 @@ ai-provider-secrets = ["dep:zeroize"]
 # Deterministic encapsulation exists only for official vector tests.
 # Never enable this feature in production builds.
 ml-kem-nist-vectors = ["ml-kem-eval", "ml-kem/hazmat"]
+tenant-assertion-v1 = ["dep:aws-lc-rs"]
 
 [dependencies]
 sha2 = "0.10"
