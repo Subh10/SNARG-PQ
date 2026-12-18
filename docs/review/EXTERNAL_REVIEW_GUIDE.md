@@ -8,10 +8,10 @@ This guide is for an independent Rust, cryptography, or application-security eng
 
 Please inspect these components:
 
-- `crates/aegis-pq-core/src/source.rs` — lexical source-reference detection and comment/string masking
-- `crates/aegis-pq-core/src/bin/aegis-pq-discover.rs` — recursive, bounded source-tree scan and CLI behavior
-- `crates/aegis-pq-core/src/classification_registry.rs` — package classification and provenance
-- `crates/aegis-pq-core/src/inventory.rs` — evidence model and report schema
+- `crates/snarg-pq-core/src/source.rs` — lexical source-reference detection and comment/string masking
+- `crates/snarg-pq-core/src/bin/snarg-pq-discover.rs` — recursive, bounded source-tree scan and CLI behavior
+- `crates/snarg-pq-core/src/classification_registry.rs` — package classification and provenance
+- `crates/snarg-pq-core/src/inventory.rs` — evidence model and report schema
 - `benchmarks/source-scanner/manifest.json` and `benchmarks/source-scanner/run.py` — pinned source corpus, labels, and metric calculation
 
 The CLI is intended to produce evidence about recognized Cargo package declarations/lockfile entries and selected lexical Rust crate-path references. It does not prove that a dependency is used at runtime, that a particular cryptographic operation is executed, or that a project is secure or quantum-safe.
@@ -32,6 +32,7 @@ The count changed from the earlier 47-positive report after review found that on
 
 Reproduction and full per-file output:
 
+- Historical benchmark evidence from the former AEGIS-PQ repository identity (the immutable run URLs below are retained for provenance):
 - [PR #14 source benchmark workflow run](https://github.com/Subh10/Subh10-aegis-pq/actions/runs/48069322371)
 - [Current benchmark artifact](https://github.com/Subh10/Subh10-aegis-pq/actions/runs/48069322371/artifacts/16171382038)
 - [Pinned corpus manifest](../benchmarks/source-scanner/manifest.json)
@@ -87,14 +88,14 @@ From the repository root:
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo build --release -p aegis-pq-core --bin aegis-pq-discover
+cargo build --release -p snarg-pq-core --bin snarg-pq-discover
 ```
 
 For the upstream corpus, follow the exact clone and checkout pins in `.github/workflows/source-scanner-benchmark.yml`, then run:
 
 ```sh
 python3 benchmarks/source-scanner/run.py \
-  --discover-bin target/release/aegis-pq-discover \
+  --discover-bin target/release/snarg-pq-discover \
   --repos-dir benchmark-repos
 ```
 
