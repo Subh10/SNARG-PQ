@@ -8,9 +8,9 @@
 
 | Profile | Control plane and data plane | Intended use |
 |---|---|---|
-| Shared SaaS | AEGIS-PQ operates a shared control plane and logically isolated tenant data planes. | SMB and enterprise customers with approved SaaS residency and risk requirements. |
+| Shared SaaS | SNARG-PQ operates a shared control plane and logically isolated tenant data planes. | SMB and enterprise customers with approved SaaS residency and risk requirements. |
 | Dedicated single-tenant | A customer receives an isolated deployment, database, key boundary, and optionally dedicated model inference. | Large enterprises and regulated environments requiring infrastructure isolation. |
-| Sovereign customer-controlled | Customer operates AEGIS-PQ in its own cloud, private cloud, or on-premises environment; customer controls data location, keys, and model endpoints. | Government, defence, critical infrastructure, and customers with sovereignty constraints. |
+| Sovereign customer-controlled | Customer operates SNARG-PQ in its own cloud, private cloud, or on-premises environment; customer controls data location, keys, and model endpoints. | Government, defence, critical infrastructure, and customers with sovereignty constraints. |
 
 All profiles use the same versioned APIs, authorization semantics, audit event contracts, policy model, and upgrade/security baseline. Deployment-specific configuration may strengthen controls; it must not silently weaken them.
 
