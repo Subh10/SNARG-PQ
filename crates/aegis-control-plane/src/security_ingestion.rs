@@ -8,10 +8,14 @@
 use std::{collections::HashSet, fmt};
 
 use serde::{Deserialize, Serialize};
+use sqlx::Acquire;
 
 use crate::{
     security_event::{EvidenceRecord, SecurityEvent},
-    security_event_store::{SecurityStoreError, insert_evidence_record, insert_security_event},
+    security_event_store::{
+        SecurityStoreError, insert_evidence_record_in_transaction,
+        insert_security_event_in_transaction,
+    },
     tenant_session::TenantSession,
 };
 
@@ -152,37 +156,17 @@ impl IngestionBatch {
         }
 
         let mut evidence_ids = HashSet::with_capacity(self.evidence.len());
-        let mut encoded_bytes = 0usize;
-        for event in &self.events {
-            let attributes =
-                serde_json::to_vec(&event.attributes).map_err(|_| IngestionError::InvalidRecord)?;
-            encoded_bytes = encoded_bytes
-                .checked_add(attributes.len())
-                .ok_or(IngestionError::BatchTooLarge)?;
-            if encoded_bytes > MAX_BATCH_PAYLOAD_BYTES {
-                return Err(IngestionError::BatchTooLarge);
-            }
-        }
         for item in &self.evidence {
             item.validate().map_err(|_| IngestionError::InvalidRecord)?;
             if !evidence_ids.insert(item.evidence_id.as_str()) {
                 return Err(IngestionError::DuplicateEvidenceId);
             }
-            encoded_bytes = encoded_bytes
-                .checked_add(
-                    item.tenant_id.len()
-                        + item.evidence_id.len()
-                        + item.event_id.len()
-                        + item.source.len()
-                        + item.source_record_id.len()
-                        + item.sha256.len()
-                        + item.media_type.len()
-                        + item.collector_version.len(),
-                )
-                .ok_or(IngestionError::BatchTooLarge)?;
-            if encoded_bytes > MAX_BATCH_PAYLOAD_BYTES {
-                return Err(IngestionError::BatchTooLarge);
-            }
+        }
+
+        // Count the complete serialized batch, including metadata and JSON overhead.
+        let encoded = serde_json::to_vec(self).map_err(|_| IngestionError::InvalidRecord)?;
+        if encoded.len() > MAX_BATCH_PAYLOAD_BYTES {
+            return Err(IngestionError::BatchTooLarge);
         }
         Ok(())
     }
@@ -275,17 +259,36 @@ pub async fn ingest_batch(
         return Err(IngestionError::TenantMismatch);
     }
 
-    for event in &batch.events {
-        insert_security_event(session, event)
-            .await
-            .map_err(map_store_error)?;
+    // A nested SQLx transaction is a PostgreSQL savepoint. Any failed insert
+    // rolls back the complete batch without poisoning the caller's outer session.
+    let mut savepoint = session
+        .transaction()
+        .begin()
+        .await
+        .map_err(|_| IngestionError::PersistenceFailed)?;
+
+    let write_result = async {
+        for event in &batch.events {
+            insert_security_event_in_transaction(&mut savepoint, &tenant_id, event)
+                .await
+                .map_err(map_store_error)?;
+        }
+        for evidence in &batch.evidence {
+            insert_evidence_record_in_transaction(&mut savepoint, &tenant_id, evidence)
+                .await
+                .map_err(map_store_error)?;
+        }
+        Ok::<(), IngestionError>(())
     }
-    for evidence in &batch.evidence {
-        insert_evidence_record(session, evidence)
-            .await
-            .map_err(map_store_error)?;
+    .await;
+
+    match write_result {
+        Ok(()) => savepoint.commit().await.map_err(|_| IngestionError::PersistenceFailed),
+        Err(error) => {
+            let _ = savepoint.rollback().await;
+            Err(error)
+        }
     }
-    Ok(())
 }
 
 fn map_store_error(error: SecurityStoreError) -> IngestionError {
