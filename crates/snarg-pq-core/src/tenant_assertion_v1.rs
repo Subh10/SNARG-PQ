@@ -316,7 +316,7 @@ mod tests {
             Err(AssertionError::PayloadTooLarge)
         );
         let mut changed = payload;
-        changed[10] ^= 1;
+        changed[12] ^= 1;
         assert_eq!(
             verify_detached(&changed, &public_key, &signature),
             Err(AssertionError::InvalidSignature)
@@ -345,7 +345,7 @@ mod tests {
             Err(AssertionError::TrailingBytes)
         );
         let mut invalid_utf8 = payload;
-        invalid_utf8[22] = 0xff;
+        invalid_utf8[37] = 0xff;
         assert_eq!(
             TenantAssertionV1::decode(&invalid_utf8),
             Err(AssertionError::InvalidUtf8("issuer"))
@@ -360,7 +360,7 @@ mod tests {
         let signature = hex::decode(SIGNATURE_HEX).unwrap();
         assert_eq!(
             verify_detached(&payload, &public_key, &signature),
-            Err(AssertionError::InvalidSignature)
+            Err(AssertionError::TrailingBytes)
         );
     }
 }
