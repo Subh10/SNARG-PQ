@@ -1,8 +1,8 @@
-# AEGIS-PQ Discover — external technical review guide
+# SNARG-PQ Discover — external technical review guide
 
 ## Purpose
 
-This guide is for an independent Rust, cryptography, or application-security engineer reviewing the current AEGIS-PQ Discover source-reference scanner. The goal is to identify correctness gaps, unsafe assumptions, and missing adversarial tests—not to endorse the product or certify cryptographic security.
+This guide is for an independent Rust, cryptography, or application-security engineer reviewing the current SNARG-PQ Discover source-reference scanner. The goal is to identify correctness gaps, unsafe assumptions, and missing adversarial tests—not to endorse the product or certify cryptographic security.
 
 ## Review scope
 
