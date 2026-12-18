@@ -6,7 +6,7 @@
 
 ## 1. Recommended reference defaults
 
-These defaults are approved by the project owner for the technology-neutral AEGIS-PQ reference profile. They do not select a database or downstream provider.
+These defaults are approved by the project owner for the technology-neutral SNARG-PQ reference profile. They do not select a database or downstream provider.
 
 1. **Idempotency key:** client-generated, cryptographically random, at least 128 bits of entropy; encode as an opaque string. Treat it as a deduplication identifier, never as a credential. Enforce a maximum length and reject malformed values.
 2. **Scope:** unique key over `(tenant_id, principal_id, operation_id, idempotency_key)`, with the authenticated tenant/principal derived only from verified server context. Bind target resource, operation version, and all semantically relevant request fields into the immutable request digest.
