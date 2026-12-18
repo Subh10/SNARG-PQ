@@ -2,13 +2,13 @@
 
 ## Goals
 
-AEGIS-PQ is a Rust-first platform for adopting standardized post-quantum cryptography (PQC) in applications and enterprise trust systems. The architecture separates stable application-facing APIs, enterprise integrations, and experimental research.
+SNARG-PQ is a Rust-first platform for adopting standardized post-quantum cryptography (PQC) in applications and enterprise trust systems. The architecture separates stable application-facing APIs, enterprise integrations, and experimental research.
 
 ## Workspace boundaries
 
-- `aegis-pq-core`: stable abstractions and, in future milestones, carefully selected integrations with reviewed cryptographic implementations.
-- `aegis-pq-trust`: certificate lifecycle, identity, PKI, and HSM/KMS integration boundaries.
-- `aegis-pq-research`: experiments, benchmarks, and reproducible research. It is not a production dependency.
+- `snarg-pq-core`: stable abstractions and, in future milestones, carefully selected integrations with reviewed cryptographic implementations.
+- `snarg-pq-trust`: certificate lifecycle, identity, PKI, and HSM/KMS integration boundaries.
+- `snarg-pq-research`: experiments, benchmarks, and reproducible research. It is not a production dependency.
 
 ## Algorithm policy
 
