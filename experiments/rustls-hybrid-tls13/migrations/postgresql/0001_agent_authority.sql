@@ -1,4 +1,4 @@
--- AEGIS-PQ experimental persistent agent authority schema.
+-- SNARG-PQ experimental persistent agent authority schema.
 -- PostgreSQL reference migration; not yet wired to a running service.
 -- Requires PostgreSQL 14+.
 
