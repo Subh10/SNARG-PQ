@@ -130,7 +130,7 @@ pub fn normalize_record(
     Ok(normalized)
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct IngestionBatch {
     pub events: Vec<SecurityEvent>,
     pub evidence: Vec<EvidenceRecord>,
@@ -283,7 +283,10 @@ pub async fn ingest_batch(
     .await;
 
     match write_result {
-        Ok(()) => savepoint.commit().await.map_err(|_| IngestionError::PersistenceFailed),
+        Ok(()) => savepoint
+            .commit()
+            .await
+            .map_err(|_| IngestionError::PersistenceFailed),
         Err(error) => {
             let _ = savepoint.rollback().await;
             Err(error)
