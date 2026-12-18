@@ -8,7 +8,7 @@
 //! SNARG_OPENBAO_KEY_NAME, SNARG_OPENBAO_KEY_ID (UUID),
 //! SNARG_OPENBAO_KEY_VERSION (positive integer).
 
-use aegis_pq_rustls_hybrid_tls13_harness::{
+use snarg_pq_rustls_hybrid_tls13_harness::{
     evidence_envelope_encryption::{EvidenceAad, EvidenceDekProvider},
     openbao_transit_kms::OpenBaoTransitDekProvider,
 };
