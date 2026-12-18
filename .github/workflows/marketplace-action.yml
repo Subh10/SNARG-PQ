@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Run AEGIS-PQ inventory action
+      - name: Run SNARG-PQ inventory action
         id: inventory
         uses: ./
         with:
