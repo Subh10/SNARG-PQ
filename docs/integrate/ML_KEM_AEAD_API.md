@@ -4,7 +4,7 @@ This document describes the opt-in primitive API currently proposed in PR #6. It
 
 ## Feature gate
 
-The API is available only when the `aegis-pq-core/ml-kem-aead` Cargo feature is enabled. This feature also enables the ML-KEM API and HKDF integration. The crate's default feature set remains unchanged.
+The API is available only when the `snarg-pq-core/ml-kem-aead` Cargo feature is enabled. This feature also enables the ML-KEM API and HKDF integration. The crate's default feature set remains unchanged.
 
 ## Operation model
 
@@ -20,7 +20,7 @@ The KEM ciphertext and AEAD ciphertext are distinct values with distinct purpose
 The following is a conceptual usage sequence; callers must supply protocol-defined context, salt, and authenticated metadata:
 
 ```rust
-use aegis_pq_core::{
+use snarg_pq_core::{
     ml_kem::{encapsulate, decapsulate, generate_keypair},
     ml_kem_kdf::derive_key,
     ml_kem_aead::{open, seal},
