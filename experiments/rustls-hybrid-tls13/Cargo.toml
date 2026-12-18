@@ -1,0 +1,33 @@
+[package]
+name = "snarg-pq-rustls-hybrid-tls13-harness"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "chrono", "json", "uuid"] }
+chrono = { version = "0.4", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+snarg-pq-core = { path = "../../crates/snarg-pq-core" }
+uuid = { version = "1", features = ["v4"] }
+rustls = { version = "=0.23.48", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }
+x509-parser = "=0.16.0"
+sha2 = "0.10"
+subtle = "2.6"
+aes-gcm = "0.10"
+getrandom = "0.2"
+zeroize = "1"
+base64 = "0.22"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "net"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+rustls-pki-types = "1"
+rcgen = "0.13"
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+
+[workspace]

@@ -1,0 +1,22 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: snarg-telemetry
+  namespace: snarg-system
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - telemetry.example.invalid
+      secretName: snarg-telemetry-tls
+  rules:
+    - host: telemetry.example.invalid
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: snarg-telemetry
+                port:
+                  name: http

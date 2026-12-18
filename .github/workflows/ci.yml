@@ -51,14 +51,14 @@ jobs:
         run: cargo test --workspace
       - name: Smoke test local Discover CLI and registry
         run: |
-          cargo build -p aegis-pq-core --bin aegis-pq-discover
+          cargo build -p snarg-pq-core --bin snarg-pq-discover
           python3 - <<'PY'
           import json
           import subprocess
           import tempfile
           from pathlib import Path
 
-          with tempfile.TemporaryDirectory(prefix="aegis-pq-fixture-") as directory:
+          with tempfile.TemporaryDirectory(prefix="snarg-pq-fixture-") as directory:
               root = Path(directory)
               member = root / "crates" / "app"
               member.mkdir(parents=True)
@@ -74,7 +74,7 @@ jobs:
                   encoding="utf-8",
               )
               result = subprocess.run(
-                  ["target/debug/aegis-pq-discover", "scan", directory],
+                  ["target/debug/snarg-pq-discover", "scan", directory],
                   check=True,
                   capture_output=True,
                   text=True,
@@ -93,7 +93,7 @@ jobs:
           assert findings["unknown-crypto-widget"]["evidence_path"] == "crates/app/Cargo.toml"
           print("Validated workspace member discovery, inherited dependency resolution, registry provenance, and unknown fallback")
 
-          with tempfile.TemporaryDirectory(prefix="aegis-pq-lock-") as graph_directory:
+          with tempfile.TemporaryDirectory(prefix="snarg-pq-lock-") as graph_directory:
               graph_root = Path(graph_directory)
               (graph_root / "src").mkdir()
               (graph_root / "src" / "lib.rs").write_text(
@@ -119,7 +119,7 @@ jobs:
                   encoding="utf-8",
               )
               graph_result = subprocess.run(
-                  ["target/debug/aegis-pq-discover", "scan", graph_directory],
+                  ["target/debug/snarg-pq-discover", "scan", graph_directory],
                   check=True,
                   capture_output=True,
                   text=True,
@@ -143,17 +143,17 @@ jobs:
               assert not any(item["package"] == "rsa" for item in source_findings)
               print("Validated lockfile graph and comment/string-aware source-reference evidence")
       - name: Lint ML-KEM HKDF integration feature
-        run: cargo clippy --workspace --all-targets --features aegis-pq-core/ml-kem-kdf -- -D warnings
+        run: cargo clippy --workspace --all-targets --features snarg-pq-core/ml-kem-kdf -- -D warnings
       - name: Test ML-KEM HKDF integration feature
-        run: cargo test --workspace --features aegis-pq-core/ml-kem-kdf
+        run: cargo test --workspace --features snarg-pq-core/ml-kem-kdf
       - name: Lint AES-GCM-SIV backend probe
-        run: cargo clippy --workspace --all-targets --features aegis-pq-core/ml-kem-aead -- -D warnings
+        run: cargo clippy --workspace --all-targets --features snarg-pq-core/ml-kem-aead -- -D warnings
       - name: Test AES-GCM-SIV backend probe
-        run: cargo test --workspace --features aegis-pq-core/ml-kem-aead
+        run: cargo test --workspace --features snarg-pq-core/ml-kem-aead
       - name: Test ML-KEM evaluation feature
-        run: cargo test --workspace --features aegis-pq-core/ml-kem-eval
+        run: cargo test --workspace --features snarg-pq-core/ml-kem-eval
       - name: Test NIST ML-KEM vector suite
-        run: cargo test --workspace --features aegis-pq-core/ml-kem-nist-vectors
+        run: cargo test --workspace --features snarg-pq-core/ml-kem-nist-vectors
 
   msrv:
     name: Minimum Rust version (1.87)
@@ -167,10 +167,252 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
       - name: Test ML-KEM HKDF integration feature on MSRV
-        run: cargo test --workspace --features aegis-pq-core/ml-kem-kdf
+        run: cargo test --workspace --features snarg-pq-core/ml-kem-kdf
       - name: Test AES-GCM-SIV backend probe on MSRV
-        run: cargo test --workspace --features aegis-pq-core/ml-kem-aead
+        run: cargo test --workspace --features snarg-pq-core/ml-kem-aead
       - name: Test ML-KEM evaluation feature on MSRV
-        run: cargo test --workspace --features aegis-pq-core/ml-kem-eval
+        run: cargo test --workspace --features snarg-pq-core/ml-kem-eval
       - name: Test NIST ML-KEM vector suite on MSRV
-        run: cargo test --workspace --features aegis-pq-core/ml-kem-nist-vectors
+        run: cargo test --workspace --features snarg-pq-core/ml-kem-nist-vectors
+
+  postgresql-contract:
+    name: PostgreSQL migrations, tenant isolation, provider ledger
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: public.ecr.aws/docker/library/postgres:16
+        env:
+          POSTGRES_USER: aegis
+          POSTGRES_PASSWORD: aegis_test_only
+          POSTGRES_DB: aegis_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aegis -d aegis_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Apply migrations and test tenant/provider-ledger contracts
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_migration_smoke.sh
+      - name: Apply verifier-profile version reservation migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0008_verifier_profile_version_reservations.sql
+      - name: Create isolated verifier allocator database
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="CREATE DATABASE aegis_allocator_test"
+      - name: Test verifier-profile version reservation contract
+        env:
+          DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_allocator_test
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_verifier_profile_allocation.sh
+      - name: Test runtime verifier-profile allocation repository
+        env:
+          DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_allocator_test
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml postgres_verifier_profile_repository::tests::runtime_repository_allocates_and_consumes_profiles_atomically -- --exact --nocapture
+      - name: Test runtime verifier-profile lifecycle transitions
+        env:
+          DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_allocator_test
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml postgres_verifier_profile_lifecycle::tests::postgres_lifecycle_transitions_are_tenant_scoped_versioned_and_audited -- --exact --nocapture
+      - name: Test end-to-end authenticated workload dispatch acceptance
+        env:
+          DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_allocator_test
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml postgres_execution_repository::tests::end_to_end_authenticated_tls_profile_registry_authority_and_atomic_dispatch -- --exact --nocapture
+      - name: Verify runtime workload identity revocation is checked per request
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml workload_identity_repository::tests::postgres_revocation_is_checked_on_each_resolution -- --exact --nocapture
+      - name: Check patch whitespace for changed TLS harness files
+        run: git diff --check
+      - name: Verify atomic workload dispatch waits for concurrent revocation
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml postgres_execution_repository::tests::concurrent_certificate_revocation_wins_before_dispatch_linearization -- --exact --nocapture
+      - name: Verify legacy dispatch rejects service-principal bypass
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml postgres_execution_repository::tests::legacy_dispatch_rejects_service_principal_without_database_access -- --exact --nocapture
+      - name: Test persisted authorization contract
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_authorization_contract.sh
+      - name: Apply model-policy registry migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0009_agent_model_policy_registry.sql
+      - name: Test model-policy registry publication, lifecycle, and tenant RLS
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_model_policy_smoke.sh
+      - name: Apply workload certificate identity immutability migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0010_workload_certificate_identity_immutable.sql
+      - name: Test workload certificate identity immutability
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_certificate_identity_contract.sh
+      - name: Apply trusted tenant database identity migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0011_trusted_tenant_database_identity.sql
+      - name: Test trusted tenant identity and GUC spoof resistance
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_trusted_tenant_identity.sh
+      - name: Apply active telemetry ingestion migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0012_active_telemetry_ingestion.sql
+      - name: Test active telemetry tenant isolation and transactional outbox
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_active_telemetry.sh
+      - name: Apply tenant detection and alert migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0013_tenant_detection_and_alerts.sql
+      - name: Test tenant-isolated detection and alert evidence
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_detection_contract.sh
+      - name: Apply tenant investigation case migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0014_tenant_investigation_cases.sql
+      - name: Test tenant-isolated investigation cases and evidence packets
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_investigation_contract.sh
+      - name: Apply guarded playbook foundation migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0015_guarded_playbook_foundation.sql
+      - name: Test tenant-isolated guarded playbook approvals and evidence
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_guarded_playbook_contract.sh
+      - name: Apply trusted orchestration persistence migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0016_trusted_orchestration_persistence.sql
+      - name: Test trusted tenant-isolated orchestration persistence
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_orchestration_persistence_contract.sh
+      - name: Apply trusted orchestration run queue migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0017_trusted_orchestration_run_queue.sql
+      - name: Test trusted approval-bound orchestration run queue and leases
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_orchestration_run_queue_contract.sh
+      - name: Apply trusted orchestration preflight gate migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0018_trusted_orchestration_preflight_gate.sql
+      - name: Test trusted orchestration pre-execution revalidation gate
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_orchestration_preflight_gate.sh
+      - name: Apply read-only connector authorization migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0019_read_only_connector_authorization.sql
+      - name: Apply guarded evidence result ingestion migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0020_guarded_evidence_result_ingestion.sql
+      - name: Apply tenant evidence retention controls migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0021_tenant_evidence_retention_controls.sql
+      - name: Apply tenant evidence encryption key registry migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0022_tenant_evidence_encryption_key_registry.sql
+      - name: Test read-only connector authorization, revocation, and encrypted evidence storage
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_read_only_connector_authorization.sh
+      - name: Test tenant evidence retention and legal holds
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_evidence_retention_contract.sh
+      - name: Test tenant evidence encryption key registry and lifecycle audit
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_evidence_encryption_key_registry.sh
+      - name: Apply trusted OpenBao provider registration migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0024_openbao_provider_registration.sql
+      - name: Test trusted OpenBao tenant-key resolution boundary
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_openbao_tenant_resolution.sh
+      - name: Apply authenticated telemetry producer registry migration
+        run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0025_authenticated_telemetry_producers.sql
+      - name: Test authenticated telemetry producer registry tenant isolation
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_telemetry_producers.sh
+      - name: Test authenticated telemetry ingestion validation
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml authenticated_telemetry_ingestion::tests::rejects_nested_secret_fields -- --exact
+      - name: Compile durable telemetry outbox repository
+        run: cargo check --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml --lib
+      - name: Test durable telemetry outbox lease, fencing, retry, and dead-letter contract
+        run: bash experiments/rustls-hybrid-tls13/tests/postgresql_telemetry_outbox_delivery.sh
+      - name: Test Rust OpenBao resolver with trusted PostgreSQL LOGIN
+        env:
+          DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_test
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml --test postgres_openbao_key_resolver -- --ignored --nocapture
+      - name: Exercise Rust telemetry outbox repository against PostgreSQL
+        env:
+          DATABASE_URL: postgresql://aegis:aegis_test_only@localhost:5432/aegis_test
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml --test postgres_telemetry_outbox_dispatch -- --ignored --nocapture
+
+  openbao-auth-integration:
+    name: Disposable OpenBao workload-authenticated Transit lifecycle
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start pinned disposable OpenBao server
+        run: |
+          docker run -d --name snarg-openbao \
+            -p 8200:8200 \
+            ghcr.io/openbao/openbao:2.7.3 \
+            server -dev -dev-root-token-id=root -dev-listen-address=0.0.0.0:8200
+
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:8200/v1/sys/health >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs snarg-openbao
+          exit 1
+
+      - name: Configure disposable AppRole and deliver test credentials
+        run: |
+          set -euo pipefail
+          bao_api=http://127.0.0.1:8200
+          root_token=root
+
+          # Provision a disposable Transit mount, key, and least-privilege policy.
+          curl --silent --show-error --fail \
+            --header "X-Vault-Token: $root_token" \
+            --request POST \
+            --data '{"type":"transit"}' \
+            "$bao_api/v1/sys/mounts/transit"
+
+          policy=$(cat <<'POLICY'
+          path "transit/encrypt/snarg-ci-key" {
+            capabilities = ["update"]
+          }
+          path "transit/decrypt/snarg-ci-key" {
+            capabilities = ["update"]
+          }
+          POLICY
+          )
+          policy_json=$(printf '%s' "$policy" | python3 -c 'import json,sys; print(json.dumps({"policy":sys.stdin.read()}))')
+          curl --silent --show-error --fail \
+            --header "X-Vault-Token: $root_token" \
+            --header "Content-Type: application/json" \
+            --request PUT \
+            --data "$policy_json" \
+            "$bao_api/v1/sys/policies/acl/snarg-ci-transit"
+
+          curl --silent --show-error --fail \
+            --header "X-Vault-Token: $root_token" \
+            --header "Content-Type: application/json" \
+            --request POST \
+            --data '{"type":"aes256-gcm96"}' \
+            "$bao_api/v1/transit/keys/snarg-ci-key"
+
+          curl --silent --show-error --fail \
+            --header "X-Vault-Token: $root_token" \
+            --request POST \
+            --data '{"type":"approle"}' \
+            "$bao_api/v1/sys/auth/approle"
+
+          curl --silent --show-error --fail \
+            --header "X-Vault-Token: $root_token" \
+            --header "Content-Type: application/json" \
+            --request POST \
+            --data '{"token_ttl":"60s","token_max_ttl":"120s","token_policies":["default","snarg-ci-transit"]}' \
+            "$bao_api/v1/auth/approle/role/snarg-ci"
+
+          role_id=$(curl --silent --show-error --fail \
+            --header "X-Vault-Token: $root_token" \
+            "$bao_api/v1/auth/approle/role/snarg-ci/role-id" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["role_id"])')
+
+          secret_id=$(curl --silent --show-error --fail \
+            --header "X-Vault-Token: $root_token" \
+            --request POST \
+            "$bao_api/v1/auth/approle/role/snarg-ci/secret-id" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["secret_id"])')
+          rotated_secret_id=$(curl --silent --show-error --fail \
+            --header "X-Vault-Token: $root_token" \
+            --request POST \
+            "$bao_api/v1/auth/approle/role/snarg-ci/secret-id" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["secret_id"])')
+
+          {
+            echo "SNARG_OPENBAO_ADDR=http://127.0.0.1:8200"
+            echo "SNARG_OPENBAO_ROLE_ID=$role_id"
+            echo "SNARG_OPENBAO_SECRET_ID=$secret_id"
+            echo "SNARG_OPENBAO_ROTATED_SECRET_ID=$rotated_secret_id"
+          } >> "$GITHUB_ENV"
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Exercise real OpenBao AppRole token lifecycle
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml --test openbao_workload_auth_integration -- --ignored --nocapture
+
+      - name: Exercise AppRole-authenticated Transit DEK lifecycle
+        run: cargo test --manifest-path experiments/rustls-hybrid-tls13/Cargo.toml --test openbao_workload_transit_session_integration -- --ignored --nocapture
+
+      - name: Stop disposable OpenBao server
+        if: always()
+        run: docker rm -f snarg-openbao || true
+

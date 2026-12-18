@@ -1,98 +1,90 @@
-# Architecture
+# SNARG-PQ architecture
 
-## Goals
+## Product objective
 
-AEGIS-PQ is a Rust-first platform for adopting standardized post-quantum cryptography (PQC) in applications and enterprise trust systems. The architecture separates stable application-facing APIs, enterprise integrations, and experimental research.
+SNARG-PQ's canonical objective is to build a unified platform and Cybersecurity Intelligence Model with the combined strategic utility of SandboxAQ, Corma, and Torq, designed from the ground up for both sovereign institutions and large enterprises. The architecture unifies cryptographic posture intelligence, AI application security, active telemetry, behavioral detection, investigation, security governance, and approval-controlled orchestration.
 
-## Workspace boundaries
+This is a staged product direction, not a statement that the complete platform exists today. The current implementation baseline and feature maturity are maintained in [implementation-status.md](implementation-status.md) and the machine-readable [implementation-status.json](implementation-status.json). The status registry takes precedence over aspirational architecture sections.
 
-- `aegis-pq-core`: stable abstractions and, in future milestones, carefully selected integrations with reviewed cryptographic implementations.
-- `aegis-pq-trust`: certificate lifecycle, identity, PKI, and HSM/KMS integration boundaries.
-- `aegis-pq-research`: experiments, benchmarks, and reproducible research. It is not a production dependency.
+The north star is an architectural direction, not a feature-parity or production-readiness claim. Current implementation maturity is governed by the implementation-status registry and milestone-specific validation evidence.
 
-## Algorithm policy
+## Current architecture boundary
 
-The initial standards roadmap evaluates NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), and FIPS 205 (SLH-DSA). The project will prefer mature, independently reviewed implementations and will document exact versions, parameter sets, interoperability constraints, and platform support before exposing APIs.
+The usable product entry points are:
+- A GitHub Action for Rust cryptographic dependency inventory.
+- An early-preview, read-only Rust Discover CLI.
+- An opt-in experimental ML-KEM-768 evaluation track.
 
-An opt-in ML-KEM-768 evaluation integration exists behind the ml-kem-eval feature, with deterministic vector support isolated behind ml-kem-nist-vectors. It is experimental and is not an approved production API. No cryptographic security or compliance claim is made.
+The source scanner is an early lexical scanner. It is not a complete Rust parser, call-graph engine, data-flow analyzer, or runtime sensor. The asset graph is under development, and evidence provenance is only partially implemented. CBOM, SARIF, AI-powered analysis, a SaaS dashboard/API, and supported multi-tenant SaaS are not implemented.
 
-## Design requirements
+## Rust workspace boundaries
 
-1. Explicit algorithm and parameter-set identifiers; no silent negotiation downgrade.
-2. Versioned, documented serialization and protocol formats.
-3. Clear separation between key encapsulation, signatures, key lifecycle, and application policy.
-4. Secure defaults and fail-closed behavior for unsupported algorithms or malformed inputs.
-5. Dependency provenance, reproducible builds where practical, and a documented update process.
-6. Side-channel, memory-safety, randomness, and error-oracle considerations in design reviews.
+- `snarg-pq-core`: Cargo dependency inventory, Discover CLI, evidence model, lexical source discovery, and isolated experimental ML-KEM evaluation.
+- `snarg-pq-trust`: intended trust, identity, certificate lifecycle, PKI, and KMS/HSM integration boundary. Current state is foundation/scaffold, not a complete integration product.
+- `snarg-pq-research`: isolated experiments, benchmarks, and reproducible research. It is not a production dependency.
 
-## Future integration layers
+The crate directory names and Cargo package identifiers use the SNARG-PQ identity. Do not reintroduce the retired SNARG-PQ product name in new source paths, package names, docs, or examples.
 
-The Trust crate may integrate with external KMS/HSM providers and certificate authorities. Provider-specific adapters must not weaken algorithm policy or imply that an HSM makes an unsupported algorithm secure.
+## Cryptographic algorithm policy
+
+The standards roadmap tracks:
+- ML-KEM (FIPS 203) for key encapsulation.
+- ML-DSA (FIPS 204) for digital signatures.
+- SLH-DSA (FIPS 205) for hash-based digital signatures.
+
+Only ML-KEM-768 has an experimental, feature-gated evaluation integration. ML-DSA and SLH-DSA integrations are not implemented. Registry recognition or documentation of a standard is not implementation evidence.
+
+The ML-KEM evaluation and pinned vectors do not constitute ACVP validation, FIPS 140 validation, side-channel assessment, independent security review, or production certification. No production cryptographic API is claimed.
+
+## Discovery and evidence pipeline
+
+The intended staged pipeline is:
+
+1. **Inputs:** Cargo.lock and Cargo.toml, with bounded workspace discovery.
+2. **Dependency inventory:** exact package-name registry and explicit unknown/unclassified handling.
+3. **Source evidence:** early lexical recognition of selected Rust crate-root syntax, with file/line references.
+4. **Asset relationships:** dependency graph and typed relationships, currently under development.
+5. **Evidence provenance:** registry rule identifiers/source references and location evidence for supported findings; coverage remains partial.
+6. **Reports:** current inventory JSON and Markdown summary. CBOM and SARIF exporters are not implemented.
+
+Dependency presence and lexical source matches do not prove runtime use, algorithm activation, key size, protocol configuration, or quantum safety. Future analyzers must preserve distinct evidence types and their limitations.
+
+## Governance and automation direction
+
+The target platform may add cryptographic ownership, policy, exceptions, approvals, audit trails, continuous posture assessment, AI-assisted AppSec analysis, and security workflow orchestration. Current governance capability is foundation only. Do not describe roadmap concepts as available user-facing functionality.
+
+Any future automation must be authorization-aware and approval-controlled. External side effects must remain disabled by default until identity, scoped permissions, policy evaluation, approval, audit, rollback, and safety controls are implemented and independently validated.
+
+## Hosted platform direction
+
+A hosted control plane is a future phase, not a current product capability. Candidate architecture:
+- Rust/Axum API with a versioned OpenAPI contract.
+- PostgreSQL for organizations, workspaces, memberships, repository connections, scan jobs, findings, policies, exceptions, and audit events.
+- Background workers for scan orchestration and report processing.
+- S3-compatible storage for report artifacts.
+- Tenant-scoped authorization and audit at every object boundary.
+
+A SaaS dashboard/API and supported multi-tenant architecture are not implemented. Experimental work or unmerged pull requests must not be represented as deployed SaaS capabilities. A hosted multi-tenant release requires verified tenant isolation, authentication, authorization, encryption, retention controls, audit, incident response, threat modelling, and operational acceptance.
+
+## Integration and deployment principles
+
+- Keep local and customer-controlled scanning available for environments that cannot upload source or inventory data.
+- Start infrastructure connectors read-only and metadata-only; never ingest private keys.
+- Preserve compatibility of the published GitHub Action v0.1.0 interface; introduce breaking report changes additively and with versioning.
+- Do not build a production UI on fabricated data.
+- Keep deployment and hosted service claims aligned with verified operational evidence.
+
+## Security invariants
+
+1. Repository files, manifests, lockfiles, source files, and generated reports are untrusted inputs.
+2. Static scanning must not execute repository code, build scripts, tests, or arbitrary package hooks.
+3. File access must remain inside the selected workspace; symlinks and workspace patterns require containment checks.
+4. Parsing and discovery must have explicit size, file-count, and workspace-member limits.
+5. Findings must not contain secret material; logs must not include keys or credentials.
+6. Tenant identity, when a hosted service exists, must derive from authenticated server-side context, never a client-supplied tenant ID alone.
+7. Every database query and object-store access must be tenant-scoped and authorization-checked.
+8. Experimental cryptographic evaluation code remains isolated from production product services.
 
 ## Release gates
 
-Before any production release: threat-model review, dependency audit, interoperability vectors, fuzzing, negative testing, performance characterization, API review, and independent cryptographic assessment appropriate to the change.
-
-
-## Current implementation baseline
-
-The current repository has a composite GitHub Action backed by a Python standard-library scanner, a three-crate Rust workspace, and an opt-in ML-KEM evaluation module. The Trust and Research crates remain scaffolds. There is no SaaS API, persistence layer, tenant model, frontend, authentication, billing, or deployment stack.
-
-The Marketplace Action and its v0.1.0 interface are compatibility surfaces. Do not silently change the published release behavior or output schema.
-
-## Target architecture: staged modular platform
-
-### 1. Portable discovery engine
-
-The long-term scanner engine should be Rust-first and usable locally, in GitHub Actions, and in customer-controlled CI. Keep the existing Python Action working while the Rust CLI is developed and validated. Only switch Action internals after the Rust binary distribution, supported platforms, reproducible builds, and compatibility contract are proven.
-
-The engine is divided into:
-- Input adapters: Cargo.lock and Cargo.toml first; additional ecosystems only when customer demand justifies them.
-- Evidence analyzers: manifest declarations, resolved lockfile packages, then Rust source API references.
-- Classification registry: versioned, provenance-backed rules.
-- Normalized evidence model: stable finding IDs and explicit evidence types.
-- Report adapters: current Action JSON v1, future JSON v2, CBOM-compatible output and carefully scoped SARIF.
-
-### 2. Analysis layer
-
-Keep classification, dependency graph construction, inventory comparison and any future prioritization as deterministic modules. Risk recommendations must expose evidence, methodology version, missing data and limitations. Do not infer runtime use from dependency or source syntax alone.
-
-### 3. Cloud control plane (later phase)
-
-After local scanning and the report contract stabilize, add one modular-monolith API service rather than microservices:
-- Rust/Axum API.
-- PostgreSQL for organizations, workspaces, memberships, repository connections, scan jobs, findings, policies, exceptions and audit events.
-- Background worker for scan orchestration and report processing.
-- S3-compatible object storage for immutable report artifacts.
-- OpenAPI contract and tenant-scoped authorization on every object access.
-
-Redis is optional and should be introduced only when measured queue/cache needs justify it. Do not make a Redis dependency part of the first local scanner milestone.
-
-### 4. Integrations
-
-GitHub App is the first hosted integration candidate. Use least-privilege permissions, signed webhook validation, installation-scoped repository access and explicit retention policy. A local/self-hosted scanner should remain available for customers who cannot upload source or inventory data.
-
-GitLab, Bitbucket, PKI, CA, HSM, KMS and cloud certificate inventory are later adapters. Start infrastructure connectors read-only and metadata-only; never ingest private keys.
-
-### 5. User interface
-
-A Next.js/TypeScript application is a later presentation layer over persisted, access-controlled API data. Build it only after scan ingestion, finding contracts, tenant isolation and authorization tests exist. All production visualizations must be backed by persisted customer data.
-
-### 6. Deployment progression
-
-1. Local CLI and GitHub Actions.
-2. Customer-controlled CI and self-hosted execution.
-3. Hosted single-tenant pilot or tightly controlled design-partner deployment.
-4. Multi-tenant SaaS after tenant isolation, encryption, retention, audit, incident response and threat-model gates.
-5. Private cloud/on-premises packaging based on validated customer demand.
-
-## Trust boundaries and security invariants
-
-- Repository files, manifests, lockfiles, source files and generated reports are untrusted inputs.
-- Ordinary static scanning must not execute repository code, build scripts, tests or arbitrary package hooks.
-- File access must remain inside the selected workspace; symlinks and glob patterns require containment checks.
-- Parsing must have explicit input-size, file-count and workspace-member limits.
-- Findings must not contain secret material; logs must not include keys or credentials.
-- Tenant identity must be derived from authenticated server-side context, never a client-supplied organization ID alone.
-- Every database query and object-store access must be tenant-scoped and authorization-checked.
-- Cryptographic evaluation code remains isolated from production product services.
+Before any production cryptographic service or hosted enterprise release: threat-model review, dependency audit, interoperability vectors, fuzzing, negative testing, performance characterization, API review, deployment validation, operational runbooks, and independent cryptographic/security assessment appropriate to the change.
