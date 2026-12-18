@@ -368,4 +368,95 @@ mod tests {
             Err(AssertionError::TrailingBytes)
         );
     }
+
+    fn string_length_offset(payload: &[u8], mut offset: usize, field_index: usize) -> usize {
+        for _ in 0..field_index {
+            let len = u16::from_be_bytes([payload[offset], payload[offset + 1]]) as usize;
+            offset += 2 + len;
+            if _ == 1 { offset += 1; }
+        }
+        offset
+    }
+
+    #[test]
+    fn decoder_rejects_invalid_actor_type_and_lifetime_boundaries() {
+        let payload = fixture().encode().unwrap();
+        let mut invalid_actor = payload.clone();
+        invalid_actor[34] = 0;
+        assert_eq!(TenantAssertionV1::decode(&invalid_actor), Err(AssertionError::InvalidActorType));
+        invalid_actor[34] = 4;
+        assert_eq!(TenantAssertionV1::decode(&invalid_actor), Err(AssertionError::InvalidActorType));
+
+        // The fixed fields follow the six length-prefixed strings and actor byte.
+        let issued_at_offset = 10
+            + (2 + 12)
+            + (2 + 8)
+            + 1
+            + (2 + 22)
+            + (2 + 19)
+            + (2 + 10)
+            + (2 + 21);
+        let mut zero_lifetime = payload.clone();
+        zero_lifetime[issued_at_offset + 8..issued_at_offset + 16]
+            .copy_from_slice(&1_700_000_000u64.to_be_bytes());
+        assert_eq!(TenantAssertionV1::decode(&zero_lifetime), Err(AssertionError::InvalidLifetime));
+
+        let mut overlong_lifetime = payload;
+        overlong_lifetime[issued_at_offset + 8..issued_at_offset + 16]
+            .copy_from_slice(&1_700_000_061u64.to_be_bytes());
+        assert_eq!(TenantAssertionV1::decode(&overlong_lifetime), Err(AssertionError::InvalidLifetime));
+    }
+
+    #[test]
+    fn decoder_rejects_zero_oversized_and_nul_string_encodings() {
+        let payload = fixture().encode().unwrap();
+
+        let mut zero_length = payload.clone();
+        zero_length[10..12].copy_from_slice(&0u16.to_be_bytes());
+        assert_eq!(TenantAssertionV1::decode(&zero_length), Err(AssertionError::InvalidString("tenant_id")));
+
+        let mut oversized_length = payload.clone();
+        oversized_length[10..12].copy_from_slice(&129u16.to_be_bytes());
+        assert_eq!(TenantAssertionV1::decode(&oversized_length), Err(AssertionError::InvalidString("tenant_id")));
+
+        let mut nul_string = payload;
+        nul_string[12] = 0;
+        assert_eq!(TenantAssertionV1::decode(&nul_string), Err(AssertionError::InvalidString("tenant_id")));
+    }
+
+    #[test]
+    fn maximum_field_lengths_encode_and_decode_at_payload_limit() {
+        let value = TenantAssertionV1 {
+            tenant_id: "t".repeat(128),
+            subject_id: "s".repeat(256),
+            actor_type: 3,
+            issuer: "i".repeat(128),
+            audience: "a".repeat(128),
+            key_id: "k".repeat(64),
+            operation_scope: "o".repeat(128),
+            issued_at: 1_700_000_000,
+            expires_at: 1_700_000_060,
+            backend_pid: u32::MAX,
+            transaction_id: u64::MAX,
+            nonce: [0xa5; 32],
+            membership_version: u64::MAX,
+            decision_id: [0x5a; 16],
+        };
+        let payload = value.encode().unwrap();
+        assert_eq!(payload.len(), MAX_PAYLOAD_LEN);
+        assert_eq!(TenantAssertionV1::decode(&payload).unwrap(), value);
+        assert_eq!(
+            TenantAssertionV1::decode(&[payload.as_slice(), &[0]].concat()),
+            Err(AssertionError::PayloadTooLarge)
+        );
+    }
+
+    #[test]
+    fn decoder_rejects_every_proper_prefix_of_valid_payload() {
+        let payload = fixture().encode().unwrap();
+        for end in 0..payload.len() {
+            assert!(TenantAssertionV1::decode(&payload[..end]).is_err(), "accepted prefix ending at byte {end}");
+        }
+    }
+
 }
