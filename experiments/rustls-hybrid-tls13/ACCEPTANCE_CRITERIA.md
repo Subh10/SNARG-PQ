@@ -63,7 +63,7 @@ Production use requires separate completion of the OPEN application-security and
 
 ## Owner reference-architecture decision (2026-12-11)
 
-**Owner decision: PASS — reference architecture selected.** The owner agrees that opaque TLS pass-through is the AEGIS-PQ reference architecture: the client and destination service terminate one TLS 1.3 session, while intermediaries route the encrypted connection without TLS termination or access to application plaintext.
+**Owner decision: PASS — reference architecture selected.** The owner agrees that opaque TLS pass-through is the SNARG-PQ reference architecture: the client and destination service terminate one TLS 1.3 session, while intermediaries route the encrypted connection without TLS termination or access to application plaintext.
 
 **Production deployment compatibility: OPEN.** The actual gateway/ingress path and client TLS stacks have not been identified or tested. This criterion passes only after an integration test through the real deployment path proves that TLS terminates at the destination and the intermediary cannot access protected application plaintext. A TLS-terminating L7 gateway plus backend re-encryption is not equivalent and requires a separate architecture/trust-boundary decision.
 
