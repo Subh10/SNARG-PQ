@@ -4,7 +4,7 @@
 //! It does not authenticate principals, authorize tenant membership, or
 //! establish a production signing-key custody model.
 
-use aws_lc_rs::signature::{UnparsedPublicKey, ED25519};
+use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 
 pub const DOMAIN: &[u8; 29] = b"SNARG-PQ/TENANT-ASSERTION/v1\0";
 pub const MAX_PAYLOAD_LEN: usize = 939;
@@ -43,7 +43,12 @@ pub enum AssertionError {
     InvalidSignature,
 }
 
-fn put_string(out: &mut Vec<u8>, value: &str, field: &'static str, max: usize) -> Result<(), AssertionError> {
+fn put_string(
+    out: &mut Vec<u8>,
+    value: &str,
+    field: &'static str,
+    max: usize,
+) -> Result<(), AssertionError> {
     let bytes = value.as_bytes();
     if bytes.is_empty() || bytes.len() > max || bytes.contains(&0) {
         return Err(AssertionError::InvalidString(field));
@@ -144,9 +149,16 @@ mod tests {
             expires_at: 1_700_000_060,
             backend_pid: 4242,
             transaction_id: 987_654_321,
-            nonce: [0x00,0x11,0x22,0x33,0x44,0x55,0x66,0x77,0x88,0x99,0xaa,0xbb,0xcc,0xdd,0xee,0xff,0x00,0x11,0x22,0x33,0x44,0x55,0x66,0x77,0x88,0x99,0xaa,0xbb,0xcc,0xdd,0xee,0xff],
+            nonce: [
+                0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd,
+                0xee, 0xff, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb,
+                0xcc, 0xdd, 0xee, 0xff,
+            ],
             membership_version: 7,
-            decision_id: [0x10,0x21,0x32,0x43,0x54,0x65,0x76,0x87,0x98,0xa9,0xba,0xcb,0xdc,0xed,0xfe,0x0f],
+            decision_id: [
+                0x10, 0x21, 0x32, 0x43, 0x54, 0x65, 0x76, 0x87, 0x98, 0xa9, 0xba, 0xcb, 0xdc, 0xed,
+                0xfe, 0x0f,
+            ],
         }
     }
 
@@ -175,7 +187,10 @@ mod tests {
     fn rejects_empty_oversized_and_nul_containing_strings() {
         let mut value = fixture();
         value.tenant_id.clear();
-        assert_eq!(value.encode(), Err(AssertionError::InvalidString("tenant_id")));
+        assert_eq!(
+            value.encode(),
+            Err(AssertionError::InvalidString("tenant_id"))
+        );
         let mut value = fixture();
         value.tenant_id = "x".repeat(129);
         assert_eq!(value.encode(), Err(AssertionError::InvalidString("tenant_id")));
@@ -189,11 +204,20 @@ mod tests {
         let payload = hex::decode(PAYLOAD_HEX).unwrap();
         let public_key = hex::decode(PUBLIC_KEY_HEX).unwrap();
         let signature = hex::decode(SIGNATURE_HEX).unwrap();
-        assert_eq!(verify_detached(&payload[..9], &public_key, &signature), Err(AssertionError::Truncated));
-        assert_eq!(verify_detached(&vec![0; MAX_PAYLOAD_LEN + 1], &public_key, &signature), Err(AssertionError::PayloadTooLarge));
+        assert_eq!(
+            verify_detached(&payload[..9], &public_key, &signature),
+            Err(AssertionError::Truncated)
+        );
+        assert_eq!(
+            verify_detached(&vec![0; MAX_PAYLOAD_LEN + 1], &public_key, &signature),
+            Err(AssertionError::PayloadTooLarge)
+        );
         let mut changed = payload;
         changed[10] ^= 1;
-        assert_eq!(verify_detached(&changed, &public_key, &signature), Err(AssertionError::InvalidSignature));
+        assert_eq!(
+            verify_detached(&changed, &public_key, &signature),
+            Err(AssertionError::InvalidSignature)
+        );
     }
 
     #[test]
@@ -202,6 +226,9 @@ mod tests {
         payload.push(0);
         let public_key = hex::decode(PUBLIC_KEY_HEX).unwrap();
         let signature = hex::decode(SIGNATURE_HEX).unwrap();
-        assert_eq!(verify_detached(&payload, &public_key, &signature), Err(AssertionError::InvalidSignature));
+        assert_eq!(
+            verify_detached(&payload, &public_key, &signature),
+            Err(AssertionError::InvalidSignature)
+        );
     }
 }
