@@ -369,15 +369,6 @@ mod tests {
         );
     }
 
-    fn string_length_offset(payload: &[u8], mut offset: usize, field_index: usize) -> usize {
-        for _ in 0..field_index {
-            let len = u16::from_be_bytes([payload[offset], payload[offset + 1]]) as usize;
-            offset += 2 + len;
-            if _ == 1 { offset += 1; }
-        }
-        offset
-    }
-
     #[test]
     fn decoder_rejects_invalid_actor_type_and_lifetime_boundaries() {
         let payload = fixture().encode().unwrap();
