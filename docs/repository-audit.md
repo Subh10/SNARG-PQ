@@ -1,5 +1,7 @@
 # SNARG-PQ Repository Audit
 
+> **Historical snapshot:** This audit records the repository structure and implementation state under the former AEGIS-PQ repository identity. Historical crate paths, repository names, and scaffold assessments below are retained as evidence of that point in time; they are not current path or product-status guidance.
+
 **Audit snapshot:** 2026-12-04  
 **Repository:** `Subh10/Subh10-aegis-pq`  
 **Branch inspected:** `main`  
