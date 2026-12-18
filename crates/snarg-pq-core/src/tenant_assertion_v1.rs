@@ -374,28 +374,31 @@ mod tests {
         let payload = fixture().encode().unwrap();
         let mut invalid_actor = payload.clone();
         invalid_actor[34] = 0;
-        assert_eq!(TenantAssertionV1::decode(&invalid_actor), Err(AssertionError::InvalidActorType));
+        assert_eq!(
+            TenantAssertionV1::decode(&invalid_actor),
+            Err(AssertionError::InvalidActorType)
+        );
         invalid_actor[34] = 4;
         assert_eq!(TenantAssertionV1::decode(&invalid_actor), Err(AssertionError::InvalidActorType));
 
         // The fixed fields follow the six length-prefixed strings and actor byte.
-        let issued_at_offset = 10
-            + (2 + 12)
-            + (2 + 8)
-            + 1
-            + (2 + 22)
-            + (2 + 19)
-            + (2 + 10)
-            + (2 + 21);
+        let issued_at_offset =
+            10 + (2 + 12) + (2 + 8) + 1 + (2 + 22) + (2 + 19) + (2 + 10) + (2 + 21);
         let mut zero_lifetime = payload.clone();
         zero_lifetime[issued_at_offset + 8..issued_at_offset + 16]
             .copy_from_slice(&1_700_000_000u64.to_be_bytes());
-        assert_eq!(TenantAssertionV1::decode(&zero_lifetime), Err(AssertionError::InvalidLifetime));
+        assert_eq!(
+            TenantAssertionV1::decode(&zero_lifetime),
+            Err(AssertionError::InvalidLifetime)
+        );
 
         let mut overlong_lifetime = payload;
         overlong_lifetime[issued_at_offset + 8..issued_at_offset + 16]
             .copy_from_slice(&1_700_000_061u64.to_be_bytes());
-        assert_eq!(TenantAssertionV1::decode(&overlong_lifetime), Err(AssertionError::InvalidLifetime));
+        assert_eq!(
+            TenantAssertionV1::decode(&overlong_lifetime),
+            Err(AssertionError::InvalidLifetime)
+        );
     }
 
     #[test]
@@ -404,15 +407,24 @@ mod tests {
 
         let mut zero_length = payload.clone();
         zero_length[10..12].copy_from_slice(&0u16.to_be_bytes());
-        assert_eq!(TenantAssertionV1::decode(&zero_length), Err(AssertionError::InvalidString("tenant_id")));
+        assert_eq!(
+            TenantAssertionV1::decode(&zero_length),
+            Err(AssertionError::InvalidString("tenant_id"))
+        );
 
         let mut oversized_length = payload.clone();
         oversized_length[10..12].copy_from_slice(&129u16.to_be_bytes());
-        assert_eq!(TenantAssertionV1::decode(&oversized_length), Err(AssertionError::InvalidString("tenant_id")));
+        assert_eq!(
+            TenantAssertionV1::decode(&oversized_length),
+            Err(AssertionError::InvalidString("tenant_id"))
+        );
 
         let mut nul_string = payload;
         nul_string[12] = 0;
-        assert_eq!(TenantAssertionV1::decode(&nul_string), Err(AssertionError::InvalidString("tenant_id")));
+        assert_eq!(
+            TenantAssertionV1::decode(&nul_string),
+            Err(AssertionError::InvalidString("tenant_id"))
+        );
     }
 
     #[test]
@@ -446,7 +458,10 @@ mod tests {
     fn decoder_rejects_every_proper_prefix_of_valid_payload() {
         let payload = fixture().encode().unwrap();
         for end in 0..payload.len() {
-            assert!(TenantAssertionV1::decode(&payload[..end]).is_err(), "accepted prefix ending at byte {end}");
+            assert!(
+                TenantAssertionV1::decode(&payload[..end]).is_err(),
+                "accepted prefix ending at byte {end}"
+            );
         }
     }
 
