@@ -1,4 +1,4 @@
-//! Server-side tool-execution gate for the isolated AEGIS-PQ experiment.
+//! Server-side tool-execution gate for the isolated SNARG-PQ experiment.
 //!
 //! This wrapper derives tenant, principal, and environment only from an
 //! opaque actor created by the trusted authentication boundary. It performs
