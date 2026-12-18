@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write reproducibility metadata and hashes for an AEGIS-PQ fuzz campaign."""
+"""Write reproducibility metadata and hashes for an SNARG-PQ fuzz campaign."""
 
 from __future__ import annotations
 
