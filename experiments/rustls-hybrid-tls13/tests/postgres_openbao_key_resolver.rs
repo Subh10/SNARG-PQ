@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use aegis_pq_rustls_hybrid_tls13_harness::postgres_openbao_key_resolver::resolve_active_openbao_key;
+use snarg_pq_rustls_hybrid_tls13_harness::postgres_openbao_key_resolver::resolve_active_openbao_key;
 
 #[tokio::test]
 #[ignore = "requires the disposable PostgreSQL tenant-identity contract fixture"]
