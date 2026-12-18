@@ -206,7 +206,6 @@ pub(crate) async fn insert_evidence_record_in_transaction(
     Ok(())
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
