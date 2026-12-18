@@ -16,7 +16,7 @@ The trait is deliberately transport-neutral. It does not implement vendor API cl
 - Event and evidence records must pass their schema validators.
 - A batch contains 1–100 events and at most 200 evidence references.
 - Duplicate event IDs or evidence IDs within a batch are rejected.
-- Persistence uses the caller's current tenant transaction. The caller must commit only after successful ingestion and roll back on any error.
+- Persistence runs inside a savepoint nested within the caller's verified tenant transaction. A failed insert rolls back the entire batch savepoint while leaving the outer tenant transaction available; the caller must commit the outer transaction only after successful ingestion.
 - Database uniqueness, composite tenant foreign keys, forced RLS, and append-only guards remain independent backstops.
 - Source timestamps and connector metadata remain claims unless separately verified.
 
@@ -29,7 +29,7 @@ A future authenticated service adapter may expose a tenant-scoped endpoint such 
 3. Enforce connector-to-tenant installation and permission policy.
 4. Apply request byte limits, rate limits, replay/idempotency policy, and bounded concurrency.
 5. Normalize untrusted source records and stamp ingestion time using trusted service time.
-6. Open a `TenantSession`, call `ingest_batch`, then commit on success or roll back on failure.
+6. Open a `TenantSession`, call `ingest_batch`, then commit the outer tenant transaction only after success or roll it back on failure.
 
 Do not expose a tenant selector as proof of authorization. Do not trust a source-supplied ingestion timestamp.
 
