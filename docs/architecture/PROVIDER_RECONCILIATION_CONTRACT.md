@@ -4,7 +4,7 @@
 
 ## Purpose
 
-An expired worker lease after the durable `dispatching` transition is ambiguous. The provider may have accepted and completed the operation even when AEGIS-PQ did not persist the response. Such executions enter `UNKNOWN`; they must not return to the ordinary pending queue.
+An expired worker lease after the durable `dispatching` transition is ambiguous. The provider may have accepted and completed the operation even when SNARG-PQ did not persist the response. Such executions enter `UNKNOWN`; they must not return to the ordinary pending queue.
 
 This contract defines the evidence required before a worker may resolve an unknown operation or retry it. The executable decision model is `experiments/rustls-hybrid-tls13/src/provider_reconciliation.rs`.
 
@@ -39,7 +39,7 @@ Before an adapter can be enabled, it must publish and test:
 - Status lookup consistency guarantees, lookup identifiers, terminal-state semantics, and retention.
 - Authentication, destination identity, TLS trust, request/response integrity, and secret handling.
 - Rate limits, retry/backoff bounds, timeout behavior, and provider outage behavior.
-- Evidence mapping from provider response to AEGIS-PQ execution state.
+- Evidence mapping from provider response to SNARG-PQ execution state.
 - Concurrency tests for duplicate submissions and delayed responses.
 - Failure-injection tests covering crash before submit, after provider acceptance, after side effect, and before local result commit.
 
