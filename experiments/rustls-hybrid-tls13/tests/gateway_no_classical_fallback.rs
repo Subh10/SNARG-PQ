@@ -14,9 +14,12 @@ fn hybrid_provider() -> Arc<rustls::crypto::CryptoProvider> {
 
 #[test]
 fn classical_only_peer_is_rejected_without_hybrid_fallback_through_haproxy() {
-    let backend = env::var("AEGIS_HAPROXY_BACKEND_ADDR")
+    // Prefer the current SNARG-PQ names; retain the former names for older CI callers.
+    let backend = env::var("SNARG_HAPROXY_BACKEND_ADDR")
+        .or_else(|_| env::var("AEGIS_HAPROXY_BACKEND_ADDR"))
         .expect("CI must provide the HAProxy destination bind address");
-    let frontend = env::var("AEGIS_HAPROXY_FRONTEND_ADDR")
+    let frontend = env::var("SNARG_HAPROXY_FRONTEND_ADDR")
+        .or_else(|_| env::var("AEGIS_HAPROXY_FRONTEND_ADDR"))
         .expect("CI must provide the HAProxy frontend address");
     let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])
         .expect("generate test certificate");
