@@ -114,3 +114,7 @@ pub mod ml_kem_aead;
 /// Private backend compatibility tests for AES-256-GCM-SIV.
 #[cfg(feature = "ml-kem-aead")]
 mod aead_backend_probe;
+
+/// Proposed, feature-gated binary tenant assertion v1 encoder and verifier.
+#[cfg(feature = "tenant-assertion-v1")]
+pub mod tenant_assertion_v1;
