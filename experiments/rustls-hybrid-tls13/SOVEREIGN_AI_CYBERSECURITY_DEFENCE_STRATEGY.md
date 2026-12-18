@@ -6,7 +6,7 @@
 
 ## 1. Executive decision
 
-AEGIS-PQ should become a sovereign AI cybersecurity and enterprise-governance platform with two product pillars built on one independently governed security and execution foundation:
+SNARG-PQ should become a sovereign AI cybersecurity and enterprise-governance platform with two product pillars built on one independently governed security and execution foundation:
 
 1. **Enterprise Cybersecurity and IT Governance** — a Corma-inspired suite for SaaS discovery, identity and access governance, non-human/AI-agent governance, security posture, compliance evidence, and IT lifecycle automation.
 2. **Sovereign Security Operations and Defence** — a Torq-inspired AI SOC and cyber-defence suite for government, defence organisations, defence industrial bases, critical infrastructure, and regulated operators. Capabilities include alert triage, investigation, threat intelligence enrichment, case management, defensive orchestration, and controlled incident response.
@@ -104,9 +104,9 @@ Adopt **sovereign-first, model-independent, frontier-model-enabled** architectur
 
 Candidate specialist model tasks include alert classification, entity extraction, event clustering, malware-family or behaviour classification using authorised samples, log summarization, evidence retrieval, and structured report drafting. Every task needs a domain-specific evaluation set, calibrated abstention, and documented failure modes. Avoid treating generated conclusions as verified facts.
 
-## 5. Shared AEGIS-PQ trust and execution foundation
+## 5. Shared SNARG-PQ trust and execution foundation
 
-The AEGIS-PQ layer is the differentiating control plane:
+The SNARG-PQ layer is the differentiating control plane:
 
 1. **Identity:** distinct human, agent, service, model-provider, connector, and resource identities.
 2. **Authentication:** authenticated workload identity, short-lived credentials, governed trust roots, and explicit destination identity.
@@ -241,7 +241,7 @@ This strategy does not claim:
 - Production readiness, certification, accreditation, or eligibility for any military contract.
 - Classified-system authorization or suitability for classified data.
 - Feature parity with Corma, Torq, or any other vendor.
-- That AEGIS-PQ currently detects threats or autonomously responds in production.
+- That SNARG-PQ currently detects threats or autonomously responds in production.
 - That current PQC experiments constitute a certified or production-approved cryptographic product.
 - That a self-hosted model is automatically secure, sovereign, accurate, or lawful.
 
@@ -256,7 +256,7 @@ Still open:
 
 ## 11. Strategic positioning
 
-**AEGIS-PQ: Sovereign AI Cybersecurity and Enterprise Governance.**
+**SNARG-PQ: Sovereign AI Cybersecurity and Enterprise Governance.**
 
 A model-independent platform that helps organisations understand their digital estate, govern human and AI identities, investigate security events, and coordinate authorised defensive actions—on customer-controlled infrastructure and under independently enforced security authority.
 
