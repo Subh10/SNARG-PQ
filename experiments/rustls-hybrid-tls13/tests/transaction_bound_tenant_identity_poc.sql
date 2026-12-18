@@ -142,7 +142,7 @@ BEGIN
     IF (v_claims->>'issued_at')::bigint > v_now + 30
        OR (v_claims->>'expires_at')::bigint < v_now
        OR (v_claims->>'expires_at')::bigint <= (v_claims->>'issued_at')::bigint
-       OR (v_claims->>'expires_at')::bigint - (v_claims->>'issued_at')::bigint > 120 THEN
+       OR (v_claims->>'expires_at')::bigint - (v_claims->>'issued_at')::bigint > 60 THEN
         RETURN false;
     END IF;
 
