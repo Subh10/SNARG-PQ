@@ -150,3 +150,72 @@ mod tests {
         assert_eq!(severity_label(SecuritySeverity::Critical), "critical");
     }
 }
+
+
+/// Insert an event through the savepoint owned by a batch ingestion operation.
+pub(crate) async fn insert_security_event_in_transaction(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    tenant_id: &str,
+    event: &SecurityEvent,
+) -> Result<(), SecurityStoreError> {
+    event.validate().map_err(|_| SecurityStoreError::InvalidContract)?;
+    if event.tenant_id != tenant_id {
+        return Err(SecurityStoreError::TenantMismatch);
+    }
+    sqlx::query(
+        "INSERT INTO aegis_control_plane.security_events
+            (tenant_id, event_id, schema_version, source, source_event_id,
+             event_type, severity, observed_at, ingested_at, source_version, attributes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7,
+                 to_timestamp($8::double precision / 1000.0),
+                 to_timestamp($9::double precision / 1000.0), $10, $11)",
+    )
+    .bind(tenant_id)
+    .bind(&event.event_id)
+    .bind(i16::try_from(event.schema_version).map_err(|_| SecurityStoreError::InvalidContract)?)
+    .bind(&event.source)
+    .bind(&event.source_event_id)
+    .bind(&event.event_type)
+    .bind(severity_label(event.severity))
+    .bind(event.observed_at_unix_ms)
+    .bind(event.ingested_at_unix_ms)
+    .bind(&event.source_version)
+    .bind(&event.attributes)
+    .execute(&mut **transaction)
+    .await
+    .map_err(|_| SecurityStoreError::Database)?;
+    Ok(())
+}
+
+/// Insert evidence through the same savepoint as its event batch.
+pub(crate) async fn insert_evidence_record_in_transaction(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    tenant_id: &str,
+    evidence: &EvidenceRecord,
+) -> Result<(), SecurityStoreError> {
+    evidence.validate().map_err(|_| SecurityStoreError::InvalidContract)?;
+    if evidence.tenant_id != tenant_id {
+        return Err(SecurityStoreError::TenantMismatch);
+    }
+    sqlx::query(
+        "INSERT INTO aegis_control_plane.security_evidence
+            (tenant_id, evidence_id, schema_version, event_id, source,
+             source_record_id, sha256, media_type, captured_at, collector_version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+                 to_timestamp($9::double precision / 1000.0), $10)",
+    )
+    .bind(tenant_id)
+    .bind(&evidence.evidence_id)
+    .bind(i16::try_from(evidence.schema_version).map_err(|_| SecurityStoreError::InvalidContract)?)
+    .bind(&evidence.event_id)
+    .bind(&evidence.source)
+    .bind(&evidence.source_record_id)
+    .bind(&evidence.sha256)
+    .bind(&evidence.media_type)
+    .bind(evidence.captured_at_unix_ms)
+    .bind(&evidence.collector_version)
+    .execute(&mut **transaction)
+    .await
+    .map_err(|_| SecurityStoreError::Database)?;
+    Ok(())
+}
