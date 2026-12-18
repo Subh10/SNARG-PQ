@@ -1,8 +1,8 @@
-# AEGIS-PQ Integrate Fuzzing: Independent Review Brief
+# SNARG-PQ Integrate Fuzzing: Independent Review Brief
 
 ## Review request
 
-Please independently review the bounded fuzzing harnesses and GitHub Actions automation for the experimental, opt-in AEGIS-PQ Integrate primitive APIs. The requested review is limited to fuzz harness quality, test coverage, workflow safety, reproducibility, and interpretation of results.
+Please independently review the bounded fuzzing harnesses and GitHub Actions automation for the experimental, opt-in SNARG-PQ Integrate primitive APIs. The requested review is limited to fuzz harness quality, test coverage, workflow safety, reproducibility, and interpretation of results.
 
 This is a request for critical findings, not an assertion that the work has been reviewed, approved, audited, or found secure.
 
