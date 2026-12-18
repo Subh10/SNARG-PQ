@@ -29,7 +29,7 @@ jobs:
           from pathlib import Path
           report = json.loads(Path(sys.argv[1]).read_text())
           assert report["schema_version"] == 1
-          assert report["scanner"] == "aegis-pq-rust-inventory"
+          assert report["scanner"] == "snarg-pq-rust-inventory"
           assert isinstance(report["findings"], list)
           print("Marketplace action report validated")
           PY
