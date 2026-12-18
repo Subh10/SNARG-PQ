@@ -1,6 +1,6 @@
 //! Isolated TLS 1.3 hybrid-key-exchange integration smoke test.
 //!
-//! This experiment is not part of the AEGIS-PQ workspace and is not production
+//! This experiment is not part of the SNARG-PQ workspace and is not production
 //! TLS support. It tests one Rustls/AWS-LC client-server handshake through a
 //! byte-forwarding TCP proxy. The proxy does not terminate TLS.
 
@@ -291,7 +291,7 @@ mod tests {
         let openssl = env::var("OPENSSL_BIN").unwrap_or_else(|_| "openssl".to_owned());
         let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).expect("generate test certificate");
         let certificate: CertificateDer<'static> = certified.cert.der().clone();
-        let stem = format!("aegis-pq-openssl-interop-{}", std::process::id());
+        let stem = format!("snarg-pq-openssl-interop-{}", std::process::id());
         let cert_path = env::temp_dir().join(format!("{stem}.pem"));
         let key_path = env::temp_dir().join(format!("{stem}-key.pem"));
         fs::write(&cert_path, certified.cert.pem()).expect("write test certificate PEM");
