@@ -233,6 +233,19 @@ fn validate_connector_batch(
     {
         return Err(IngestionError::ConnectorSourceMismatch);
     }
+
+    // Evidence in this ingestion unit must describe the exact source record
+    // represented by an event in the same batch, not an unrelated event.
+    for item in &batch.evidence {
+        let event = batch
+            .events
+            .iter()
+            .find(|event| event.event_id == item.event_id)
+            .ok_or(IngestionError::ConnectorSourceMismatch)?;
+        if item.source != event.source || item.source_record_id != event.source_event_id {
+            return Err(IngestionError::ConnectorSourceMismatch);
+        }
+    }
     Ok(())
 }
 
@@ -579,6 +592,34 @@ mod tests {
         };
         assert_eq!(
             validate_connector_batch(&connector, &batch),
+            Err(IngestionError::ConnectorSourceMismatch)
+        );
+    }
+
+    #[test]
+    fn rejects_evidence_not_bound_to_its_batch_event_source_record() {
+        let mut item = evidence("evidence-1");
+        item.source_record_id = "different-source-record".into();
+        let batch = IngestionBatch {
+            events: vec![event("event-1")],
+            evidence: vec![item],
+        };
+        assert_eq!(
+            validate_connector_batch(&test_connector(false).descriptor, &batch),
+            Err(IngestionError::ConnectorSourceMismatch)
+        );
+    }
+
+    #[test]
+    fn rejects_evidence_referencing_event_outside_batch() {
+        let mut item = evidence("evidence-1");
+        item.event_id = "event-not-in-batch".into();
+        let batch = IngestionBatch {
+            events: vec![event("event-1")],
+            evidence: vec![item],
+        };
+        assert_eq!(
+            validate_connector_batch(&test_connector(false).descriptor, &batch),
             Err(IngestionError::ConnectorSourceMismatch)
         );
     }
