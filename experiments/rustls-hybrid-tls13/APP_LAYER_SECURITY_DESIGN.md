@@ -336,7 +336,7 @@ Do not implement or enable consequential production operations until the owner h
 
 ## 11.6 Owner confirmation: reference architecture (2026-12-11)
 
-The project owner agrees that **opaque TLS pass-through is the AEGIS-PQ reference architecture**. This is an explicit reference-architecture decision, not confirmation of the actual production gateway's capabilities.
+The project owner agrees that **opaque TLS pass-through is the SNARG-PQ reference architecture**. This is an explicit reference-architecture decision, not confirmation of the actual production gateway's capabilities.
 
 For the reference profile, the client and destination application service terminate one end-to-end TLS 1.3 session; intervening gateways route the encrypted connection without terminating it or seeing application plaintext. RFC 10024 X25519MLKEM768 remains the hybrid key-exchange profile to evaluate and assert in the pinned endpoint harness. A TLS-terminating L7 gateway plus backend re-encryption is a different trust model and is not equivalent to end-to-end client-to-destination confidentiality.
 
