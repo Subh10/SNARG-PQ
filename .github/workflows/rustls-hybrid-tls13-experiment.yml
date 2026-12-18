@@ -85,23 +85,30 @@ jobs:
           OPENSSL_BIN: ${{ runner.temp }}/openssl-install/bin/openssl
           SNARG_HAPROXY_BACKEND_ADDR: 127.0.0.1:18443
           SNARG_HAPROXY_FRONTEND_ADDR: 127.0.0.1:19443
+          AEGIS_HAPROXY_BACKEND_ADDR: 127.0.0.1:18443
+          AEGIS_HAPROXY_FRONTEND_ADDR: 127.0.0.1:19443
         run: cargo test --verbose tests::tls13_hybrid_handshake_succeeds_through_configured_passthrough_gateway -- --exact --nocapture
       - name: Verify classical-only peer cannot downgrade through HAProxy
         working-directory: experiments/rustls-hybrid-tls13
         env:
           SNARG_HAPROXY_BACKEND_ADDR: 127.0.0.1:18443
           SNARG_HAPROXY_FRONTEND_ADDR: 127.0.0.1:19443
+          AEGIS_HAPROXY_BACKEND_ADDR: 127.0.0.1:18443
+          AEGIS_HAPROXY_FRONTEND_ADDR: 127.0.0.1:19443
         run: cargo test --test gateway_no_classical_fallback -- --nocapture
       - name: Verify wrong destination SAN is rejected through HAProxy
         working-directory: experiments/rustls-hybrid-tls13
         env:
           SNARG_HAPROXY_BACKEND_ADDR: 127.0.0.1:18443
           SNARG_HAPROXY_FRONTEND_ADDR: 127.0.0.1:19443
+          AEGIS_HAPROXY_BACKEND_ADDR: 127.0.0.1:18443
+          AEGIS_HAPROXY_FRONTEND_ADDR: 127.0.0.1:19443
         run: cargo test --test gateway_negative -- --nocapture
       - name: Verify unavailable HAProxy backend fails closed
         working-directory: experiments/rustls-hybrid-tls13
         env:
           SNARG_HAPROXY_FRONTEND_ADDR: 127.0.0.1:19443
+          AEGIS_HAPROXY_FRONTEND_ADDR: 127.0.0.1:19443
         run: cargo test --test gateway_unavailable_backend -- --nocapture
       - name: Capture HAProxy logs
         if: always()
