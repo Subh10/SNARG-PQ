@@ -3,6 +3,8 @@
 **Status:** approved architectural direction for the first deployment profile; implementation and provider validation remain pending.
 **Scope:** initial shared-pool PostgreSQL SaaS profile for SNARG-PQ. This decision does not authorize production deployment or migration conversion.
 
+**Canonical schema decision:** `AUTHORITY_SCHEMA_RECONCILIATION_DECISION.md` is authoritative for the logical identifier and schema mapping. The canonical namespace is `snarg_control`; tenant keys remain opaque bounded text and internal principal/membership/role/permission identifiers remain opaque keys (the prototype currently uses identity-generated bigint values). Do not infer UUIDs from the earlier conceptual schema draft or promote `aegis_authority` migration 0015.
+
 ## Decision
 
 The first deployment profile will use:
@@ -23,6 +25,8 @@ The initial logical model must represent:
 - **Membership:** principal-to-tenant relationship with active/suspended/revoked state and lifecycle timestamps.
 - **Role and permission catalogue:** SNARG-PQ-owned stable resource/action keys, versioned with product releases; assignments are scoped to a tenant and principal or workload.
 - **Authorization decision:** requested tenant, operation, actor class, policy/catalogue version, decision outcome, and correlation/audit identifier.
+
+The verified actor class (`human`, `service`, or `worker`) must match the immutable class stored for the resolved authority principal. The bridge must fail closed on mismatch; it must not drop actor class between assertion verification and authority evaluation. Each decision must be durably recorded or correlated with an append-only audit event and include a server-generated decision ID, current policy/catalogue version, exact operation, tenant, and outcome. Current authority state is checked online in the protected transaction; version/epoch fields are additional stale-decision defenses, not substitutes for that check.
 
 A principal may belong to multiple tenants. Authorization is evaluated for the exact tenant and operation on every assertion issuance. Unknown or inactive tenants, suspended principals, missing/revoked membership, unknown permissions, and insufficient scope deny by default. No positive authorization cache is enabled in the initial profile.
 
@@ -60,7 +64,7 @@ Do not silently select a cloud-specific IdP, KMS, or PostgreSQL extension by imp
 
 ## Implementation sequence and release gates
 
-1. Specify and review the `snarg_control` schema, role/permission catalogue, provisioning lifecycle, operator bootstrap, and audit model.
+1. Implement and review the canonical `snarg_control` logical model from `AUTHORITY_SCHEMA_RECONCILIATION_DECISION.md`, including actor-class binding, lifecycle, tenant-aware assignments, decision/audit records, and transactional authorization versions.
 2. Implement migrations and catalog-level privilege tests for the authority schema using dedicated NOLOGIN/NOSUPERUSER/NOBYPASSRLS owners.
 3. Implement OIDC and workload-identity authentication adapters with negative credential tests.
 4. Implement membership and operation authorization with denial tests for cross-tenant, suspended, revoked, inactive, and insufficient-scope cases.
