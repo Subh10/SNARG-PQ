@@ -108,4 +108,101 @@ REVOKE ALL ON FUNCTION snarg_control.authorize_current_operation(text, text)
 GRANT EXECUTE ON FUNCTION snarg_control.authorize_current_operation(text, text)
     TO snarg_broker_runtime;
 
+
+-- Atomic, actor-attributed membership provisioning. The externally assumed
+-- runtime supplies only the target principal and an administrative reason;
+-- actor and tenant are always derived from the verifier-owned transaction
+-- binding (backend PID + top-level transaction ID).
+CREATE FUNCTION snarg_control.provision_tenant_membership(
+    p_target_issuer text,
+    p_target_subject text,
+    p_reason_code text
+)
+RETURNS bigint
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, snarg_control, snarg_identity
+AS $provision$
+DECLARE
+    v_actor_issuer text;
+    v_actor_subject text;
+    v_actor_type text;
+    v_tenant_id text;
+    v_target_principal_id bigint;
+    v_membership_id bigint;
+    v_transaction_id text := pg_current_xact_id()::text;
+    v_correlation_id text := pg_backend_pid()::text || ':' || pg_current_xact_id()::text;
+BEGIN
+    IF p_target_issuer IS NULL OR length(p_target_issuer) NOT BETWEEN 1 AND 512
+       OR p_target_subject IS NULL OR length(p_target_subject) NOT BETWEEN 1 AND 512
+       OR p_reason_code IS NULL OR length(p_reason_code) NOT BETWEEN 1 AND 128 THEN
+        RAISE EXCEPTION 'invalid membership provisioning request'
+            USING ERRCODE = '22023';
+    END IF;
+
+    SELECT b.issuer, b.subject_id, b.actor_type, b.tenant_id
+      INTO v_actor_issuer, v_actor_subject, v_actor_type, v_tenant_id
+      FROM snarg_identity.bindings AS b
+     WHERE b.backend_pid = pg_backend_pid()
+       AND b.transaction_id = v_transaction_id;
+
+    IF NOT FOUND OR v_actor_type <> 'human' THEN
+        RAISE EXCEPTION 'verified human administrator context required'
+            USING ERRCODE = '42501';
+    END IF;
+
+    SELECT p.principal_id
+      INTO v_target_principal_id
+      FROM snarg_control.principals AS p
+     WHERE p.issuer = p_target_issuer
+       AND p.subject = p_target_subject
+       AND p.status = 'active';
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'target principal is not active or does not exist'
+            USING ERRCODE = '22023';
+    END IF;
+
+    IF NOT snarg_control.authorize_operation(
+        v_actor_issuer, v_actor_subject, v_actor_type, v_tenant_id,
+        'tenant.memberships', 'provision'
+    ) THEN
+        RAISE EXCEPTION 'actor is not authorized to provision tenant memberships'
+            USING ERRCODE = '42501';
+    END IF;
+
+    INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
+    VALUES (v_tenant_id, v_target_principal_id, 'active')
+    RETURNING membership_id INTO v_membership_id;
+
+    -- This append is part of the same statement transaction. Any audit
+    -- constraint, trigger, or storage failure aborts the membership insert.
+    INSERT INTO snarg_control.authority_audit (
+        tenant_id, actor_issuer, actor_subject, event_type, target_type,
+        target_id, decision, reason_code, correlation_id, details
+    ) VALUES (
+        v_tenant_id, v_actor_issuer, v_actor_subject,
+        'tenant.membership.provisioned', 'membership',
+        v_membership_id::text, 'change', p_reason_code, v_correlation_id,
+        jsonb_build_object(
+            'target_issuer', p_target_issuer,
+            'target_subject', p_target_subject,
+            'actor_type', v_actor_type,
+            'transaction_id', v_transaction_id
+        )
+    );
+
+    RETURN v_membership_id;
+END
+$provision$;
+
+ALTER FUNCTION snarg_control.provision_tenant_membership(text, text, text)
+    OWNER TO snarg_membership_provisioner_owner;
+REVOKE ALL ON FUNCTION snarg_control.provision_tenant_membership(text, text, text)
+    FROM PUBLIC, snarg_broker_runtime;
+GRANT USAGE ON SCHEMA snarg_control TO snarg_provisioning_runtime;
+GRANT EXECUTE ON FUNCTION snarg_control.provision_tenant_membership(text, text, text)
+    TO snarg_provisioning_runtime;
+
 COMMIT;
