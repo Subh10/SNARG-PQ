@@ -236,18 +236,29 @@ $audit_rollback_check$;
 -- binding, creates no default roles, and writes a correlated audit event.
 SET LOCAL ROLE snarg_provisioning_runtime;
 DO $successful_provision$
+BEGIN
+    PERFORM snarg_control.provision_tenant_membership(
+        'https://bridge-issuer.example', 'provision-target-1', 'approved_test'
+    );
+END
+$successful_provision$;
+RESET ROLE;
+
+-- Inspect results as the privileged contract-test role; the provisioning
+-- runtime itself deliberately has no direct authority-table read privileges.
+DO $successful_provision_check$
 DECLARE
     v_membership_id bigint;
 BEGIN
-    v_membership_id := snarg_control.provision_tenant_membership(
-        'https://bridge-issuer.example', 'provision-target-1', 'approved_test'
-    );
-    IF NOT EXISTS (
-        SELECT 1 FROM snarg_control.memberships
-         WHERE membership_id = v_membership_id
-           AND tenant_id = 'bridge-tenant-a'
-           AND status = 'active'
-    ) THEN
+    SELECT m.membership_id INTO v_membership_id
+      FROM snarg_control.memberships AS m
+      JOIN snarg_control.principals AS p USING (principal_id)
+     WHERE m.tenant_id = 'bridge-tenant-a'
+       AND p.issuer = 'https://bridge-issuer.example'
+       AND p.subject = 'provision-target-1'
+       AND m.status = 'active';
+
+    IF v_membership_id IS NULL THEN
         RAISE EXCEPTION 'provisioned membership episode was not created';
     END IF;
     IF EXISTS (
@@ -272,8 +283,7 @@ BEGIN
         RAISE EXCEPTION 'actor-attributed provisioning audit event missing';
     END IF;
 END
-$successful_provision$;
-RESET ROLE;
+$successful_provision_check$;
 
 -- A verified human without the exact provisioning capability is denied.
 DELETE FROM snarg_control.membership_roles
