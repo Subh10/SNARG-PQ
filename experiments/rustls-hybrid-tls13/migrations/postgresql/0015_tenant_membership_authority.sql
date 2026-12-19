@@ -15,7 +15,7 @@ END;
 $role$;
 
 ALTER ROLE snarg_authority_owner NOLOGIN NOSUPERUSER NOBYPASSRLS;
-GRANT USAGE ON SCHEMA aegis_authority TO snarg_authority_owner;
+GRANT USAGE, CREATE ON SCHEMA aegis_authority TO snarg_authority_owner;
 
 CREATE TABLE aegis_authority.authority_tenants (
   tenant_id uuid PRIMARY KEY,
@@ -285,6 +285,8 @@ ALTER FUNCTION aegis_authority.enforce_authority_lifecycle() OWNER TO snarg_auth
 ALTER FUNCTION aegis_authority.reject_principal_identity_change() OWNER TO snarg_authority_owner;
 ALTER FUNCTION aegis_authority.bump_membership_authority_epoch() OWNER TO snarg_authority_owner;
 ALTER FUNCTION aegis_authority.reject_authority_audit_mutation() OWNER TO snarg_authority_owner;
+
+REVOKE CREATE ON SCHEMA aegis_authority FROM snarg_authority_owner;
 
 REVOKE ALL ON TABLE
   aegis_authority.authority_tenants,
