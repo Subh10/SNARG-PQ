@@ -195,7 +195,7 @@ BEGIN
 END;
 $fn$;
 CREATE TRIGGER authority_principal_identity_immutable
-BEFORE UPDATE OF identity_kind, issuer, subject ON aegis_authority.authority_principals
+BEFORE UPDATE OF principal_id, identity_kind, issuer, subject ON aegis_authority.authority_principals
 FOR EACH ROW EXECUTE FUNCTION aegis_authority.reject_principal_identity_change();
 
 CREATE FUNCTION aegis_authority.reject_authority_relationship_rekey()
