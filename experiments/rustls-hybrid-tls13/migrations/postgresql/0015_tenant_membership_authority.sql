@@ -151,6 +151,10 @@ BEGIN
       NEW.updated_at := clock_timestamp();
     END IF;
   ELSIF TG_TABLE_NAME = 'authority_principals' THEN
+    IF NEW.status IS DISTINCT FROM OLD.status THEN
+      NEW.version := OLD.version + 1;
+      NEW.updated_at := clock_timestamp();
+    END IF;
     IF OLD.status = 'disabled' AND NEW.status <> 'disabled' THEN RAISE EXCEPTION 'disabled principal is terminal'; END IF;
     IF OLD.status = 'active' AND NEW.status NOT IN ('active','suspended','disabled') THEN RAISE EXCEPTION 'invalid principal transition'; END IF;
     IF OLD.status = 'suspended' AND NEW.status NOT IN ('suspended','active','disabled') THEN RAISE EXCEPTION 'invalid principal transition'; END IF;
