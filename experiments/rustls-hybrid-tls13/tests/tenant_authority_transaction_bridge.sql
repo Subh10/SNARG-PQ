@@ -15,20 +15,75 @@ CREATE FUNCTION snarg_control.authorize_current_operation(
     p_action_key text
 )
 RETURNS boolean
-LANGUAGE sql
+LANGUAGE plpgsql
 VOLATILE
 SECURITY DEFINER
 SET search_path = pg_catalog, snarg_control, snarg_identity
 AS $function$
-    SELECT COALESCE((
-        SELECT snarg_control.authorize_operation(
-            b.issuer, b.subject_id, b.actor_type, b.tenant_id,
-            p_resource_key, p_action_key
-        )
-        FROM snarg_identity.bindings AS b
-        WHERE b.backend_pid = pg_backend_pid()
-          AND b.transaction_id = pg_current_xact_id()::text
-    ), false);
+DECLARE
+    v_issuer text;
+    v_subject text;
+    v_actor_type text;
+    v_tenant_id text;
+    v_principal_id bigint;
+    v_membership_id bigint;
+    v_allowed boolean := false;
+    v_authorization_epoch bigint;
+    v_catalogue_version bigint;
+    v_transaction_id text := pg_current_xact_id()::text;
+    v_correlation_id text := pg_backend_pid()::text || ':' || pg_current_xact_id()::text;
+BEGIN
+    SELECT b.issuer, b.subject_id, b.actor_type, b.tenant_id
+      INTO v_issuer, v_subject, v_actor_type, v_tenant_id
+      FROM snarg_identity.bindings AS b
+     WHERE b.backend_pid = pg_backend_pid()
+       AND b.transaction_id = v_transaction_id;
+
+    IF NOT FOUND THEN
+        RETURN false;
+    END IF;
+
+    SELECT p.principal_id
+      INTO v_principal_id
+      FROM snarg_control.principals AS p
+     WHERE p.issuer = v_issuer AND p.subject = v_subject;
+
+    SELECT m.membership_id
+      INTO v_membership_id
+      FROM snarg_control.memberships AS m
+      JOIN snarg_control.principals AS p ON p.principal_id = m.principal_id
+     WHERE m.tenant_id = v_tenant_id
+       AND p.issuer = v_issuer AND p.subject = v_subject;
+
+    SELECT s.authorization_epoch, c.catalogue_version
+      INTO v_authorization_epoch, v_catalogue_version
+      FROM snarg_control.tenant_authority_state AS s
+      CROSS JOIN snarg_control.catalogue_state AS c
+     WHERE s.tenant_id = v_tenant_id AND c.singleton;
+
+    IF NOT FOUND THEN
+        RETURN false;
+    END IF;
+
+    v_allowed := snarg_control.authorize_operation(
+        v_issuer, v_subject, v_actor_type, v_tenant_id,
+        p_resource_key, p_action_key
+    );
+
+    INSERT INTO snarg_control.authorization_decisions (
+        tenant_id, principal_id, membership_id, actor_type,
+        resource_key, action_key, allowed, reason_code,
+        authorization_epoch, catalogue_version, correlation_id, transaction_id
+    ) VALUES (
+        v_tenant_id, v_principal_id, v_membership_id, v_actor_type,
+        p_resource_key, p_action_key, v_allowed,
+        CASE WHEN v_allowed THEN 'allowed' ELSE 'not_authorized' END,
+        v_authorization_epoch, v_catalogue_version,
+        v_correlation_id, v_transaction_id
+    );
+
+    RETURN v_allowed;
+END
 $function$;
 
 ALTER FUNCTION snarg_control.authorize_current_operation(text, text)
