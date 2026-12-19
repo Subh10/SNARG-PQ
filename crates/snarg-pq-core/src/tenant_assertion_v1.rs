@@ -337,6 +337,32 @@ mod tests {
     }
 
     #[test]
+    fn decoder_rejects_invalid_magic_version_and_algorithm() {
+        let payload = fixture().encode().unwrap();
+
+        let mut invalid_magic = payload.clone();
+        invalid_magic[0] ^= 1;
+        assert_eq!(
+            TenantAssertionV1::decode(&invalid_magic),
+            Err(AssertionError::InvalidMagic)
+        );
+
+        let mut unsupported_version = payload.clone();
+        unsupported_version[8] = 2;
+        assert_eq!(
+            TenantAssertionV1::decode(&unsupported_version),
+            Err(AssertionError::UnsupportedVersionOrAlgorithm)
+        );
+
+        let mut unsupported_algorithm = payload;
+        unsupported_algorithm[9] = 2;
+        assert_eq!(
+            TenantAssertionV1::decode(&unsupported_algorithm),
+            Err(AssertionError::UnsupportedVersionOrAlgorithm)
+        );
+    }
+
+    #[test]
     fn parser_rejects_truncation_trailing_bytes_and_invalid_utf8() {
         let payload = hex::decode(PAYLOAD_HEX).unwrap();
         assert_eq!(
