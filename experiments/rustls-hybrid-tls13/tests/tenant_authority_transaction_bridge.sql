@@ -10,6 +10,12 @@ BEGIN;
 GRANT USAGE ON SCHEMA snarg_identity TO snarg_identity_verifier_owner;
 GRANT SELECT ON snarg_identity.bindings TO snarg_identity_verifier_owner;
 
+-- PostgreSQL requires UPDATE privilege on a row-locked relation for SELECT
+-- ... FOR SHARE. Grant it only on the non-authoritative timestamp columns;
+-- the verifier owner cannot rewrite tenant epochs or catalogue versions.
+GRANT UPDATE (updated_at) ON snarg_control.tenant_authority_state,
+    snarg_control.catalogue_state TO snarg_identity_verifier_owner;
+
 CREATE FUNCTION snarg_control.authorize_current_operation(
     p_resource_key text,
     p_action_key text
