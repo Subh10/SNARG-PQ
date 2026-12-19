@@ -45,7 +45,8 @@ def provision(signing_key):
                    VALUES ('ci-broker','ci-user-tenant-a','human','active'),
                           ('ci-broker','ci-target-tenant-a','human','active'),
                           ('ci-broker','ci-unprivileged-tenant-a','human','active'),
-                          ('ci-broker','ci-race-target-tenant-a','human','active')"""
+                          ('ci-broker','ci-race-target-tenant-a','human','active'),
+                          ('ci-broker','ci-pool-target-tenant-a','human','active')"""
             )
             cur.execute(
                 """INSERT INTO snarg_control.memberships(tenant_id,principal_id,status)
@@ -61,6 +62,12 @@ def provision(signing_key):
                    SELECT 'tenant-b',principal_id,'active'
                      FROM snarg_control.principals
                     WHERE issuer='ci-broker' AND subject='ci-race-target-tenant-a'"""
+            )
+            cur.execute(
+                """INSERT INTO snarg_control.memberships(tenant_id,principal_id,status)
+                   SELECT 'tenant-b',principal_id,'active'
+                     FROM snarg_control.principals
+                    WHERE issuer='ci-broker' AND subject='ci-pool-target-tenant-a'"""
             )
             cur.execute(
                 """INSERT INTO snarg_control.roles(role_key,status,catalog_version)
@@ -513,7 +520,37 @@ def main():
     assert pooled_cur.fetchone()[0] == pinned_pid, "PgBouncer changed backend during verification"
     pooled_cur.execute("SELECT tenant_id, record_id FROM snarg_identity.tenant_records")
     assert pooled_cur.fetchall() == [("tenant-a", "a-1")], "PgBouncer tenant-A isolation failed"
+
+    # Exercise the privileged authority bridge through transaction pooling.
+    # The target has an independent tenant-B membership; tenant-A provisioning
+    # must create only a tenant-A episode and preserve the tenant-B episode.
+    pooled_cur.execute("SET LOCAL ROLE snarg_provisioning_runtime")
+    pooled_cur.execute(
+        "SELECT snarg_control.provision_tenant_membership(%s,%s,%s)",
+        ("ci-broker", "ci-pool-target-tenant-a", "pgbouncer_cross_tenant_test"),
+    )
+    pooled_membership_id = pooled_cur.fetchone()[0]
+    pooled_cur.execute("RESET ROLE")
+    pooled_cur.execute("SELECT pg_backend_pid()")
+    assert pooled_cur.fetchone()[0] == pinned_pid, "PgBouncer changed backend during pooled provisioning"
     pooled.commit()
+
+    with psycopg2.connect(**ADMIN) as verify_conn:
+        with verify_conn.cursor() as verify_cur:
+            verify_cur.execute(
+                """SELECT tenant_id, status, membership_id
+                     FROM snarg_control.memberships
+                    WHERE principal_id = (
+                        SELECT principal_id FROM snarg_control.principals
+                         WHERE issuer='ci-broker' AND subject='ci-pool-target-tenant-a'
+                    )
+                    ORDER BY tenant_id"""
+            )
+            pooled_memberships = verify_cur.fetchall()
+            assert pooled_memberships == [
+                ("tenant-a", "active", pooled_membership_id),
+                ("tenant-b", "active", pooled_memberships[1][2] if len(pooled_memberships) > 1 else None),
+            ], f"PgBouncer provisioning crossed tenant boundary: {pooled_memberships!r}"
 
     # After COMMIT, the logical client may receive any backend. Its next
     # transaction must have no inherited tenant binding until a fresh proof.
