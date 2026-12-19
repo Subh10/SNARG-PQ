@@ -1,6 +1,6 @@
 # PostgreSQL agent-authority migration (experimental)
 
-The PostgreSQL reference schema is an experimental DDL artifact, not yet connected to a production application service. The `postgresql-contract` job in `.github/workflows/ci.yml` runs `postgresql_migration_smoke.sh`, which applies migrations `0001`–`0007` and `0011`–`0014` in order to a disposable PostgreSQL 16 database. The job separately applies migrations `0008`–`0010` and runs their verifier-profile allocation, model-policy registry, and certificate-identity immutability contracts. This CI coverage is not a production deployment.
+The PostgreSQL reference schema is an experimental DDL artifact, not yet connected to a production application service. The `postgresql-contract` job in `.github/workflows/ci.yml` runs `postgresql_migration_smoke.sh`, which applies migrations `0001`–`0007` and `0011`–`0015` in order to a disposable PostgreSQL 16 database. The job separately applies migrations `0008`–`0010` and runs their verifier-profile allocation, model-policy registry, and certificate-identity immutability contracts. This CI coverage is not a production deployment.
 
 ## Baseline
 
@@ -27,7 +27,7 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 11. `0011_orchestration_audit_persistence.sql` — tenant-scoped workflow-version audit streams, database-assigned per-stream sequence numbers, serialized append transactions, idempotency keys, monotonic timestamps, RLS and immutable event rows.
 12. `0012_connector_dispatch_idempotency_revocation.sql` — tenant-scoped dispatch-intent persistence, digest-bound idempotent replay, step-scoped revocation fences, and serialized dispatch/revocation transactions.
 13. `0013_durable_connector_approvals.sql` — durable tenant-scoped approval requests and terminal decisions, self-approval prevention, and an approval-verifying dispatch-intent entry point.
-14. `0014_connector_dispatch_outbox_leases.sql` — approval-gated dispatch enqueue, durable outbox rows, bounded worker leases, fencing generations, retry and completion contracts.
+14. `0014_connector_dispatch_outbox_leases.sql` — approval-gated dispatch enqueue, durable outbox rows, bounded worker leases, fencing generations, retry and completion contracts.\n15. `0015_tenant_membership_authority.sql` — isolated UUID-based human OIDC principal, tenant membership, tenant-scoped roles, exact permissions, version epochs, lifecycle constraints and append-only authority audit tables. It creates a dedicated NOLOGIN/NOSUPERUSER/NOBYPASSRLS owner and intentionally grants no application access.
 
 The executable contract scripts are `../tests/postgresql_migration_smoke.sh`, `../tests/postgresql_verifier_profile_allocation.sh`, `../tests/postgresql_model_policy_smoke.sh`, and `../tests/postgresql_certificate_identity_contract.sh`. The CI workflow is `../../../../.github/workflows/ci.yml`.
 
@@ -155,3 +155,14 @@ The claim function requires the worker identifier to equal PostgreSQL
 use distinct authenticated database principals for worker identities; a
 shared database login collapses worker identity to that shared principal. A
 database administrator can still alter this state.
+
+
+## Trusted tenant membership authority (migration 0015)
+
+Migration 0015 creates a separate UUID-based authority model for the first Keycloak OIDC human profile. Principal identity is the immutable `(identity_kind, issuer, subject)` tuple; email, groups, request tenant IDs and mutable profile attributes are not authority. Membership-role assignment is constrained by composite tenant-aware foreign keys, and operation permissions are exact catalog scopes.
+
+Tenant authorization epochs advance transactionally for membership, principal-state, role, role-permission, membership-role and permission-retirement changes. Membership-local versions advance when membership status or expiry changes. Closed tenants, disabled principals, and revoked/expired memberships are terminal in this initial lifecycle profile. Authority tables are owned by `snarg_authority_owner` (`NOLOGIN`, `NOSUPERUSER`, `NOBYPASSRLS`); PUBLIC receives no table or trigger-function privileges. No runtime or broker grants are issued by this migration: a later reviewed broker/provisioning integration must define distinct least-privilege roles and controlled write paths.
+
+The smoke script runs `tests/tenant_authority_schema_contract.sql` after migration 0015. These checks cover epoch invalidation, same-tenant role binding, immutable OIDC identity, terminal revocation/closure, append-only audit and owner-role attributes. They are disposable-database contract tests, not live production authorization or revocation-race assurance.
+
+Migration 0015 does **not** convert legacy caller-settable `aegis.tenant_id` policies, grant broker access, implement OIDC validation, sign assertions, or wire the PostgreSQL verifier to the authority epoch. Do not use this schema for production access until those components and non-owner adversarial tests are complete.
