@@ -3,6 +3,22 @@
 
 BEGIN;
 
+-- The function owner may read verified transaction bindings; neither runtime
+-- identity may inspect them or invoke the caller-asserted authorization predicate.
+DO $provisioner_privileges$
+BEGIN
+    IF NOT has_table_privilege(
+        'snarg_membership_provisioner_owner', 'snarg_identity.bindings', 'SELECT'
+    ) THEN
+        RAISE EXCEPTION 'membership provisioner owner cannot read verified bindings';
+    END IF;
+    IF has_table_privilege('snarg_provisioning_runtime', 'snarg_identity.bindings', 'SELECT')
+       OR has_table_privilege('snarg_broker_runtime', 'snarg_identity.bindings', 'SELECT') THEN
+        RAISE EXCEPTION 'runtime identity can inspect protected verified bindings';
+    END IF;
+END
+$provisioner_privileges$;
+
 INSERT INTO snarg_control.tenants (tenant_id, display_name, status)
 VALUES ('bridge-tenant-a', 'Bridge Tenant A', 'active'),
        ('bridge-tenant-b', 'Bridge Tenant B', 'active');
