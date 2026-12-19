@@ -231,9 +231,14 @@ def main():
                       AND p.subject='ci-target-tenant-a'
                     GROUP BY m.membership_id"""
             )
+            provisioned_rows = authority_cur.fetchall()
             assert (
-                authority_cur.fetchone() == (provisioned_membership_id, 0)
-            ), "verified provisioning must create a membership without default roles"
+                provisioned_rows == [(provisioned_membership_id, 0)]
+            ), (
+                "verified provisioning must create exactly one membership without "
+                f"default roles; returned_id={provisioned_membership_id!r}, "
+                f"observed_rows={provisioned_rows!r}"
+            )
             authority_cur.execute(
                 """SELECT count(*) FROM snarg_control.authority_audit
                     WHERE tenant_id='tenant-a' AND actor_issuer='ci-broker'
