@@ -1,0 +1,125 @@
+-- Adversarial tests for the verified-identity authority bridge.
+-- Run after both isolated schema prototypes and the bridge SQL in disposable CI.
+
+BEGIN;
+
+INSERT INTO snarg_control.tenants (tenant_id, display_name, status)
+VALUES ('bridge-tenant-a', 'Bridge Tenant A', 'active'),
+       ('bridge-tenant-b', 'Bridge Tenant B', 'active');
+
+INSERT INTO snarg_control.principals (issuer, subject, principal_type, status)
+VALUES ('https://bridge-issuer.example', 'verified-subject-1', 'human', 'active');
+
+INSERT INTO snarg_control.roles (role_key, status, catalog_version)
+VALUES ('bridge.reader', 'active', 1);
+
+INSERT INTO snarg_control.permissions (resource_key, action_key, status, catalog_version)
+VALUES ('security.events', 'read', 'active', 1),
+       ('security.events', 'delete', 'active', 1);
+
+INSERT INTO snarg_control.role_permissions (role_id, permission_id)
+SELECT r.role_id, p.permission_id
+FROM snarg_control.roles AS r
+JOIN snarg_control.permissions AS p
+  ON p.resource_key = 'security.events' AND p.action_key = 'read'
+WHERE r.role_key = 'bridge.reader';
+
+INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
+SELECT 'bridge-tenant-a', principal_id, 'active'
+FROM snarg_control.principals
+WHERE issuer = 'https://bridge-issuer.example'
+  AND subject = 'verified-subject-1';
+
+INSERT INTO snarg_control.membership_roles (tenant_id, membership_id, role_id, granted_by)
+SELECT m.tenant_id, m.membership_id, r.role_id, 'ci-authority-fixture'
+FROM snarg_control.memberships AS m
+JOIN snarg_control.principals AS p ON p.principal_id = m.principal_id
+JOIN snarg_control.roles AS r ON r.role_key = 'bridge.reader'
+WHERE m.tenant_id = 'bridge-tenant-a'
+  AND p.issuer = 'https://bridge-issuer.example'
+  AND p.subject = 'verified-subject-1';
+
+DO $test$
+BEGIN
+    -- Without a verified binding, even an otherwise-authorized operation denies.
+    IF snarg_control.authorize_current_operation('security.events', 'read') THEN
+        RAISE EXCEPTION 'authorization allowed without transaction-bound identity';
+    END IF;
+END
+$test$;
+
+-- This fixture simulates the verifier's protected output. Production callers
+-- cannot write this table; only the verifier owner can. The binding is scoped
+-- to this backend and this top-level transaction.
+INSERT INTO snarg_identity.bindings (
+    backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer
+) VALUES (
+    pg_backend_pid(), pg_current_xact_id()::text, 'bridge-tenant-a',
+    'verified-subject-1', 'human', 'https://bridge-issuer.example'
+);
+
+SET LOCAL ROLE snarg_broker_runtime;
+
+DO $broker$
+BEGIN
+    IF NOT snarg_control.authorize_current_operation('security.events', 'read') THEN
+        RAISE EXCEPTION 'verified tenant membership and permission should allow';
+    END IF;
+
+    IF snarg_control.authorize_current_operation('security.events', 'delete') THEN
+        RAISE EXCEPTION 'ungranted operation must deny';
+    END IF;
+
+    IF snarg_control.authorize_current_operation('security.events', 'unknown.action') THEN
+        RAISE EXCEPTION 'unknown operation must deny';
+    END IF;
+
+    -- The broker receives no identity parameters and cannot call the unsafe
+    -- legacy predicate directly or inspect the protected identity binding.
+    IF has_function_privilege(
+        current_user,
+        'snarg_control.authorize_operation(text,text,text,text,text)',
+        'EXECUTE'
+    ) THEN
+        RAISE EXCEPTION 'broker can call caller-asserted identity predicate';
+    END IF;
+
+    IF has_table_privilege(current_user, 'snarg_identity.bindings', 'SELECT')
+       OR has_table_privilege(current_user, 'snarg_control.memberships', 'SELECT') THEN
+        RAISE EXCEPTION 'broker can inspect protected identity or authority data';
+    END IF;
+
+    IF has_function_privilege(
+        current_user,
+        'snarg_control.authorize_current_operation(text,text,text)',
+        'EXECUTE'
+    ) THEN
+        RAISE EXCEPTION 'unexpected identity-accepting bridge overload is executable';
+    END IF;
+END
+$broker$;
+
+RESET ROLE;
+
+-- Verify the bridge is a definer function owned by the non-login verifier role.
+DO $ownership$
+DECLARE
+    v_owner text;
+    v_definer boolean;
+BEGIN
+    SELECT r.rolname, p.prosecdef
+      INTO v_owner, v_definer
+      FROM pg_catalog.pg_proc AS p
+      JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+      JOIN pg_catalog.pg_roles AS r ON r.oid = p.proowner
+     WHERE n.nspname = 'snarg_control'
+       AND p.proname = 'authorize_current_operation'
+       AND pg_catalog.pg_get_function_identity_arguments(p.oid) = 'p_resource_key text, p_action_key text';
+
+    IF v_owner <> 'snarg_identity_verifier_owner' OR NOT v_definer THEN
+        RAISE EXCEPTION 'bridge must be SECURITY DEFINER owned by verifier role';
+    END IF;
+END
+$ownership$;
+
+ROLLBACK;
