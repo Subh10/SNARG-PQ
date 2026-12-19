@@ -520,6 +520,23 @@ def main():
     pooled_cur.execute("SELECT tenant_id, record_id FROM snarg_identity.tenant_records")
     assert pooled_cur.fetchall() == [("tenant-a", "a-1")], "PgBouncer tenant-A isolation failed"
 
+    # Capture the independent tenant-B episode before provisioning so the
+    # postcondition proves its exact identity is preserved, not just its count.
+    with psycopg2.connect(**ADMIN) as baseline_conn:
+        with baseline_conn.cursor() as baseline_cur:
+            baseline_cur.execute(
+                """SELECT m.membership_id
+                     FROM snarg_control.memberships m
+                     JOIN snarg_control.principals p ON p.principal_id=m.principal_id
+                    WHERE m.tenant_id='tenant-b' AND p.issuer='ci-broker'
+                      AND p.subject='ci-pool-target-tenant-a' AND m.status='active'"""
+            )
+            baseline_tenant_b_rows = baseline_cur.fetchall()
+            assert len(baseline_tenant_b_rows) == 1, (
+                "expected exactly one pre-existing tenant-B membership for pooled target"
+            )
+            baseline_tenant_b_membership_id = baseline_tenant_b_rows[0][0]
+
     # Exercise the privileged authority bridge through transaction pooling.
     # The target has an independent tenant-B membership; tenant-A provisioning
     # must create only a tenant-A episode and preserve the tenant-B episode.
@@ -548,8 +565,11 @@ def main():
             pooled_memberships = verify_cur.fetchall()
             assert pooled_memberships == [
                 ("tenant-a", "active", pooled_membership_id),
-                ("tenant-b", "active", pooled_memberships[1][2] if len(pooled_memberships) > 1 else None),
-            ], f"PgBouncer provisioning crossed tenant boundary: {pooled_memberships!r}"
+                ("tenant-b", "active", baseline_tenant_b_membership_id),
+            ], (
+                "PgBouncer provisioning changed the tenant-B membership episode: "
+                f"{pooled_memberships!r}"
+            )
 
     # After COMMIT, the logical client may receive any backend. Its next
     # transaction must have no inherited tenant binding until a fresh proof.
