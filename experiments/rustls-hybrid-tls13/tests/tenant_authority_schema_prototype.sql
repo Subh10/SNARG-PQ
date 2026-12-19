@@ -24,6 +24,11 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'snarg_provisioning_runtime') THEN
         CREATE ROLE snarg_provisioning_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
     END IF;
+    -- SECURITY DEFINER owner for the future atomic membership+audit function.
+    -- It is separate from both the verifier and the externally assumed runtime.
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'snarg_membership_provisioner_owner') THEN
+        CREATE ROLE snarg_membership_provisioner_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+    END IF;
 END
 $roles$;
 
@@ -31,6 +36,7 @@ CREATE SCHEMA snarg_control AUTHORIZATION snarg_control_owner;
 REVOKE ALL ON SCHEMA snarg_control FROM PUBLIC;
 GRANT USAGE ON SCHEMA snarg_control TO snarg_identity_verifier_owner;
 GRANT USAGE ON SCHEMA snarg_control TO snarg_broker_runtime;
+GRANT USAGE ON SCHEMA snarg_control TO snarg_membership_provisioner_owner;
 
 SET ROLE snarg_control_owner;
 
@@ -361,6 +367,27 @@ GRANT SELECT ON snarg_control.tenant_authority_state, snarg_control.catalogue_st
 GRANT INSERT ON snarg_control.authorization_decisions TO snarg_identity_verifier_owner;
 GRANT USAGE, SELECT ON SEQUENCE snarg_control.authorization_decisions_decision_id_seq
     TO snarg_identity_verifier_owner;
+
+
+-- Narrow privileges for the future SECURITY DEFINER membership provisioning
+-- function. The owner can read verified identity and authority state, insert
+-- membership/audit rows, and allocate only those two identity sequences.
+-- It receives no login, role membership, UPDATE, DELETE, or TRUNCATE rights.
+GRANT USAGE ON SCHEMA snarg_identity TO snarg_membership_provisioner_owner;
+GRANT SELECT ON snarg_identity.bindings TO snarg_membership_provisioner_owner;
+GRANT SELECT ON snarg_control.tenants, snarg_control.principals,
+    snarg_control.memberships, snarg_control.roles,
+    snarg_control.permissions, snarg_control.membership_roles,
+    snarg_control.role_permissions, snarg_control.tenant_authority_state,
+    snarg_control.catalogue_state
+TO snarg_membership_provisioner_owner;
+GRANT INSERT ON snarg_control.memberships,
+    snarg_control.authority_audit TO snarg_membership_provisioner_owner;
+GRANT USAGE, SELECT ON SEQUENCE snarg_control.memberships_membership_id_seq,
+    snarg_control.authority_audit_event_id_seq
+TO snarg_membership_provisioner_owner;
+GRANT EXECUTE ON FUNCTION snarg_control.authorize_operation(text, text, text, text, text, text)
+    TO snarg_membership_provisioner_owner;
 
 CREATE FUNCTION snarg_control.authorize_operation(
     p_issuer text,
