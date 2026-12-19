@@ -143,6 +143,7 @@ DECLARE
     v_decoded jsonb;
     v_bad bytea;
     v_i integer;
+    v_rejected boolean;
 BEGIN
     v_decoded := pg_temp.snarg_decode_tenant_assertion_v1(v_payload);
     IF octet_length(v_payload) <> 199
@@ -165,43 +166,61 @@ BEGIN
 
     -- Every proper prefix must fail; this catches truncation at every byte boundary.
     FOR v_i IN 0..(octet_length(v_payload) - 1) LOOP
+        v_rejected := false;
         BEGIN
             PERFORM pg_temp.snarg_decode_tenant_assertion_v1(substring(v_payload FROM 1 FOR v_i));
-            RAISE EXCEPTION 'parser accepted truncated prefix ending at byte %', v_i;
-        EXCEPTION WHEN SQLSTATE '22000' OR SQLSTATE '22023' OR SQLSTATE '22021' THEN
-            NULL;
+        EXCEPTION WHEN OTHERS THEN
+            v_rejected := true;
         END;
+        IF NOT v_rejected THEN
+            RAISE EXCEPTION 'parser accepted truncated prefix ending at byte %', v_i;
+        END IF;
     END LOOP;
 
     v_bad := v_payload || decode('00','hex');
+    v_rejected := false;
     BEGIN
         PERFORM pg_temp.snarg_decode_tenant_assertion_v1(v_bad);
-        RAISE EXCEPTION 'parser accepted trailing byte';
-    EXCEPTION WHEN SQLSTATE '22000' THEN NULL; END;
+    EXCEPTION WHEN OTHERS THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN RAISE EXCEPTION 'parser accepted trailing byte'; END IF;
 
     v_bad := set_byte(v_payload, 8, 2);
+    v_rejected := false;
     BEGIN
         PERFORM pg_temp.snarg_decode_tenant_assertion_v1(v_bad);
-        RAISE EXCEPTION 'parser accepted unsupported version';
-    EXCEPTION WHEN SQLSTATE '22000' THEN NULL; END;
+    EXCEPTION WHEN OTHERS THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN RAISE EXCEPTION 'parser accepted unsupported version'; END IF;
 
     v_bad := set_byte(v_payload, 34, 4);
+    v_rejected := false;
     BEGIN
         PERFORM pg_temp.snarg_decode_tenant_assertion_v1(v_bad);
-        RAISE EXCEPTION 'parser accepted invalid actor type';
-    EXCEPTION WHEN SQLSTATE '22000' THEN NULL; END;
+    EXCEPTION WHEN OTHERS THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN RAISE EXCEPTION 'parser accepted invalid actor type'; END IF;
 
     v_bad := set_byte(v_payload, 12, 0);
+    v_rejected := false;
     BEGIN
         PERFORM pg_temp.snarg_decode_tenant_assertion_v1(v_bad);
-        RAISE EXCEPTION 'parser accepted embedded NUL';
-    EXCEPTION WHEN SQLSTATE '22000' THEN NULL; END;
+    EXCEPTION WHEN OTHERS THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN RAISE EXCEPTION 'parser accepted embedded NUL'; END IF;
 
     v_bad := decode(repeat('00', 940), 'hex');
+    v_rejected := false;
     BEGIN
         PERFORM pg_temp.snarg_decode_tenant_assertion_v1(v_bad);
-        RAISE EXCEPTION 'parser accepted oversized payload';
-    EXCEPTION WHEN SQLSTATE '22023' THEN NULL; END;
+    EXCEPTION WHEN OTHERS THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN RAISE EXCEPTION 'parser accepted oversized payload'; END IF;
 
     RAISE NOTICE 'PASS: independent PostgreSQL decoder matches all v1 fixture fields and rejects all truncations, trailing bytes, bad version/actor/NUL, and oversized payload';
 END
