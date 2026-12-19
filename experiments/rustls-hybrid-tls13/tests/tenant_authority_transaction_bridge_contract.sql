@@ -209,6 +209,63 @@ BEGIN
        SET status = 'active'
      WHERE tenant_id = 'bridge-tenant-a';
 
+    -- Revocation is terminal; suspension remains reversible.
+    v_rejected := false;
+    UPDATE snarg_control.memberships
+       SET status = 'revoked'
+     WHERE tenant_id = 'bridge-tenant-a';
+    BEGIN
+        UPDATE snarg_control.memberships
+           SET status = 'active'
+         WHERE tenant_id = 'bridge-tenant-a';
+    EXCEPTION WHEN SQLSTATE '55000' THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'revoked membership was reactivated';
+    END IF;
+
+    v_rejected := false;
+    UPDATE snarg_control.principals
+       SET status = 'revoked'
+     WHERE issuer = 'https://bridge-issuer.example'
+       AND subject = 'verified-subject-1';
+    BEGIN
+        UPDATE snarg_control.principals
+           SET status = 'active'
+         WHERE issuer = 'https://bridge-issuer.example'
+           AND subject = 'verified-subject-1';
+    EXCEPTION WHEN SQLSTATE '55000' THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'revoked principal was reactivated';
+    END IF;
+
+    v_rejected := false;
+    UPDATE snarg_control.tenants SET status = 'disabled'
+     WHERE tenant_id = 'bridge-tenant-a';
+    BEGIN
+        UPDATE snarg_control.tenants SET status = 'active'
+         WHERE tenant_id = 'bridge-tenant-a';
+    EXCEPTION WHEN SQLSTATE '55000' THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'disabled tenant was reactivated';
+    END IF;
+
+    v_rejected := false;
+    BEGIN
+        UPDATE snarg_control.memberships SET principal_id = principal_id + 1
+         WHERE tenant_id = 'bridge-tenant-a';
+    EXCEPTION WHEN SQLSTATE '55000' THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'membership principal binding was changed';
+    END IF;
+
     SELECT catalogue_version INTO v_catalogue
       FROM snarg_control.catalogue_state WHERE singleton;
     UPDATE snarg_control.permissions
