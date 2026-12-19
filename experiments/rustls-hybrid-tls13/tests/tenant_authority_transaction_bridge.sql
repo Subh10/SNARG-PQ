@@ -22,7 +22,7 @@ SET search_path = pg_catalog, snarg_control, snarg_identity
 AS $function$
     SELECT COALESCE((
         SELECT snarg_control.authorize_operation(
-            b.issuer, b.subject_id, b.tenant_id,
+            b.issuer, b.subject_id, b.actor_type, b.tenant_id,
             p_resource_key, p_action_key
         )
         FROM snarg_identity.bindings AS b
