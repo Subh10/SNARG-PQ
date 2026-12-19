@@ -325,6 +325,25 @@ CREATE TRIGGER authority_audit_no_update_delete
 BEFORE UPDATE OR DELETE ON aegis_authority.authority_audit_events
 FOR EACH ROW EXECUTE FUNCTION aegis_authority.reject_authority_audit_mutation();
 
+CREATE FUNCTION aegis_authority.reject_authority_record_delete()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, aegis_authority
+AS $fn$
+BEGIN
+  RAISE EXCEPTION 'tenant authority records are lifecycle-managed; deletion is forbidden';
+END;
+$fn$;
+CREATE TRIGGER authority_tenant_no_delete BEFORE DELETE ON aegis_authority.authority_tenants
+FOR EACH ROW EXECUTE FUNCTION aegis_authority.reject_authority_record_delete();
+CREATE TRIGGER authority_principal_no_delete BEFORE DELETE ON aegis_authority.authority_principals
+FOR EACH ROW EXECUTE FUNCTION aegis_authority.reject_authority_record_delete();
+CREATE TRIGGER authority_membership_no_delete BEFORE DELETE ON aegis_authority.authority_memberships
+FOR EACH ROW EXECUTE FUNCTION aegis_authority.reject_authority_record_delete();
+CREATE TRIGGER authority_role_no_delete BEFORE DELETE ON aegis_authority.authority_roles
+FOR EACH ROW EXECUTE FUNCTION aegis_authority.reject_authority_record_delete();
+CREATE TRIGGER authority_permission_no_delete BEFORE DELETE ON aegis_authority.authority_permissions
+FOR EACH ROW EXECUTE FUNCTION aegis_authority.reject_authority_record_delete();
+
 -- Dedicated owner for the new authority objects. Existing experimental tables
 -- and their legacy GUC policies are intentionally not modified by this migration.
 ALTER TABLE aegis_authority.authority_tenants OWNER TO snarg_authority_owner;
@@ -338,6 +357,7 @@ ALTER TABLE aegis_authority.authority_audit_events OWNER TO snarg_authority_owne
 ALTER FUNCTION aegis_authority.enforce_authority_lifecycle() OWNER TO snarg_authority_owner;
 ALTER FUNCTION aegis_authority.reject_principal_identity_change() OWNER TO snarg_authority_owner;
 ALTER FUNCTION aegis_authority.reject_authority_relationship_rekey() OWNER TO snarg_authority_owner;
+ALTER FUNCTION aegis_authority.reject_authority_record_delete() OWNER TO snarg_authority_owner;
 ALTER FUNCTION aegis_authority.bump_membership_authority_epoch() OWNER TO snarg_authority_owner;
 ALTER FUNCTION aegis_authority.reject_authority_audit_mutation() OWNER TO snarg_authority_owner;
 
@@ -356,6 +376,7 @@ FROM PUBLIC;
 REVOKE ALL ON FUNCTION aegis_authority.enforce_authority_lifecycle() FROM PUBLIC;
 REVOKE ALL ON FUNCTION aegis_authority.reject_principal_identity_change() FROM PUBLIC;
 REVOKE ALL ON FUNCTION aegis_authority.reject_authority_relationship_rekey() FROM PUBLIC;
+REVOKE ALL ON FUNCTION aegis_authority.reject_authority_record_delete() FROM PUBLIC;
 REVOKE ALL ON FUNCTION aegis_authority.bump_membership_authority_epoch() FROM PUBLIC;
 REVOKE ALL ON FUNCTION aegis_authority.reject_authority_audit_mutation() FROM PUBLIC;
 
