@@ -219,6 +219,10 @@ def main():
     )
     provisioned_membership_id = cur_a.fetchone()[0]
     cur_a.execute("RESET ROLE")
+    # The administrator connection cannot observe the membership or audit row
+    # until the verifier-bound provisioning transaction commits. Commit here,
+    # then establish a fresh transaction-bound identity for the RLS checks below.
+    a.commit()
     with psycopg2.connect(**ADMIN) as authority_conn:
         with authority_conn.cursor() as authority_cur:
             authority_cur.execute(
@@ -251,6 +255,7 @@ def main():
                 authority_cur.fetchone()[0] == 1
             ), "verifier-derived actor audit event missing"
     assert_provisioning_denied(signing_key)
+    cur_a, _, _ = establish(a, signing_key, "tenant-a")
     cur_a.execute("SELECT tenant_id, record_id FROM snarg_identity.tenant_records ORDER BY record_id")
     rows_a = cur_a.fetchall()
     assert rows_a == [("tenant-a", "a-1")], rows_a
