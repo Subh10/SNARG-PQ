@@ -155,6 +155,88 @@ BEGIN
 END
 $ownership$;
 
+-- Every evaluated operation writes an immutable decision with the current
+-- tenant authorization epoch and global catalogue version.
+DO $decision_ledger$
+DECLARE
+    v_count bigint;
+    v_epoch bigint;
+    v_catalogue bigint;
+    v_decision_id bigint;
+    v_rejected boolean := false;
+BEGIN
+    SELECT count(*) INTO v_count
+      FROM snarg_control.authorization_decisions
+     WHERE tenant_id = 'bridge-tenant-a'
+       AND transaction_id = pg_current_xact_id()::text
+       AND correlation_id = pg_backend_pid()::text || ':' || pg_current_xact_id()::text;
+    IF v_count < 3 THEN
+        RAISE EXCEPTION 'expected allow and deny decisions to be persisted; found %', v_count;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM snarg_control.authorization_decisions
+         WHERE tenant_id = 'bridge-tenant-a'
+           AND resource_key = 'security.events'
+           AND action_key = 'read'
+           AND allowed
+           AND reason_code = 'allowed'
+    ) THEN
+        RAISE EXCEPTION 'successful authorization decision was not persisted';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM snarg_control.authorization_decisions
+         WHERE tenant_id = 'bridge-tenant-a'
+           AND action_key = 'delete'
+           AND NOT allowed
+           AND reason_code = 'not_authorized'
+    ) THEN
+        RAISE EXCEPTION 'denied authorization decision was not persisted';
+    END IF;
+
+    SELECT authorization_epoch INTO v_epoch
+      FROM snarg_control.tenant_authority_state
+     WHERE tenant_id = 'bridge-tenant-a';
+    UPDATE snarg_control.memberships
+       SET status = 'suspended'
+     WHERE tenant_id = 'bridge-tenant-a';
+    IF (SELECT authorization_epoch FROM snarg_control.tenant_authority_state
+         WHERE tenant_id = 'bridge-tenant-a') <= v_epoch THEN
+        RAISE EXCEPTION 'membership suspension did not advance tenant authorization epoch';
+    END IF;
+    UPDATE snarg_control.memberships
+       SET status = 'active'
+     WHERE tenant_id = 'bridge-tenant-a';
+
+    SELECT catalogue_version INTO v_catalogue
+      FROM snarg_control.catalogue_state WHERE singleton;
+    UPDATE snarg_control.permissions
+       SET status = 'inactive'
+     WHERE resource_key = 'security.events' AND action_key = 'read';
+    IF (SELECT catalogue_version FROM snarg_control.catalogue_state
+         WHERE singleton) <= v_catalogue THEN
+        RAISE EXCEPTION 'permission change did not advance catalogue version';
+    END IF;
+    UPDATE snarg_control.permissions
+       SET status = 'active'
+     WHERE resource_key = 'security.events' AND action_key = 'read';
+
+    SELECT max(decision_id) INTO v_decision_id
+      FROM snarg_control.authorization_decisions;
+    BEGIN
+        UPDATE snarg_control.authorization_decisions
+           SET reason_code = 'tampered'
+         WHERE decision_id = v_decision_id;
+    EXCEPTION WHEN OTHERS THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'authorization decision ledger accepted UPDATE';
+    END IF;
+END
+$decision_ledger$;
+
 ROLLBACK;
 
 -- A committed or stale binding for the same backend must not authorize a
