@@ -380,3 +380,34 @@ $cross_tenant_binding$;
 
 RESET ROLE;
 ROLLBACK;
+
+-- The broker runtime may request authorization but must not provision
+-- memberships or forge actor-attributed authority audit events directly.
+BEGIN;
+SET LOCAL ROLE snarg_broker_runtime;
+DO $provisioning_boundary$
+DECLARE
+    v_membership_denied boolean := false;
+    v_audit_denied boolean := false;
+BEGIN
+    BEGIN
+        INSERT INTO snarg_control.memberships DEFAULT VALUES;
+    EXCEPTION WHEN insufficient_privilege THEN
+        v_membership_denied := true;
+    END;
+    IF NOT v_membership_denied THEN
+        RAISE EXCEPTION 'broker runtime directly inserted a membership';
+    END IF;
+
+    BEGIN
+        INSERT INTO snarg_control.authority_audit DEFAULT VALUES;
+    EXCEPTION WHEN insufficient_privilege THEN
+        v_audit_denied := true;
+    END;
+    IF NOT v_audit_denied THEN
+        RAISE EXCEPTION 'broker runtime directly inserted an authority audit event';
+    END IF;
+END
+$provisioning_boundary$;
+RESET ROLE;
+ROLLBACK;
