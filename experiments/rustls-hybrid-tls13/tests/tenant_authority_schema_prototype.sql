@@ -386,8 +386,6 @@ GRANT INSERT ON snarg_control.memberships,
 GRANT USAGE, SELECT ON SEQUENCE snarg_control.memberships_membership_id_seq,
     snarg_control.authority_audit_event_id_seq
 TO snarg_membership_provisioner_owner;
-GRANT EXECUTE ON FUNCTION snarg_control.authorize_operation(text, text, text, text, text, text)
-    TO snarg_membership_provisioner_owner;
 
 CREATE FUNCTION snarg_control.authorize_operation(
     p_issuer text,
@@ -444,6 +442,8 @@ REVOKE ALL ON FUNCTION snarg_control.authorize_operation(text, text, text, text,
 -- must be covered by spoofing, replay, pooler, and privilege regression tests.
 REVOKE ALL ON FUNCTION snarg_control.authorize_operation(text, text, text, text, text, text)
     FROM PUBLIC, snarg_broker_runtime;
+GRANT EXECUTE ON FUNCTION snarg_control.authorize_operation(text, text, text, text, text, text)
+    TO snarg_membership_provisioner_owner;
 
 -- No table or authorization-function privileges are granted to the broker
 -- runtime role. The prototype has no enabled broker authorization path yet.
