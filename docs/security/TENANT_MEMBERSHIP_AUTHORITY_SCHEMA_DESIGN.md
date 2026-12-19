@@ -63,9 +63,9 @@ One row per principal-to-tenant relationship.
 - `created_by_principal_id UUID NULL`
 - `revocation_reason TEXT NULL`
 
-Constraint: unique `(tenant_id, principal_id)`. Reinstating a revoked relationship is an explicit audited transition on the existing row (or a new versioned membership record if audit retention policy later requires immutable membership episodes); never silently reactivate it during login.
+Canonical first-deployment episode rule (supersedes the earlier single-row uniqueness sketch): preserve every revoked membership row as terminal history. A separately authorized and audited re-provisioning creates a new membership ID/row; it never reactivates or rewrites the revoked episode. Enforce at most one non-revoked episode per `(tenant_id, principal_id)` with a partial unique index covering `active` and `suspended` rows. This prevents a second live membership from bypassing a suspension while allowing a new episode after terminal revocation. The current prototype has no `invited` or `expired` status; invitation state belongs in the separately designed invitation workflow.
 
-Membership state transitions: `invited -> active` only after invitation acceptance or an authorized administrator action; `invited -> expired/revoked`; `active -> suspended/revoked`; `suspended -> active/revoked`; `revoked` and `expired` do not transition back to active without an explicit reactivation workflow and audit event. Every status change increments `membership_version` and the tenant's `membership_version` in the same transaction.
+Membership state transitions in the current prototype: `active -> suspended/revoked`; `suspended -> active/revoked`; `revoked` is terminal. Every status change and every new membership episode increments the tenant authorization epoch in the same transaction. Re-provisioning requires an explicit administrative decision and audit event, and grants no roles by default; role assignments must be separately approved.
 
 An active membership is necessary but not sufficient for access: it must also have an active tenant, active principal, and permission for the requested operation.
 
