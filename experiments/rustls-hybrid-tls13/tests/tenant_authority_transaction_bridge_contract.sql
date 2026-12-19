@@ -84,8 +84,24 @@ BEGIN
         RAISE EXCEPTION 'broker can call caller-asserted identity predicate';
     END IF;
 
-    IF has_table_privilege(current_user, 'snarg_identity.bindings', 'SELECT')
-       OR has_table_privilege(current_user, 'snarg_control.memberships', 'SELECT') THEN
+    -- Resolve relation OIDs through the system catalogs so this privilege
+    -- assertion itself does not require USAGE on the protected identity schema.
+    IF pg_catalog.has_table_privilege(
+           current_user,
+           (SELECT c.oid
+              FROM pg_catalog.pg_class AS c
+              JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+             WHERE n.nspname = 'snarg_identity' AND c.relname = 'bindings'),
+           'SELECT'
+       )
+       OR pg_catalog.has_table_privilege(
+           current_user,
+           (SELECT c.oid
+              FROM pg_catalog.pg_class AS c
+              JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+             WHERE n.nspname = 'snarg_control' AND c.relname = 'memberships'),
+           'SELECT'
+       ) THEN
         RAISE EXCEPTION 'broker can inspect protected identity or authority data';
     END IF;
 
