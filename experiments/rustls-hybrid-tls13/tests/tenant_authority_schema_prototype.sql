@@ -64,6 +64,48 @@ CREATE TABLE snarg_control.memberships (
 CREATE INDEX memberships_principal_lookup_idx
     ON snarg_control.memberships (principal_id, tenant_id, status);
 
+CREATE FUNCTION snarg_control.enforce_authority_lifecycle()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, snarg_control
+AS $function$
+BEGIN
+    IF TG_TABLE_NAME = 'tenants' THEN
+        IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id THEN
+            RAISE EXCEPTION 'tenant identity is immutable' USING ERRCODE = '55000';
+        END IF;
+        IF OLD.status = 'disabled' AND NEW.status IS DISTINCT FROM OLD.status THEN
+            RAISE EXCEPTION 'disabled tenant lifecycle is terminal' USING ERRCODE = '55000';
+        END IF;
+    ELSIF TG_TABLE_NAME = 'principals' THEN
+        IF OLD.status = 'revoked' AND NEW.status IS DISTINCT FROM OLD.status THEN
+            RAISE EXCEPTION 'revoked principal lifecycle is terminal' USING ERRCODE = '55000';
+        END IF;
+    ELSIF TG_TABLE_NAME = 'memberships' THEN
+        IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+           OR NEW.principal_id IS DISTINCT FROM OLD.principal_id THEN
+            RAISE EXCEPTION 'membership tenant and principal are immutable' USING ERRCODE = '55000';
+        END IF;
+        IF OLD.status = 'revoked' AND NEW.status IS DISTINCT FROM OLD.status THEN
+            RAISE EXCEPTION 'revoked membership lifecycle is terminal' USING ERRCODE = '55000';
+        END IF;
+    END IF;
+    RETURN NEW;
+END
+$function$;
+
+CREATE TRIGGER tenant_lifecycle_guard
+    BEFORE UPDATE ON snarg_control.tenants
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.enforce_authority_lifecycle();
+CREATE TRIGGER principal_lifecycle_guard
+    BEFORE UPDATE ON snarg_control.principals
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.enforce_authority_lifecycle();
+CREATE TRIGGER membership_lifecycle_guard
+    BEFORE UPDATE ON snarg_control.memberships
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.enforce_authority_lifecycle();
+
+REVOKE ALL ON FUNCTION snarg_control.enforce_authority_lifecycle() FROM PUBLIC;
+
 CREATE FUNCTION snarg_control.reject_principal_identity_mutation()
 RETURNS trigger
 LANGUAGE plpgsql
