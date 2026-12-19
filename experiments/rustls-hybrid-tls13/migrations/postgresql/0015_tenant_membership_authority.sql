@@ -179,6 +179,23 @@ CREATE TRIGGER authority_tenant_lifecycle BEFORE UPDATE OF status, closed_at ON 
 FOR EACH ROW EXECUTE FUNCTION aegis_authority.enforce_authority_lifecycle();
 CREATE TRIGGER authority_principal_lifecycle BEFORE UPDATE OF status ON aegis_authority.authority_principals
 FOR EACH ROW EXECUTE FUNCTION aegis_authority.enforce_authority_lifecycle();
+
+CREATE FUNCTION aegis_authority.reject_principal_identity_change()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, aegis_authority
+AS $fn$
+BEGIN
+  IF NEW.identity_kind IS DISTINCT FROM OLD.identity_kind
+     OR NEW.issuer IS DISTINCT FROM OLD.issuer
+     OR NEW.subject IS DISTINCT FROM OLD.subject THEN
+    RAISE EXCEPTION 'principal identity key is immutable';
+  END IF;
+  RETURN NEW;
+END;
+$fn$;
+CREATE TRIGGER authority_principal_identity_immutable
+BEFORE UPDATE OF identity_kind, issuer, subject ON aegis_authority.authority_principals
+FOR EACH ROW EXECUTE FUNCTION aegis_authority.reject_principal_identity_change();
 CREATE TRIGGER authority_membership_lifecycle BEFORE UPDATE OF status, expires_at ON aegis_authority.authority_memberships
 FOR EACH ROW EXECUTE FUNCTION aegis_authority.enforce_authority_lifecycle();
 
@@ -238,7 +255,7 @@ CREATE TRIGGER authority_role_permission_epoch AFTER INSERT OR UPDATE OR DELETE 
 FOR EACH ROW EXECUTE FUNCTION aegis_authority.bump_membership_authority_epoch();
 CREATE TRIGGER authority_membership_role_epoch AFTER INSERT OR UPDATE OR DELETE ON aegis_authority.authority_membership_roles
 FOR EACH ROW EXECUTE FUNCTION aegis_authority.bump_membership_authority_epoch();
-CREATE TRIGGER authority_permission_epoch AFTER UPDATE OF status OR DELETE ON aegis_authority.authority_permissions
+CREATE TRIGGER authority_permission_epoch AFTER UPDATE OF status, operation_scope OR DELETE ON aegis_authority.authority_permissions
 FOR EACH ROW EXECUTE FUNCTION aegis_authority.bump_membership_authority_epoch();
 
 -- Audit rows are immutable to ordinary DML; runtime grants are intentionally absent.
@@ -265,6 +282,7 @@ ALTER TABLE aegis_authority.authority_role_permissions OWNER TO snarg_authority_
 ALTER TABLE aegis_authority.authority_membership_roles OWNER TO snarg_authority_owner;
 ALTER TABLE aegis_authority.authority_audit_events OWNER TO snarg_authority_owner;
 ALTER FUNCTION aegis_authority.enforce_authority_lifecycle() OWNER TO snarg_authority_owner;
+ALTER FUNCTION aegis_authority.reject_principal_identity_change() OWNER TO snarg_authority_owner;
 ALTER FUNCTION aegis_authority.bump_membership_authority_epoch() OWNER TO snarg_authority_owner;
 ALTER FUNCTION aegis_authority.reject_authority_audit_mutation() OWNER TO snarg_authority_owner;
 
@@ -279,6 +297,7 @@ REVOKE ALL ON TABLE
   aegis_authority.authority_audit_events
 FROM PUBLIC;
 REVOKE ALL ON FUNCTION aegis_authority.enforce_authority_lifecycle() FROM PUBLIC;
+REVOKE ALL ON FUNCTION aegis_authority.reject_principal_identity_change() FROM PUBLIC;
 REVOKE ALL ON FUNCTION aegis_authority.bump_membership_authority_epoch() FROM PUBLIC;
 REVOKE ALL ON FUNCTION aegis_authority.reject_authority_audit_mutation() FROM PUBLIC;
 
