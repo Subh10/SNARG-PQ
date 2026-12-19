@@ -34,7 +34,7 @@ The maximum payload size is 939 bytes. The reference fixture payload is 199 byte
 
 The signature is detached Ed25519 over the exact byte concatenation:
 
-`ASCII("SNARG-PQ/TENANT-ASSERTION/v1\\0") || payload`
+`ASCII("SNARG-PQ/TENANT-ASSERTION/v1") || 0x00 || payload`
 
 The domain prefix is exactly 29 bytes, including the final NUL byte. The payload must be validated as a complete v1 message before signature verification. Public keys are exactly 32 bytes; signatures are exactly 64 bytes. No JSON serialization, re-encoding, or field reconstruction is permitted before verification.
 
