@@ -157,3 +157,27 @@ $stale_binding$;
 
 RESET ROLE;
 ROLLBACK;
+
+-- A valid subject bound to a tenant where it has no membership must deny.
+-- This models a forged/cross-tenant identity binding at the bridge boundary.
+BEGIN;
+
+INSERT INTO snarg_identity.bindings (
+    backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer
+) VALUES (
+    pg_backend_pid(), pg_current_xact_id()::text, 'bridge-tenant-b',
+    'verified-subject-1', 'human', 'https://bridge-issuer.example'
+);
+
+SET LOCAL ROLE snarg_broker_runtime;
+
+DO $cross_tenant_binding$
+BEGIN
+    IF snarg_control.authorize_current_operation('security.events', 'read') THEN
+        RAISE EXCEPTION 'subject without tenant-b membership was authorized';
+    END IF;
+END
+$cross_tenant_binding$;
+
+RESET ROLE;
+ROLLBACK;
