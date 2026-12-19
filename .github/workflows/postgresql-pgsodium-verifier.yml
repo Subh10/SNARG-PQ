@@ -6,6 +6,8 @@ on:
       - ".github/workflows/postgresql-pgsodium-verifier.yml"
       - "experiments/rustls-hybrid-tls13/tests/pgsodium_signature_smoke.sql"
       - "experiments/rustls-hybrid-tls13/tests/tenant_assertion_v1_signature_vector.sql"
+      - "experiments/rustls-hybrid-tls13/tests/tenant_authority_schema_prototype.sql"
+      - "experiments/rustls-hybrid-tls13/tests/tenant_authority_schema_prototype_contract.sql"
       - "experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.sql"
       - "experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.py"
       - "docs/security/**"
@@ -84,6 +86,18 @@ jobs:
           sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
             --dbname=snarg_pgsodium_smoke \
             --file=experiments/rustls-hybrid-tls13/tests/tenant_assertion_v1_signature_vector.sql
+
+      - name: Apply isolated SNARG-PQ tenant authority schema prototype
+        run: |
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --file=experiments/rustls-hybrid-tls13/tests/tenant_authority_schema_prototype.sql
+
+      - name: Run adversarial tenant authority schema contracts
+        run: |
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --file=experiments/rustls-hybrid-tls13/tests/tenant_authority_schema_prototype_contract.sql
 
       - name: Apply isolated transaction-bound identity PoC DDL
         run: |
