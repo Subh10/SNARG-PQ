@@ -213,7 +213,8 @@ BEGIN
     END IF;
     IF pg_catalog.pg_has_role('snarg_broker_runtime', 'snarg_provisioning_runtime', 'MEMBER')
        OR pg_catalog.pg_has_role('snarg_provisioning_runtime', 'snarg_control_owner', 'MEMBER')
-       OR pg_catalog.pg_has_role('snarg_provisioning_runtime', 'snarg_identity_verifier_owner', 'MEMBER') THEN
+       OR pg_catalog.pg_has_role('snarg_provisioning_runtime', 'snarg_identity_verifier_owner', 'MEMBER')
+       OR pg_catalog.pg_has_role('snarg_provisioning_runtime', 'snarg_membership_provisioner_owner', 'MEMBER') THEN
         RAISE EXCEPTION 'provisioning role has an unsafe role-membership edge';
     END IF;
     IF NOT EXISTS (
@@ -234,9 +235,41 @@ BEGIN
        OR has_table_privilege('snarg_provisioning_runtime', 'snarg_control.authority_audit', 'INSERT') THEN
         RAISE EXCEPTION 'provisioning runtime has direct table-write privileges';
     END IF;
+
+    -- The SECURITY DEFINER owner is isolated and has only the rights required
+    -- by the atomic provisioning operation; the runtime role gets none.
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_roles
+        WHERE rolname = 'snarg_membership_provisioner_owner'
+          AND NOT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb
+          AND NOT rolcreaterole AND NOT rolbypassrls AND NOT rolinherit
+    ) THEN
+        RAISE EXCEPTION 'membership provisioner function owner is missing or unsafe';
+    END IF;
+    IF pg_catalog.pg_has_role('snarg_membership_provisioner_owner', 'snarg_control_owner', 'MEMBER')
+       OR pg_catalog.pg_has_role('snarg_membership_provisioner_owner', 'snarg_identity_verifier_owner', 'MEMBER')
+       OR pg_catalog.pg_has_role('snarg_membership_provisioner_owner', 'snarg_provisioning_runtime', 'MEMBER')
+       OR pg_catalog.pg_has_role('snarg_membership_provisioner_owner', 'snarg_broker_runtime', 'MEMBER') THEN
+        RAISE EXCEPTION 'membership provisioner owner has an unsafe role-membership edge';
+    END IF;
+    IF NOT has_table_privilege('snarg_membership_provisioner_owner', 'snarg_identity.bindings', 'SELECT')
+       OR NOT has_table_privilege('snarg_membership_provisioner_owner', 'snarg_control.memberships', 'INSERT')
+       OR NOT has_table_privilege('snarg_membership_provisioner_owner', 'snarg_control.authority_audit', 'INSERT')
+       OR has_table_privilege('snarg_membership_provisioner_owner', 'snarg_control.memberships', 'UPDATE')
+       OR has_table_privilege('snarg_membership_provisioner_owner', 'snarg_control.memberships', 'DELETE')
+       OR has_table_privilege('snarg_membership_provisioner_owner', 'snarg_control.authority_audit', 'UPDATE')
+       OR has_table_privilege('snarg_membership_provisioner_owner', 'snarg_control.authority_audit', 'DELETE') THEN
+        RAISE EXCEPTION 'membership provisioner owner privileges are not narrowly scoped';
+    END IF;
+    IF has_table_privilege('snarg_provisioning_runtime', 'snarg_identity.bindings', 'SELECT')
+       OR has_function_privilege('snarg_provisioning_runtime',
+          'snarg_control.authorize_operation(text,text,text,text,text,text)', 'EXECUTE') THEN
+        RAISE EXCEPTION 'provisioning runtime can bypass the SECURITY DEFINER boundary';
+    END IF;
+
     IF EXISTS (
         SELECT 1 FROM pg_catalog.pg_roles
-        WHERE rolname IN ('snarg_control_owner', 'snarg_identity_verifier_owner', 'snarg_broker_runtime', 'snarg_provisioning_runtime')
+        WHERE rolname IN ('snarg_control_owner', 'snarg_identity_verifier_owner', 'snarg_broker_runtime', 'snarg_provisioning_runtime', 'snarg_membership_provisioner_owner')
           AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole)
     ) THEN
         RAISE EXCEPTION 'prototype role has an unsafe elevated attribute';
