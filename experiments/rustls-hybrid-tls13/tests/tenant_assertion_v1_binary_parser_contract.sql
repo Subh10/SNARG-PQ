@@ -222,6 +222,68 @@ BEGIN
     END;
     IF NOT v_rejected THEN RAISE EXCEPTION 'parser accepted oversized payload'; END IF;
 
-    RAISE NOTICE 'PASS: independent PostgreSQL decoder matches all v1 fixture fields and rejects all truncations, trailing bytes, bad version/actor/NUL, and oversized payload';
+
+    -- Complete the shared negative-vector matrix: magic, algorithm, UTF-8,
+    -- string length boundaries, and lifetime boundaries.
+    v_bad := set_byte(v_payload, 0, get_byte(v_payload, 0) # 1);
+    v_rejected := false;
+    BEGIN
+        PERFORM pg_temp.snarg_decode_tenant_assertion_v1(v_bad);
+    EXCEPTION WHEN OTHERS THEN v_rejected := true;
+    END;
+    IF NOT v_rejected THEN RAISE EXCEPTION 'parser accepted wrong magic'; END IF;
+
+    v_bad := set_byte(v_payload, 9, 2);
+    v_rejected := false;
+    BEGIN
+        PERFORM pg_temp.snarg_decode_tenant_assertion_v1(v_bad);
+    EXCEPTION WHEN OTHERS THEN v_rejected := true;
+    END;
+    IF NOT v_rejected THEN RAISE EXCEPTION 'parser accepted unsupported algorithm'; END IF;
+
+    v_bad := set_byte(v_payload, 37, 255);
+    v_rejected := false;
+    BEGIN
+        PERFORM pg_temp.snarg_decode_tenant_assertion_v1(v_bad);
+    EXCEPTION WHEN OTHERS THEN v_rejected := true;
+    END;
+    IF NOT v_rejected THEN RAISE EXCEPTION 'parser accepted invalid UTF-8'; END IF;
+
+    v_bad := set_byte(v_payload, 10, 0);
+    v_bad := set_byte(v_bad, 11, 0);
+    v_rejected := false;
+    BEGIN
+        PERFORM pg_temp.snarg_decode_tenant_assertion_v1(v_bad);
+    EXCEPTION WHEN OTHERS THEN v_rejected := true;
+    END;
+    IF NOT v_rejected THEN RAISE EXCEPTION 'parser accepted zero-length string'; END IF;
+
+    v_bad := set_byte(v_payload, 10, 0);
+    v_bad := set_byte(v_bad, 11, 129);
+    v_rejected := false;
+    BEGIN
+        PERFORM pg_temp.snarg_decode_tenant_assertion_v1(v_bad);
+    EXCEPTION WHEN OTHERS THEN v_rejected := true;
+    END;
+    IF NOT v_rejected THEN RAISE EXCEPTION 'parser accepted oversized tenant string'; END IF;
+
+    -- The final byte of expires_at is at zero-based offset 130 in this vector.
+    v_bad := set_byte(v_payload, 130, 0);
+    v_rejected := false;
+    BEGIN
+        PERFORM pg_temp.snarg_decode_tenant_assertion_v1(v_bad);
+    EXCEPTION WHEN OTHERS THEN v_rejected := true;
+    END;
+    IF NOT v_rejected THEN RAISE EXCEPTION 'parser accepted zero assertion lifetime'; END IF;
+
+    v_bad := set_byte(v_payload, 130, 61);
+    v_rejected := false;
+    BEGIN
+        PERFORM pg_temp.snarg_decode_tenant_assertion_v1(v_bad);
+    EXCEPTION WHEN OTHERS THEN v_rejected := true;
+    END;
+    IF NOT v_rejected THEN RAISE EXCEPTION 'parser accepted lifetime over 60 seconds'; END IF;
+
+    RAISE NOTICE 'PASS: independent PostgreSQL decoder matches all v1 fixture fields and rejects all truncations, trailing bytes, bad magic/version/algorithm, actor, UTF-8, string lengths, lifetime, NUL, and oversized payload';
 END
 $contract$;
