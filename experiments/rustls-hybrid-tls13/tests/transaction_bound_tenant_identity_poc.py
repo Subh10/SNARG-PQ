@@ -230,8 +230,9 @@ def main():
                       AND p.subject='ci-target-tenant-a'
                     GROUP BY m.membership_id"""
             )
-            assert authority_cur.fetchone() == (provisioned_membership_id, 0), \\
-                "verified provisioning must create a membership without default roles"
+            assert (
+                authority_cur.fetchone() == (provisioned_membership_id, 0)
+            ), "verified provisioning must create a membership without default roles"
             authority_cur.execute(
                 """SELECT count(*) FROM snarg_control.authority_audit
                     WHERE tenant_id='tenant-a' AND actor_issuer='ci-broker'
@@ -240,8 +241,9 @@ def main():
                       AND target_id=%s AND reason_code='verified_ci_test'""",
                 (str(provisioned_membership_id),),
             )
-            assert authority_cur.fetchone()[0] == 1, \\
-                "verifier-derived actor audit event missing"
+            assert (
+                authority_cur.fetchone()[0] == 1
+            ), "verifier-derived actor audit event missing"
     assert_provisioning_denied(signing_key)
     cur_a.execute("SELECT tenant_id, record_id FROM snarg_identity.tenant_records ORDER BY record_id")
     rows_a = cur_a.fetchall()
