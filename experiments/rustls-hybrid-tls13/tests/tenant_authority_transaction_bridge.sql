@@ -21,6 +21,12 @@ GRANT SELECT ON snarg_identity.bindings TO snarg_membership_provisioner_owner;
 GRANT UPDATE (updated_at) ON snarg_control.tenant_authority_state,
     snarg_control.catalogue_state TO snarg_identity_verifier_owner;
 
+-- The provisioning definer takes the same version-row locks before making
+-- an authorization decision. PostgreSQL requires UPDATE privilege for
+-- SELECT ... FOR SHARE; only non-authoritative timestamp columns are exposed.
+GRANT UPDATE (updated_at) ON snarg_control.tenant_authority_state,
+    snarg_control.catalogue_state TO snarg_membership_provisioner_owner;
+
 CREATE FUNCTION snarg_control.authorize_current_operation(
     p_resource_key text,
     p_action_key text
@@ -149,6 +155,20 @@ BEGIN
 
     IF NOT FOUND OR v_actor_type <> 'human' THEN
         RAISE EXCEPTION 'verified human administrator context required'
+            USING ERRCODE = '42501';
+    END IF;
+
+    -- Hold a stable authority snapshot until this transaction ends. The
+    -- triggers that advance these rows on tenant, membership, principal,
+    -- role, and permission changes must wait, preventing a revoke/grant race
+    -- between the authorization decision and the membership+audit commit.
+    PERFORM 1
+      FROM snarg_control.tenant_authority_state AS s
+      CROSS JOIN snarg_control.catalogue_state AS c
+     WHERE s.tenant_id = v_tenant_id AND c.singleton
+     FOR SHARE OF s, c;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'tenant authority state is unavailable'
             USING ERRCODE = '42501';
     END IF;
 
