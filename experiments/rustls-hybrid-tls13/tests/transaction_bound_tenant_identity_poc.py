@@ -53,6 +53,15 @@ def provision(signing_key):
                      FROM snarg_control.principals
                     WHERE issuer='ci-broker' AND subject='ci-user-tenant-a'"""
             )
+            # The race-test target already belongs to tenant-b. Provisioning
+            # under a tenant-a identity must add only a tenant-a episode and
+            # must not rewrite or replace the independent tenant-b membership.
+            cur.execute(
+                """INSERT INTO snarg_control.memberships(tenant_id,principal_id,status)
+                   SELECT 'tenant-b',principal_id,'active'
+                     FROM snarg_control.principals
+                    WHERE issuer='ci-broker' AND subject='ci-race-target-tenant-a'"""
+            )
             cur.execute(
                 """INSERT INTO snarg_control.roles(role_key,status,catalog_version)
                    VALUES ('ci.membership.admin','active',1)"""
@@ -253,6 +262,19 @@ def assert_provisioning_revocation_serialization(signing_key):
                 assert verify_cur.fetchone()[0] == 1, (
                     "provisioning did not commit before the serialized revocation"
                 )
+                verify_cur.execute(
+                    """SELECT tenant_id, status
+                         FROM snarg_control.memberships
+                        WHERE principal_id = (
+                            SELECT principal_id FROM snarg_control.principals
+                             WHERE issuer='ci-broker'
+                               AND subject='ci-race-target-tenant-a'
+                        )
+                        ORDER BY tenant_id"""
+                )
+                assert verify_cur.fetchall() == [
+                    ("tenant-a", "active"), ("tenant-b", "active")
+                ], "tenant-a provisioning modified the target's tenant-b membership"
     finally:
         holder.rollback()
         holder.close()
