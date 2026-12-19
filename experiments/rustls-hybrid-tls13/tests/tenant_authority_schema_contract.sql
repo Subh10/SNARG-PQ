@@ -74,6 +74,15 @@ BEGIN
 
   rejected := false;
   BEGIN
+    DELETE FROM aegis_authority.authority_memberships
+     WHERE membership_id = membership_a;
+  EXCEPTION WHEN OTHERS THEN
+    rejected := true;
+  END;
+  IF NOT rejected THEN RAISE EXCEPTION 'authority membership deletion was accepted'; END IF;
+
+  rejected := false;
+  BEGIN
     UPDATE aegis_authority.authority_principals
        SET subject = 'attacker-controlled-subject'
      WHERE principal_id = principal_a;
