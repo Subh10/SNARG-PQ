@@ -234,6 +234,19 @@ BEGIN
     IF NOT v_rejected THEN
         RAISE EXCEPTION 'authorization decision ledger accepted UPDATE';
     END IF;
+
+    v_rejected := false;
+    BEGIN
+        UPDATE snarg_control.principals
+           SET principal_type = 'service'
+         WHERE issuer = 'https://bridge-issuer.example'
+           AND subject = 'verified-subject-1';
+    EXCEPTION WHEN OTHERS THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'immutable principal actor class was changed';
+    END IF;
 END
 $decision_ledger$;
 
