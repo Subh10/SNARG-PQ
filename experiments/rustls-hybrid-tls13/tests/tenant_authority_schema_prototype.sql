@@ -56,10 +56,16 @@ CREATE TABLE snarg_control.memberships (
     not_before timestamptz NOT NULL DEFAULT clock_timestamp(),
     expires_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    UNIQUE (tenant_id, principal_id),
     UNIQUE (tenant_id, membership_id),
     CHECK (expires_at IS NULL OR expires_at > not_before)
 );
+
+-- Preserve immutable revoked episodes while allowing an explicitly audited
+-- re-provisioning to create a new membership row. Only one non-revoked
+-- (active or suspended) episode may exist for a tenant/principal pair.
+CREATE UNIQUE INDEX memberships_one_live_episode_uq
+    ON snarg_control.memberships (tenant_id, principal_id)
+    WHERE status IN ('active', 'suspended');
 
 CREATE INDEX memberships_principal_lookup_idx
     ON snarg_control.memberships (principal_id, tenant_id, status);
