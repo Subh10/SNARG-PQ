@@ -11,7 +11,13 @@ INSERT INTO snarg_control.tenants (tenant_id, display_name, status) VALUES
 
 INSERT INTO snarg_control.principals (issuer, subject, principal_type, status) VALUES
     ('https://issuer.example', 'user-001', 'human', 'active'),
-    ('https://issuer.example', 'user-suspended', 'human', 'suspended');
+    ('https://issuer.example', 'user-suspended', 'human', 'suspended'),
+    ('https://issuer.example', 'user-revoked', 'human', 'revoked'),
+    ('https://issuer.example', 'user-expired', 'human', 'active'),
+    ('https://issuer.example', 'user-future', 'human', 'active'),
+    ('https://issuer.example', 'user-membership-suspended', 'human', 'active'),
+    ('https://issuer.example', 'user-membership-revoked', 'human', 'active'),
+    ('https://issuer.example', 'user-inactive-role', 'human', 'active');
 
 INSERT INTO snarg_control.roles (role_key, status, catalog_version)
 VALUES ('tenant.reader', 'active', 1), ('tenant.inactive', 'inactive', 1);
@@ -24,7 +30,8 @@ INSERT INTO snarg_control.role_permissions (role_id, permission_id)
 SELECT r.role_id, p.permission_id
 FROM snarg_control.roles AS r
 JOIN snarg_control.permissions AS p ON p.resource_key = 'security.events'
-WHERE r.role_key = 'tenant.reader';
+WHERE r.role_key IN ('tenant.reader', 'tenant.inactive')
+  AND p.action_key = 'read';
 
 INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
 SELECT 'tenant-alpha', principal_id, 'active'
@@ -38,13 +45,42 @@ INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
 SELECT 'tenant-alpha', principal_id, 'active'
 FROM snarg_control.principals WHERE subject = 'user-suspended';
 
+INSERT INTO snarg_control.memberships (tenant_id, principal_id, status, not_before, expires_at)
+SELECT 'tenant-alpha', principal_id, 'active', clock_timestamp() - interval '1 hour',
+       clock_timestamp() - interval '1 second'
+FROM snarg_control.principals WHERE subject = 'user-expired';
+
+INSERT INTO snarg_control.memberships (tenant_id, principal_id, status, not_before)
+SELECT 'tenant-alpha', principal_id, 'active', clock_timestamp() + interval '1 hour'
+FROM snarg_control.principals WHERE subject = 'user-future';
+
+INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
+SELECT 'tenant-alpha', principal_id, 'suspended'
+FROM snarg_control.principals WHERE subject = 'user-membership-suspended';
+
+INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
+SELECT 'tenant-alpha', principal_id, 'revoked'
+FROM snarg_control.principals WHERE subject = 'user-membership-revoked';
+
+INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
+SELECT 'tenant-alpha', principal_id, 'active'
+FROM snarg_control.principals
+WHERE subject IN ('user-revoked', 'user-inactive-role');
+
 INSERT INTO snarg_control.membership_roles (tenant_id, membership_id, role_id, granted_by)
 SELECT m.tenant_id, m.membership_id, r.role_id, 'https://issuer.example/admin'
 FROM snarg_control.memberships AS m
 JOIN snarg_control.principals AS p ON p.principal_id = m.principal_id
-CROSS JOIN snarg_control.roles AS r
-WHERE p.subject = 'user-001' AND m.tenant_id = 'tenant-alpha'
-  AND r.role_key = 'tenant.reader';
+JOIN snarg_control.roles AS r
+  ON r.role_key = CASE
+      WHEN p.subject = 'user-inactive-role' THEN 'tenant.inactive'
+      ELSE 'tenant.reader'
+  END
+WHERE m.tenant_id = 'tenant-alpha'
+  AND p.subject IN (
+      'user-001', 'user-revoked', 'user-expired', 'user-future',
+      'user-membership-suspended', 'user-membership-revoked', 'user-inactive-role'
+  );
 
 DO $test$
 DECLARE
@@ -79,6 +115,45 @@ BEGIN
         'https://issuer.example', 'user-suspended', 'tenant-alpha', 'security.events', 'read'
     ) THEN
         RAISE EXCEPTION 'suspended principal must deny';
+    END IF;
+
+    IF snarg_control.authorize_operation(
+        'https://issuer.example', 'user-revoked', 'tenant-alpha', 'security.events', 'read'
+    ) THEN
+        RAISE EXCEPTION 'revoked principal must deny';
+    END IF;
+
+    IF snarg_control.authorize_operation(
+        'https://issuer.example', 'user-expired', 'tenant-alpha', 'security.events', 'read'
+    ) THEN
+        RAISE EXCEPTION 'expired membership must deny';
+    END IF;
+
+    IF snarg_control.authorize_operation(
+        'https://issuer.example', 'user-future', 'tenant-alpha', 'security.events', 'read'
+    ) THEN
+        RAISE EXCEPTION 'membership before not_before must deny';
+    END IF;
+
+    IF snarg_control.authorize_operation(
+        'https://issuer.example', 'user-membership-suspended', 'tenant-alpha',
+        'security.events', 'read'
+    ) THEN
+        RAISE EXCEPTION 'suspended membership must deny';
+    END IF;
+
+    IF snarg_control.authorize_operation(
+        'https://issuer.example', 'user-membership-revoked', 'tenant-alpha',
+        'security.events', 'read'
+    ) THEN
+        RAISE EXCEPTION 'revoked membership must deny';
+    END IF;
+
+    IF snarg_control.authorize_operation(
+        'https://issuer.example', 'user-inactive-role', 'tenant-alpha',
+        'security.events', 'read'
+    ) THEN
+        RAISE EXCEPTION 'inactive role must deny';
     END IF;
 
     -- An identity is issuer+subject, not email/display name; duplicate identity
