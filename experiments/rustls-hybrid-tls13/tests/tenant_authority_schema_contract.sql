@@ -84,6 +84,16 @@ BEGIN
 
   rejected := false;
   BEGIN
+    UPDATE aegis_authority.authority_memberships
+       SET tenant_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+     WHERE membership_id = membership_a;
+  EXCEPTION WHEN OTHERS THEN
+    rejected := true;
+  END;
+  IF NOT rejected THEN RAISE EXCEPTION 'membership tenant binding was changed'; END IF;
+
+  rejected := false;
+  BEGIN
     INSERT INTO aegis_authority.authority_membership_roles
       (tenant_id, membership_id, role_id)
     VALUES (tenant_a, membership_a, role_b);
