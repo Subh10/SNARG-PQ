@@ -189,12 +189,15 @@ BEGIN
        OR has_table_privilege('snarg_broker_runtime', 'snarg_control.authority_audit', 'INSERT') THEN
         RAISE EXCEPTION 'broker runtime has direct table privilege';
     END IF;
-    IF NOT has_function_privilege(
+    -- The current predicate accepts issuer, subject, and tenant as parameters.
+    -- Until it derives them from a verified transaction-bound identity, the
+    -- broker must not be able to invoke it (otherwise it can impersonate users).
+    IF has_function_privilege(
         'snarg_broker_runtime',
         'snarg_control.authorize_operation(text,text,text,text,text)',
         'EXECUTE'
     ) THEN
-        RAISE EXCEPTION 'broker runtime lacks the narrow authorization function';
+        RAISE EXCEPTION 'broker runtime can invoke authorization with caller-asserted identity';
     END IF;
 
     IF EXISTS (
