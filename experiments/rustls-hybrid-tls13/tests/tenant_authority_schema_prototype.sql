@@ -138,7 +138,9 @@ CREATE TRIGGER authority_audit_no_truncate
 RESET ROLE;
 
 -- The verifier owner can read the minimum authority catalogue. The broker
--- runtime role receives only the narrow authorization function below.
+-- runtime role is deliberately denied the authorization function until the
+-- function derives issuer/subject/tenant from a verified transaction-bound
+-- identity context. Caller-supplied identity parameters are not authentication.
 GRANT SELECT ON snarg_control.tenants, snarg_control.principals,
     snarg_control.memberships, snarg_control.roles,
     snarg_control.permissions, snarg_control.membership_roles,
@@ -192,11 +194,14 @@ $function$;
 ALTER FUNCTION snarg_control.authorize_operation(text, text, text, text, text)
     OWNER TO snarg_identity_verifier_owner;
 REVOKE ALL ON FUNCTION snarg_control.authorize_operation(text, text, text, text, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION snarg_control.authorize_operation(text, text, text, text, text)
-    TO snarg_broker_runtime;
+-- Fail closed: do not expose caller-asserted identity parameters to the broker.
+-- A later bridge must derive identity from the verified transaction binding and
+-- must be covered by spoofing, replay, pooler, and privilege regression tests.
+REVOKE ALL ON FUNCTION snarg_control.authorize_operation(text, text, text, text, text)
+    FROM PUBLIC, snarg_broker_runtime;
 
--- No table privileges are granted to the broker runtime role. Its only
--- supported read path is the exact, operation-scoped authorization predicate.
+-- No table or authorization-function privileges are granted to the broker
+-- runtime role. The prototype has no enabled broker authorization path yet.
 REVOKE ALL ON ALL TABLES IN SCHEMA snarg_control FROM PUBLIC, snarg_broker_runtime;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA snarg_control FROM PUBLIC, snarg_broker_runtime;
 REVOKE ALL ON FUNCTION snarg_control.reject_authority_audit_mutation() FROM PUBLIC;
