@@ -1,0 +1,17 @@
+version = 3
+
+[[package]]
+name = "ml-kem"
+version = "0.3.4"
+
+[[package]]
+name = "pqcrypto-ml-kem"
+version = "0.1.0"
+
+[[package]]
+name = "rsa"
+version = "0.9.8"
+
+[[package]]
+name = "x25519-dalek"
+version = "2.0.1"

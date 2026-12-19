@@ -1,0 +1,36 @@
+name: AEGIS-PQ Rust PQC Inventory
+description: Inventory post-quantum and classical cryptography dependencies in Rust projects.
+author: AEGIS-PQ
+branding:
+  icon: shield
+  color: blue
+inputs:
+  path:
+    description: Path to the Rust workspace root, relative to the repository.
+    required: false
+    default: .
+  fail-on-classical:
+    description: Fail the action when selected classical public-key dependencies are detected. Inventory is heuristic and does not prove runtime usage.
+    required: false
+    default: "false"
+outputs:
+  report:
+    description: Path to the generated JSON inventory report.
+    value: ${{ steps.scan.outputs.report }}
+  pqc-count:
+    description: Number of recognized post-quantum dependency entries.
+    value: ${{ steps.scan.outputs.pqc-count }}
+  classical-count:
+    description: Number of selected classical public-key dependency entries.
+    value: ${{ steps.scan.outputs.classical-count }}
+runs:
+  using: composite
+  steps:
+    - id: scan
+      shell: bash
+      env:
+        AEGIS_PQ_SCAN_PATH: ${{ inputs.path }}
+        AEGIS_PQ_FAIL_ON_CLASSICAL: ${{ inputs.fail-on-classical }}
+        AEGIS_PQ_REPORT: ${{ runner.temp }}/aegis-pq-inventory.json
+        AEGIS_PQ_SUMMARY: ${{ runner.temp }}/aegis-pq-inventory.md
+      run: python3 "${{ github.action_path }}/tools/pqc_inventory.py"

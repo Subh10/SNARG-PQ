@@ -1,0 +1,13 @@
+version = 3
+
+[[package]]
+name = "ml-kem"
+version = "0.3.4"
+
+[[package]]
+name = "ml-dsa"
+version = "0.1.0"
+
+[[package]]
+name = "slh-dsa"
+version = "0.1.0"

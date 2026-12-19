@@ -1,0 +1,149 @@
+name: PostgreSQL 16 pgsodium verifier runtime smoke
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/postgresql-pgsodium-verifier.yml"
+      - "experiments/rustls-hybrid-tls13/tests/pgsodium_signature_smoke.sql"
+      - "experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.sql"
+      - "experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.py"
+      - "docs/security/**"
+  push:
+    branches:
+      - security/trusted-postgres-tenant-identity
+      - security/transaction-bound-tenant-identity-poc
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pgsodium-verifier-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pgsodium-signature-smoke:
+    name: Build pinned pgsodium and verify detached signatures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install PostgreSQL 16 and pgsodium build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential curl git pkg-config postgresql-16 \
+            postgresql-server-dev-16 pgbouncer
+
+      - name: Build checksum-pinned libsodium 1.0.22
+        run: |
+          curl --fail --location --silent --show-error \
+            https://download.libsodium.org/libsodium/releases/libsodium-1.0.22.tar.gz \
+            --output /tmp/libsodium-1.0.22.tar.gz
+          echo "adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349  /tmp/libsodium-1.0.22.tar.gz" | sha256sum --check
+          tar -xzf /tmp/libsodium-1.0.22.tar.gz -C /tmp
+          cd /tmp/libsodium-1.0.22
+          ./configure --prefix=/usr/local
+          make -j"$(nproc)"
+          sudo make install
+          sudo ldconfig
+          pkg-config --modversion libsodium
+
+      - name: Build pinned pgsodium source
+        env:
+          PGSODIUM_COMMIT: a8b8a2739bab1f7a07445b1c911e2bd1abf67784
+        run: |
+          git clone https://github.com/michelp/pgsodium.git /tmp/pgsodium
+          git -C /tmp/pgsodium checkout --detach "$PGSODIUM_COMMIT"
+          test "$(git -C /tmp/pgsodium rev-parse HEAD)" = "$PGSODIUM_COMMIT"
+          # PostgreSQL's Ubuntu package expects clang-19 for optional LLVM
+          # bitcode. The extension runtime smoke test does not require bitcode.
+          make -C /tmp/pgsodium with_llvm=no
+          sudo make -C /tmp/pgsodium with_llvm=no install
+
+      - name: Start PostgreSQL and install extension
+        run: |
+          sudo pg_ctlcluster 16 main start
+          pg_config --version
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --command="CREATE DATABASE snarg_pgsodium_smoke"
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --command="CREATE EXTENSION pgsodium"
+
+      - name: Verify exact verifier API and signature behavior
+        run: |
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --file=experiments/rustls-hybrid-tls13/tests/pgsodium_signature_smoke.sql
+
+      - name: Apply isolated transaction-bound identity PoC DDL
+        run: |
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --file=experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.sql
+
+      - name: Configure loopback-only CI authentication and PgBouncer transaction pooling
+        run: |
+          # This disposable runner uses trust only on loopback so the test isolates
+          # transaction-pooling identity semantics, not password-auth configuration.
+          # Ubuntu's package may auto-start its system PgBouncer service. Stop it
+          # so the explicitly configured disposable instance owns the test port.
+          sudo systemctl stop pgbouncer.service || true
+          sudo pkill -x pgbouncer || true
+          if ss -ltnH 'sport = :6432' | grep -q .; then
+            echo "Port 6432 is still occupied; refusing to test an unknown PgBouncer instance."
+            ss -ltnp 'sport = :6432' || true
+            exit 1
+          fi
+          sudo sed -i '/^host[[:space:]]\+all[[:space:]]\+all[[:space:]]\+127\.0\.0\.1\/32/s/scram-sha-256/trust/' /etc/postgresql/16/main/pg_hba.conf
+          sudo pg_ctlcluster 16 main reload
+          sudo -u postgres tee /tmp/pgbouncer-userlist.txt >/dev/null <<'EOF'
+          "snarg_runtime_a" "snarg-poc-only"
+          "snarg_runtime_b" "snarg-poc-only"
+          EOF
+          sudo chmod 0600 /tmp/pgbouncer-userlist.txt
+          sudo -u postgres tee /tmp/pgbouncer.ini >/dev/null <<'EOF'
+          [databases]
+          snarg_pgsodium_smoke = host=127.0.0.1 port=5432 dbname=snarg_pgsodium_smoke
+
+          [pgbouncer]
+          listen_addr = 127.0.0.1
+          listen_port = 6432
+          unix_socket_dir = /tmp
+          auth_type = plain
+          auth_file = /tmp/pgbouncer-userlist.txt
+          pool_mode = transaction
+          max_client_conn = 50
+          default_pool_size = 1
+          reserve_pool_size = 0
+          server_reset_query = DISCARD ALL
+          ignore_startup_parameters = extra_float_digits
+          pidfile = /tmp/pgbouncer.pid
+          logfile = /tmp/pgbouncer.log
+          admin_users = postgres
+          EOF
+          sudo chmod 0600 /tmp/pgbouncer.ini
+          sudo -u postgres pgbouncer -d /tmp/pgbouncer.ini
+          for attempt in $(seq 1 30); do
+            if pg_isready -h 127.0.0.1 -p 6432; then break; fi
+            sleep 1
+          done
+          pg_isready -h 127.0.0.1 -p 6432
+          pgbouncer --version
+
+      - name: Install isolated Python smoke-test dependencies
+        run: |
+          python3 -m venv /tmp/snarg-poc-venv
+          /tmp/snarg-poc-venv/bin/pip install --disable-pip-version-check psycopg2-binary pynacl
+
+      - name: Run two-principal transaction-bound tenant isolation smoke
+        run: |
+          # The workspace is runner-owned and may not be traversable by postgres.
+          # Copy the test into a neutral temporary directory before peer-auth execution.
+          install -m 0644 \
+            experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.py \
+            /tmp/transaction_bound_tenant_identity_poc.py
+          sudo -u postgres /tmp/snarg-poc-venv/bin/python \
+            /tmp/transaction_bound_tenant_identity_poc.py

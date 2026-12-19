@@ -1,0 +1,143 @@
+{
+  "schema_version": 1,
+  "benchmark": "AEGIS-PQ synthetic Rust source-scanner negative controls",
+  "scope": "Binary per-file detection benchmark over explicitly labelled synthetic Rust source snippets. A positive fixture contains one supported crate-root path; a negative fixture contains no supported crate-root path in code. Results measure this fixture set only.",
+  "positive": [
+    {
+      "id": "ml-kem-basic",
+      "source": "use ml_kem::MlKem768;",
+      "expected_package": "ml-kem"
+    },
+    {
+      "id": "ml-dsa-basic",
+      "source": "use ml_dsa::MlDsa44;",
+      "expected_package": "ml-dsa"
+    },
+    {
+      "id": "slh-dsa-basic",
+      "source": "let _key = slh_dsa::SigningKey;",
+      "expected_package": "slh-dsa"
+    },
+    {
+      "id": "fips203-spaces",
+      "source": "fips203 :: MlKem768;",
+      "expected_package": "fips203"
+    },
+    {
+      "id": "libcrux-ml-kem",
+      "source": "libcrux_ml_kem::MlKem768;",
+      "expected_package": "libcrux-ml-kem"
+    },
+    {
+      "id": "libcrux-ml-dsa",
+      "source": "libcrux_ml_dsa::SigningKey;",
+      "expected_package": "libcrux-ml-dsa"
+    },
+    {
+      "id": "rsa-basic",
+      "source": "rsa::RsaPrivateKey;",
+      "expected_package": "rsa"
+    },
+    {
+      "id": "ed25519-dalek",
+      "source": "ed25519_dalek :: SigningKey;",
+      "expected_package": "ed25519-dalek"
+    },
+    {
+      "id": "x25519-dalek",
+      "source": "x25519_dalek::PublicKey;",
+      "expected_package": "x25519-dalek"
+    },
+    {
+      "id": "p256-basic",
+      "source": "p256::SecretKey;",
+      "expected_package": "p256"
+    },
+    {
+      "id": "p384-basic",
+      "source": "p384::SecretKey;",
+      "expected_package": "p384"
+    },
+    {
+      "id": "p521-basic",
+      "source": "p521::SecretKey;",
+      "expected_package": "p521"
+    },
+    {
+      "id": "k256-basic",
+      "source": "k256::SecretKey;",
+      "expected_package": "k256"
+    },
+    {
+      "id": "curve25519-dalek",
+      "source": "curve25519_dalek::scalar::Scalar;",
+      "expected_package": "curve25519-dalek"
+    }
+  ],
+  "negative": [
+    {
+      "id": "line-comment",
+      "source": "// ml_kem::Fake"
+    },
+    {
+      "id": "nested-block-comment",
+      "source": "/* outer /* rsa::Fake */ still comment */"
+    },
+    {
+      "id": "doc-comment",
+      "source": "/// Example: use ml_dsa::SigningKey;"
+    },
+    {
+      "id": "ordinary-string",
+      "source": "const S: &str = \"ml_kem::StringOnly\";"
+    },
+    {
+      "id": "raw-string",
+      "source": "const S: &str = r###\"rsa::RawStringOnly\"###;"
+    },
+    {
+      "id": "byte-string",
+      "source": "const S: &[u8] = b\"p256::ByteStringOnly\";"
+    },
+    {
+      "id": "raw-byte-string",
+      "source": "const S: &[u8] = br###\"x25519_dalek::RawByteOnly\"###;"
+    },
+    {
+      "id": "escaped-string",
+      "source": "const S: &str = \"quote: \\\" ml_dsa::Hidden\";"
+    },
+    {
+      "id": "identifier-lookalike",
+      "source": "use ml_kem_helpers::Thing;"
+    },
+    {
+      "id": "unknown-crate",
+      "source": "use unknown_crypto::Thing;"
+    },
+    {
+      "id": "nested-module",
+      "source": "wrapper::ml_kem::LocalModuleType;"
+    },
+    {
+      "id": "deep-nested-module",
+      "source": "outer::inner::rsa::LocalKey;"
+    },
+    {
+      "id": "name-in-string",
+      "source": "let label = \"ed25519_dalek\";"
+    },
+    {
+      "id": "doc-attribute-string",
+      "source": "#[doc = \"Example: p384::SecretKey\"] struct Example;"
+    },
+    {
+      "id": "unrelated-identifiers",
+      "source": "struct MlKem768; fn rsa_key() {} let p256_name = 1;"
+    },
+    {
+      "id": "plain-rust",
+      "source": "fn main() { let answer = 42; assert_eq!(answer, 42); }"
+    }
+  ]
+}

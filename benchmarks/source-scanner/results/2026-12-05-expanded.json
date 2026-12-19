@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "benchmark_date": "2026-12-05",
+  "benchmark_commit": "967a78202840fee852131f446458a503a9059c59",
+  "workflow_run": "https://github.com/Subh10/Subh10-aegis-pq/actions/runs/47536729182",
+  "artifact": "https://github.com/Subh10/Subh10-aegis-pq/actions/runs/47536729182/artifacts/15939154712",
+  "metric_scope": "six complete, explicitly audited upstream Rust source files only",
+  "true_positive": 8,
+  "false_positive": 0,
+  "false_negative": 0,
+  "precision": 1,
+  "recall": 1,
+  "true_negative": null,
+  "specificity": null,
+  "audited_files": [
+    {
+      "repository": "RustCrypto/signatures",
+      "commit": "69d25bc5ba2f1512104e0341e1155801af28d053",
+      "path": "ml-dsa/benches/ml_dsa.rs",
+      "expected": [
+        "ml-dsa"
+      ],
+      "detected": [
+        "ml-dsa"
+      ]
+    },
+    {
+      "repository": "RustCrypto/RSA",
+      "commit": "90fb18719b3bf1bcf3ed008e7cdc73d4d68bec5b",
+      "path": "marvin-toolkit/src/main.rs",
+      "expected": [
+        "rsa"
+      ],
+      "detected": [
+        "rsa"
+      ]
+    },
+    {
+      "repository": "dalek-cryptography/x25519-dalek",
+      "commit": "2ddda07333e5028698d8618428c783264ae38b40",
+      "path": "benches/x25519.rs",
+      "expected": [
+        "x25519-dalek"
+      ],
+      "detected": [
+        "x25519-dalek"
+      ]
+    },
+    {
+      "repository": "ctf16/rustls-provider-rustcrypto-pq",
+      "commit": "ca7acfa4d980ef70a2f3ed3eac52ae198e656609",
+      "path": "src/kx.rs",
+      "expected": [
+        "ml-kem",
+        "x25519-dalek"
+      ],
+      "detected": [
+        "ml-kem",
+        "x25519-dalek"
+      ]
+    },
+    {
+      "repository": "RustCrypto/KEMs",
+      "commit": "b26db85a9b44e532a0167333ce34743b6886e22c",
+      "path": "ml-kem/src/lib.rs",
+      "expected": [],
+      "detected": []
+    },
+    {
+      "repository": "RustCrypto/rustls-rustcrypto",
+      "commit": "69e771683955d7b32c96b11908e9a9b00f0d51fe",
+      "path": "src/kx.rs",
+      "expected": [
+        "p256",
+        "p384",
+        "x25519-dalek"
+      ],
+      "detected": [
+        "p256",
+        "p384",
+        "x25519-dalek"
+      ]
+    }
+  ],
+  "limitations": [
+    "The metric universe is limited to supported package references in the six fully labelled files.",
+    "The six files are a small convenience sample, not a representative sample of Rust projects.",
+    "No true-negative universe is defined; specificity is not measured.",
+    "Lexical crate-path evidence does not prove dependency alias resolution, call reachability, runtime use, algorithm configuration, security, or quantum safety."
+  ]
+}

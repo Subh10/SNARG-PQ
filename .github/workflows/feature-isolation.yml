@@ -1,0 +1,89 @@
+name: Integrate feature isolation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: feature-isolation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  feature-isolation:
+    name: Verify opt-in cryptographic dependency boundaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+      - name: Check feature dependency boundaries
+        run: |
+          python3 - <<'PY'
+          import subprocess
+
+          cases = {
+              "default": {
+                  "features": [],
+                  "required": set(),
+                  "forbidden": {"ml-kem", "zeroize", "aws-lc-rs", "aes-gcm-siv", "aes", "polyval"},
+              },
+              "ml-kem-api": {
+                  "features": ["ml-kem-api"],
+                  "required": {"ml-kem", "zeroize"},
+                  "forbidden": {"aws-lc-rs", "aes-gcm-siv", "aes", "polyval"},
+              },
+              "ml-kem-kdf": {
+                  "features": ["ml-kem-kdf"],
+                  "required": {"ml-kem", "zeroize", "aws-lc-rs"},
+                  "forbidden": {"aes-gcm-siv", "aes", "polyval"},
+              },
+              "ml-kem-aead": {
+                  "features": ["ml-kem-aead"],
+                  "required": {"ml-kem", "zeroize", "aws-lc-rs", "aes-gcm-siv", "aes", "polyval"},
+                  "forbidden": set(),
+              },
+          }
+
+          for label, case in cases.items():
+              command = [
+                  "cargo", "tree", "-p", "snarg-pq-core",
+                  "--no-default-features", "-e", "normal", "--prefix", "none", "--format", "{p}",
+              ]
+              if case["features"]:
+                  command.extend(["--features", ",".join(case["features"])])
+              print(f"Checking {label}: {command}")
+              result = subprocess.run(
+                  command, check=True, capture_output=True, text=True
+              )
+              output = result.stdout
+              package_names = {
+                  line.split()[0].split(" v", 1)[0]
+                  for line in output.splitlines()
+                  if line.strip()
+              }
+              missing = case["required"] - package_names
+              unexpected = case["forbidden"] & package_names
+              if missing or unexpected:
+                  print(output)
+                  raise SystemExit(
+                      f"{label}: missing={sorted(missing)}, "
+                      f"unexpected_optional_crypto_deps={sorted(unexpected)}"
+                  )
+              print(
+                  f"{label}: dependency boundary OK; "
+                  f"required={sorted(case['required'])}"
+              )
+          PY
+      - name: Compile each supported feature boundary
+        run: |
+          cargo check -p snarg-pq-core --no-default-features
+          cargo check -p snarg-pq-core --no-default-features --features snarg-pq-core/ml-kem-api
+          cargo check -p snarg-pq-core --no-default-features --features snarg-pq-core/ml-kem-kdf
+          cargo check -p snarg-pq-core --no-default-features --features snarg-pq-core/ml-kem-aead

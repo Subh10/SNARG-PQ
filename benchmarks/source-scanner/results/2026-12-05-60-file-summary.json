@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "benchmark": "AEGIS-PQ Rust source scanner audited-file benchmark",
+  "measured_at": "2026-12-05",
+  "source_commit": "2fe37b41b23c2ccbcd3f92b81b5b830a918a64f3",
+  "audited_files": 60,
+  "pinned_repositories": 15,
+  "true_positive": 47,
+  "false_positive": 0,
+  "false_negative": 0,
+  "true_negative": null,
+  "precision": 1,
+  "recall": 1,
+  "specificity": null,
+  "metric_scope": "audited files only",
+  "note": "Metrics apply only to the 60 manually reviewed complete source files in manifest.json. No true-negative universe is defined; do not infer ecosystem-wide accuracy, runtime use, or security.",
+  "workflow_run_id": 47540127279,
+  "artifact_id": 15941207196
+}

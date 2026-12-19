@@ -1,0 +1,81 @@
+name: SPIRE workload-attestation lab
+
+on:
+  pull_request:
+    paths:
+      - "experiments/spire-workload-attestation/**"
+      - ".github/workflows/spire-workload-attestation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-spire-lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download pinned SPIRE 1.16.0 release
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="spire-1.16.0-linux-amd64-musl.tar.gz"
+          url="https://github.com/spiffe/spire/releases/download/v1.16.0/$archive"
+          expected="7bcf5e167151a1fc58293768462b44e155ba8784214582aefa6adf18c633d1d5"
+          curl --fail --location --retry 3 "$url" --output "$archive"
+          echo "$expected  $archive" | sha256sum --check -
+          tar -xzf "$archive"
+          echo "SPIRE_HOME=$GITHUB_WORKSPACE/spire-1.16.0" >> "$GITHUB_ENV"
+
+      - name: Validate release binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$SPIRE_HOME/bin/spire-server" --version
+          "$SPIRE_HOME/bin/spire-agent" --version
+
+      - name: Run local issuance smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash experiments/spire-workload-attestation/run-issuance-smoke.sh
+
+      - name: Run distinct-UID negative diagnostic
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SPIRE_LAB_DIR="$GITHUB_WORKSPACE/.spire-workload-attestation-lab"
+          bash experiments/spire-workload-attestation/run-negative-uid-test.sh
+
+      - name: Observe Workload API updates
+        shell: bash
+        env:
+          SPIRE_ROTATION_OBSERVE_SECONDS: "100"
+        run: |
+          set -euo pipefail
+          export SPIRE_LAB_DIR="$GITHUB_WORKSPACE/.spire-workload-attestation-lab"
+          bash experiments/spire-workload-attestation/run-rotation-observation.sh
+
+      - name: Observe server outage and recovery
+        shell: bash
+        env:
+          SPIRE_OUTAGE_SECONDS: "12"
+          SPIRE_RECOVERY_OBSERVE_SECONDS: "75"
+        run: |
+          set -euo pipefail
+          export SPIRE_LAB_DIR="$GITHUB_WORKSPACE/.spire-workload-attestation-lab"
+          bash experiments/spire-workload-attestation/run-outage-recovery-observation.sh
+
+      - name: Upload lab evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spire-workload-attestation-evidence
+          path: |
+            .spire-workload-attestation-lab/*.log
+            .spire-workload-attestation-lab/*.pem
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 7

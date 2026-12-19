@@ -1,0 +1,74 @@
+name: Integrate API fuzz smoke
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integrate-fuzz-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz-smoke:
+    name: Build fuzz targets and run bounded smoke campaigns
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RUSTUP_TOOLCHAIN: nightly-2026-12-08
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install nightly Rust
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: nightly-2026-12-08
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --version 0.13.2 --locked
+      - name: Record fuzz toolchain versions
+        run: |
+          rustc --version --verbose
+          cargo --version
+          cargo fuzz --version
+      - name: Test fuzz input layout contracts
+        run: cargo test --manifest-path fuzz/Cargo.toml --lib
+      - name: Test deterministic seed corpus contracts
+        working-directory: fuzz
+        run: python3 -m unittest discover -s tests -p 'test_*.py'
+      - name: Verify fuzz dependency lockfile
+        run: cargo check --manifest-path fuzz/Cargo.toml --locked
+      - name: Generate deterministic seed corpora
+        working-directory: fuzz
+        run: python3 scripts/seed_corpora.py
+      - name: Write fuzz campaign evidence manifest
+        working-directory: fuzz
+        run: python3 scripts/write_campaign_manifest.py
+      - name: Build fuzz targets
+        working-directory: fuzz
+        run: cargo fuzz build
+      - name: Fuzz AEAD open input handling
+        working-directory: fuzz
+        run: cargo fuzz run aead_open -- -runs=256 -max_len=4126 -timeout=10 -rss_limit_mb=2048
+      - name: Fuzz authenticated AEAD round trips
+        working-directory: fuzz
+        run: cargo fuzz run aead_roundtrip -- -runs=256 -max_len=4126 -timeout=10 -rss_limit_mb=2048
+      - name: Fuzz HKDF input bounds
+        working-directory: fuzz
+        run: cargo fuzz run hkdf_inputs -- -runs=256 -max_len=4096 -timeout=10 -rss_limit_mb=2048
+      - name: Fuzz ML-KEM decapsulation ciphertext contents
+        working-directory: fuzz
+        run: cargo fuzz run ml_kem_decapsulate -- -runs=256 -max_len=1088 -timeout=10 -rss_limit_mb=2048
+      - name: Preserve fuzz campaign evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: integrate-fuzz-smoke-evidence
+          path: |
+            fuzz/campaign-metadata.json
+            fuzz/corpus/**
+            fuzz/artifacts/**
+          if-no-files-found: ignore
+          retention-days: 14

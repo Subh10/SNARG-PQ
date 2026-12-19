@@ -1,0 +1,87 @@
+name: Source scanner audited-file benchmark
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/source-scanner-benchmark.yml'
+      - 'benchmarks/source-scanner/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/source-scanner-benchmark.yml'
+      - 'benchmarks/source-scanner/**'
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: Pinned upstream source benchmark
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+      - name: Clone pinned upstream repositories
+        run: |
+          set -euo pipefail
+          mkdir -p benchmark-repos
+          git clone --filter=blob:none https://github.com/RustCrypto/signatures benchmark-repos/signatures
+          git -C benchmark-repos/signatures checkout 69d25bc5ba2f1512104e0341e1155801af28d053
+          git clone --filter=blob:none https://github.com/RustCrypto/RSA benchmark-repos/rsa
+          git -C benchmark-repos/rsa checkout 90fb18719b3bf1bcf3ed008e7cdc73d4d68bec5b
+          git clone --filter=blob:none https://github.com/dalek-cryptography/x25519-dalek benchmark-repos/x25519-dalek
+          git -C benchmark-repos/x25519-dalek checkout 2ddda07333e5028698d8618428c783264ae38b40
+          git clone --filter=blob:none https://github.com/ctf16/rustls-provider-rustcrypto-pq benchmark-repos/rustls-provider-rustcrypto-pq
+          git -C benchmark-repos/rustls-provider-rustcrypto-pq checkout ca7acfa4d980ef70a2f3ed3eac52ae198e656609
+          git clone --filter=blob:none https://github.com/RustCrypto/KEMs benchmark-repos/kems
+          git -C benchmark-repos/kems checkout b26db85a9b44e532a0167333ce34743b6886e22c
+          git clone --filter=blob:none https://github.com/RustCrypto/rustls-rustcrypto benchmark-repos/rustls-rustcrypto
+          git -C benchmark-repos/rustls-rustcrypto checkout 69e771683955d7b32c96b11908e9a9b00f0d51fe
+          git clone --filter=blob:none https://github.com/RustCrypto/elliptic-curves benchmark-repos/elliptic-curves
+          git -C benchmark-repos/elliptic-curves checkout fd4844754fcbf2cd47b65dba0dc9de1231fa9239
+          git clone --filter=blob:none https://github.com/RustCrypto/AEADs benchmark-repos/aeads
+          git -C benchmark-repos/aeads checkout 1ad3316086100abe545d3233bf30065fa54d78f7
+          git clone --filter=blob:none https://github.com/RustCrypto/crypto-bigint benchmark-repos/crypto-bigint
+          git -C benchmark-repos/crypto-bigint checkout 08da0ded2bfd0edd55195fb337c37e6312d9aa83
+          git clone --filter=blob:none https://github.com/RustCrypto/traits benchmark-repos/traits
+          git -C benchmark-repos/traits checkout 6c1eab1e083dca513e2feda52a622ee9a3541262
+          git clone --filter=blob:none https://github.com/RustCrypto/hashes benchmark-repos/hashes
+          git -C benchmark-repos/hashes checkout 5f186a8d61939c22c66ce962835f851f85aad176
+          git clone --filter=blob:none https://github.com/RustCrypto/block-ciphers benchmark-repos/block-ciphers
+          git -C benchmark-repos/block-ciphers checkout 9a84f2f8b581f62bcd00e16b5e11a2f6251916ee
+          git clone --filter=blob:none https://github.com/RustCrypto/stream-ciphers benchmark-repos/stream-ciphers
+          git -C benchmark-repos/stream-ciphers checkout 6ed73d673f46fcc33fde29c861e232e5568e8c7c
+          git clone --filter=blob:none https://github.com/RustCrypto/password-hashes benchmark-repos/password-hashes
+          git -C benchmark-repos/password-hashes checkout b26f94fc39afe15839caef7d5dd1a505f2d10a4a
+          git clone --filter=blob:none https://github.com/dalek-cryptography/curve25519-dalek benchmark-repos/curve25519-dalek
+          git -C benchmark-repos/curve25519-dalek checkout 015e476fa92ae2b12e4f4e9879ad9942ad95f2b1
+      - name: Build Discover CLI
+        run: cargo build --release -p snarg-pq-core --bin snarg-pq-discover
+      - name: Run synthetic negative-control benchmark
+        run: |
+          set -o pipefail
+          mkdir -p benchmark-results
+          python3 benchmarks/source-scanner/negative_controls.py \
+            --discover-bin "$GITHUB_WORKSPACE/target/release/snarg-pq-discover" \
+            | tee benchmark-results/source-scanner-negative-controls.json
+      - name: Run audited-file benchmark
+        run: |
+          set -o pipefail
+          mkdir -p benchmark-results
+          python3 benchmarks/source-scanner/run.py \
+            --discover-bin "$GITHUB_WORKSPACE/target/release/snarg-pq-discover" \
+            --repos-dir "$GITHUB_WORKSPACE/benchmark-repos" \
+            | tee benchmark-results/source-scanner-results.json
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aegis-pq-source-scanner-benchmark
+          path: benchmark-results/
+          if-no-files-found: warn

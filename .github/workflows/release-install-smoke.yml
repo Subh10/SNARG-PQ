@@ -1,0 +1,91 @@
+name: Released Action install smoke test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  released-action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: PQC-only inventory
+        id: pqc
+        uses: Subh10/Subh10-aegis-pq@v0.1.0
+        with:
+          path: tests/fixtures/marketplace/pqc
+          fail-on-classical: "true"
+
+      - name: Assert PQC-only outputs and JSON
+        env:
+          REPORT: ${{ steps.pqc.outputs.report }}
+          PQC_COUNT: ${{ steps.pqc.outputs.pqc-count }}
+          CLASSICAL_COUNT: ${{ steps.pqc.outputs.classical-count }}
+        run: |
+          test "$PQC_COUNT" = "3"
+          test "$CLASSICAL_COUNT" = "0"
+          python3 - "$REPORT" <<'PY'
+          import json, sys
+          from pathlib import Path
+          data = json.loads(Path(sys.argv[1]).read_text())
+          assert data["counts"] == {"post_quantum": 3, "selected_classical_public_key": 0}
+          assert len(data["findings"]) == 3
+          print("PQC-only report and outputs verified")
+          PY
+
+      - name: Classical-only inventory
+        id: classical
+        uses: Subh10/Subh10-aegis-pq@v0.1.0
+        with:
+          path: tests/fixtures/marketplace/classical
+          fail-on-classical: "false"
+
+      - name: Assert classical-only outputs
+        env:
+          REPORT: ${{ steps.classical.outputs.report }}
+          PQC_COUNT: ${{ steps.classical.outputs.pqc-count }}
+          CLASSICAL_COUNT: ${{ steps.classical.outputs.classical-count }}
+        run: |
+          test "$PQC_COUNT" = "0"
+          test "$CLASSICAL_COUNT" = "2"
+          python3 -c 'import json,os; d=json.load(open(os.environ["REPORT"])); assert d["counts"]["selected_classical_public_key"] == 2; print("Classical-only report verified")'
+
+      - name: Mixed inventory
+        id: mixed
+        uses: Subh10/Subh10-aegis-pq@v0.1.0
+        with:
+          path: tests/fixtures/marketplace/mixed
+          fail-on-classical: "false"
+
+      - name: Assert mixed outputs
+        env:
+          REPORT: ${{ steps.mixed.outputs.report }}
+          PQC_COUNT: ${{ steps.mixed.outputs.pqc-count }}
+          CLASSICAL_COUNT: ${{ steps.mixed.outputs.classical-count }}
+        run: |
+          test "$PQC_COUNT" = "2"
+          test "$CLASSICAL_COUNT" = "2"
+          python3 -c 'import json,os; d=json.load(open(os.environ["REPORT"])); assert d["counts"] == {"post_quantum": 2, "selected_classical_public_key": 2}; print("Mixed report verified")'
+
+      - name: Classical policy gate must fail
+        id: policy
+        continue-on-error: true
+        uses: Subh10/Subh10-aegis-pq@v0.1.0
+        with:
+          path: tests/fixtures/marketplace/classical
+          fail-on-classical: "true"
+
+      - name: Assert policy gate failure
+        env:
+          POLICY_OUTCOME: ${{ steps.policy.outcome }}
+          CLASSICAL_COUNT: ${{ steps.policy.outputs.classical-count }}
+        run: |
+          test "$POLICY_OUTCOME" = "failure"
+          test "$CLASSICAL_COUNT" = "2"
+          echo "Classical dependency policy gate failed as expected"

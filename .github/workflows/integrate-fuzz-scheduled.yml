@@ -1,0 +1,75 @@
+name: Integrate scheduled fuzz campaigns
+
+on:
+  schedule:
+    - cron: "0 2 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integrate-scheduled-fuzz-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  scheduled-fuzz:
+    name: Extended fuzz campaigns (5 minutes per target)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: nightly-2026-12-08
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install nightly Rust
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: nightly-2026-12-08
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --version 0.13.2 --locked
+      - name: Record fuzz toolchain versions
+        run: |
+          rustc --version --verbose
+          cargo --version
+          cargo fuzz --version
+      - name: Test fuzz input layout contracts
+        run: cargo test --manifest-path fuzz/Cargo.toml --lib
+      - name: Test deterministic seed corpus contracts
+        working-directory: fuzz
+        run: python3 -m unittest discover -s tests -p 'test_*.py'
+      - name: Verify fuzz dependency lockfile
+        run: cargo check --manifest-path fuzz/Cargo.toml --locked
+      - name: Generate deterministic seed corpora
+        working-directory: fuzz
+        run: python3 scripts/seed_corpora.py
+      - name: Write fuzz campaign evidence manifest
+        working-directory: fuzz
+        run: python3 scripts/write_campaign_manifest.py
+      - name: Build fuzz targets
+        working-directory: fuzz
+        run: cargo fuzz build
+      - name: Extended AEAD open campaign
+        working-directory: fuzz
+        run: cargo fuzz run aead_open -- -max_total_time=300 -max_len=4126 -timeout=10 -rss_limit_mb=2048
+      - name: Extended authenticated AEAD round-trip campaign
+        working-directory: fuzz
+        run: cargo fuzz run aead_roundtrip -- -max_total_time=300 -max_len=4126 -timeout=10 -rss_limit_mb=2048
+      - name: Extended HKDF bounds campaign
+        working-directory: fuzz
+        run: cargo fuzz run hkdf_inputs -- -max_total_time=300 -max_len=4096 -timeout=10 -rss_limit_mb=2048
+      - name: Extended ML-KEM decapsulation campaign
+        working-directory: fuzz
+        run: cargo fuzz run ml_kem_decapsulate -- -max_total_time=300 -max_len=1088 -timeout=10 -rss_limit_mb=2048
+      - name: Preserve fuzz corpora and crash artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: integrate-fuzz-corpus-and-artifacts
+          path: |
+            fuzz/campaign-metadata.json
+            fuzz/corpus/**
+            fuzz/artifacts/**
+          if-no-files-found: ignore
+          retention-days: 14

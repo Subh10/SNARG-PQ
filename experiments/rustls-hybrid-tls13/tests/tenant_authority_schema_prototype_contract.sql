@@ -1,0 +1,240 @@
+-- Adversarial contract tests for the SNARG-PQ tenant authority prototype.
+-- Run after tenant_authority_schema_prototype.sql in a disposable PostgreSQL DB.
+-- Tests intentionally roll back all fixture rows.
+
+BEGIN;
+
+INSERT INTO snarg_control.tenants (tenant_id, display_name, status) VALUES
+    ('tenant-alpha', 'Tenant Alpha', 'active'),
+    ('tenant-beta', 'Tenant Beta', 'active'),
+    ('tenant-disabled', 'Disabled Tenant', 'disabled');
+
+INSERT INTO snarg_control.principals (issuer, subject, principal_type, status) VALUES
+    ('https://issuer.example', 'user-001', 'human', 'active'),
+    ('https://issuer.example', 'user-suspended', 'human', 'suspended'),
+    ('https://issuer.example', 'user-revoked', 'human', 'revoked'),
+    ('https://issuer.example', 'user-expired', 'human', 'active'),
+    ('https://issuer.example', 'user-future', 'human', 'active'),
+    ('https://issuer.example', 'user-membership-suspended', 'human', 'active'),
+    ('https://issuer.example', 'user-membership-revoked', 'human', 'active'),
+    ('https://issuer.example', 'user-inactive-role', 'human', 'active');
+
+INSERT INTO snarg_control.roles (role_key, status, catalog_version)
+VALUES ('tenant.reader', 'active', 1), ('tenant.inactive', 'inactive', 1);
+
+INSERT INTO snarg_control.permissions (resource_key, action_key, status, catalog_version)
+VALUES ('security.events', 'read', 'active', 1),
+       ('security.events', 'delete', 'inactive', 1);
+
+INSERT INTO snarg_control.role_permissions (role_id, permission_id)
+SELECT r.role_id, p.permission_id
+FROM snarg_control.roles AS r
+JOIN snarg_control.permissions AS p ON p.resource_key = 'security.events'
+WHERE r.role_key IN ('tenant.reader', 'tenant.inactive')
+  AND p.action_key = 'read';
+
+INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
+SELECT 'tenant-alpha', principal_id, 'active'
+FROM snarg_control.principals WHERE subject = 'user-001';
+
+INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
+SELECT 'tenant-beta', principal_id, 'active'
+FROM snarg_control.principals WHERE subject = 'user-001';
+
+INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
+SELECT 'tenant-alpha', principal_id, 'active'
+FROM snarg_control.principals WHERE subject = 'user-suspended';
+
+INSERT INTO snarg_control.memberships (tenant_id, principal_id, status, not_before, expires_at)
+SELECT 'tenant-alpha', principal_id, 'active', clock_timestamp() - interval '1 hour',
+       clock_timestamp() - interval '1 second'
+FROM snarg_control.principals WHERE subject = 'user-expired';
+
+INSERT INTO snarg_control.memberships (tenant_id, principal_id, status, not_before)
+SELECT 'tenant-alpha', principal_id, 'active', clock_timestamp() + interval '1 hour'
+FROM snarg_control.principals WHERE subject = 'user-future';
+
+INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
+SELECT 'tenant-alpha', principal_id, 'suspended'
+FROM snarg_control.principals WHERE subject = 'user-membership-suspended';
+
+INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
+SELECT 'tenant-alpha', principal_id, 'revoked'
+FROM snarg_control.principals WHERE subject = 'user-membership-revoked';
+
+INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
+SELECT 'tenant-alpha', principal_id, 'active'
+FROM snarg_control.principals
+WHERE subject IN ('user-revoked', 'user-inactive-role');
+
+INSERT INTO snarg_control.membership_roles (tenant_id, membership_id, role_id, granted_by)
+SELECT m.tenant_id, m.membership_id, r.role_id, 'https://issuer.example/admin'
+FROM snarg_control.memberships AS m
+JOIN snarg_control.principals AS p ON p.principal_id = m.principal_id
+JOIN snarg_control.roles AS r
+  ON r.role_key = CASE
+      WHEN p.subject = 'user-inactive-role' THEN 'tenant.inactive'
+      ELSE 'tenant.reader'
+  END
+WHERE m.tenant_id = 'tenant-alpha'
+  AND p.subject IN (
+      'user-001', 'user-revoked', 'user-expired', 'user-future',
+      'user-membership-suspended', 'user-membership-revoked', 'user-inactive-role'
+  );
+
+DO $test$
+DECLARE
+    v_membership bigint;
+    v_role bigint;
+BEGIN
+    IF NOT snarg_control.authorize_operation(
+        'https://issuer.example', 'user-001', 'tenant-alpha', 'security.events', 'read'
+    ) THEN
+        RAISE EXCEPTION 'active tenant membership and role should allow exact permission';
+    END IF;
+
+    IF snarg_control.authorize_operation(
+        'https://issuer.example', 'user-001', 'tenant-beta', 'security.events', 'read'
+    ) THEN
+        RAISE EXCEPTION 'membership without role permission must deny';
+    END IF;
+
+    IF snarg_control.authorize_operation(
+        'https://issuer.example', 'user-001', 'tenant-alpha', 'security.events', 'delete'
+    ) THEN
+        RAISE EXCEPTION 'inactive permission must deny';
+    END IF;
+
+    IF snarg_control.authorize_operation(
+        'https://issuer.example', 'user-001', 'tenant-disabled', 'security.events', 'read'
+    ) THEN
+        RAISE EXCEPTION 'disabled tenant must deny';
+    END IF;
+
+    IF snarg_control.authorize_operation(
+        'https://issuer.example', 'user-suspended', 'tenant-alpha', 'security.events', 'read'
+    ) THEN
+        RAISE EXCEPTION 'suspended principal must deny';
+    END IF;
+
+    IF snarg_control.authorize_operation(
+        'https://issuer.example', 'user-revoked', 'tenant-alpha', 'security.events', 'read'
+    ) THEN
+        RAISE EXCEPTION 'revoked principal must deny';
+    END IF;
+
+    IF snarg_control.authorize_operation(
+        'https://issuer.example', 'user-expired', 'tenant-alpha', 'security.events', 'read'
+    ) THEN
+        RAISE EXCEPTION 'expired membership must deny';
+    END IF;
+
+    IF snarg_control.authorize_operation(
+        'https://issuer.example', 'user-future', 'tenant-alpha', 'security.events', 'read'
+    ) THEN
+        RAISE EXCEPTION 'membership before not_before must deny';
+    END IF;
+
+    IF snarg_control.authorize_operation(
+        'https://issuer.example', 'user-membership-suspended', 'tenant-alpha',
+        'security.events', 'read'
+    ) THEN
+        RAISE EXCEPTION 'suspended membership must deny';
+    END IF;
+
+    IF snarg_control.authorize_operation(
+        'https://issuer.example', 'user-membership-revoked', 'tenant-alpha',
+        'security.events', 'read'
+    ) THEN
+        RAISE EXCEPTION 'revoked membership must deny';
+    END IF;
+
+    IF snarg_control.authorize_operation(
+        'https://issuer.example', 'user-inactive-role', 'tenant-alpha',
+        'security.events', 'read'
+    ) THEN
+        RAISE EXCEPTION 'inactive role must deny';
+    END IF;
+
+    -- An identity is issuer+subject, not email/display name; duplicate identity
+    -- under the same issuer must be rejected by the unique constraint.
+    BEGIN
+        INSERT INTO snarg_control.principals (issuer, subject, principal_type, status)
+        VALUES ('https://issuer.example', 'user-001', 'human', 'active');
+        RAISE EXCEPTION 'duplicate issuer+subject unexpectedly accepted';
+    EXCEPTION WHEN unique_violation THEN
+        NULL;
+    END;
+
+    -- A membership role cannot be attached to a membership while claiming a
+    -- different tenant, even if the role itself is valid.
+    SELECT membership_id INTO v_membership
+    FROM snarg_control.memberships
+    WHERE tenant_id = 'tenant-alpha'
+      AND principal_id = (SELECT principal_id FROM snarg_control.principals WHERE subject = 'user-001');
+
+    SELECT role_id INTO v_role FROM snarg_control.roles WHERE role_key = 'tenant.reader';
+
+    BEGIN
+        INSERT INTO snarg_control.membership_roles (tenant_id, membership_id, role_id, granted_by)
+        VALUES ('tenant-beta', v_membership, v_role, 'https://issuer.example/admin');
+        RAISE EXCEPTION 'cross-tenant role assignment unexpectedly accepted';
+    EXCEPTION WHEN foreign_key_violation THEN
+        NULL;
+    END;
+
+    -- The broker role must not read authority tables directly or mutate audit.
+    IF has_table_privilege('snarg_broker_runtime', 'snarg_control.tenants', 'SELECT')
+       OR has_table_privilege('snarg_broker_runtime', 'snarg_control.memberships', 'SELECT')
+       OR has_table_privilege('snarg_broker_runtime', 'snarg_control.authority_audit', 'INSERT') THEN
+        RAISE EXCEPTION 'broker runtime has direct table privilege';
+    END IF;
+    IF NOT has_function_privilege(
+        'snarg_broker_runtime',
+        'snarg_control.authorize_operation(text,text,text,text,text)',
+        'EXECUTE'
+    ) THEN
+        RAISE EXCEPTION 'broker runtime lacks the narrow authorization function';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM pg_catalog.pg_roles
+        WHERE rolname IN ('snarg_control_owner', 'snarg_identity_verifier_owner', 'snarg_broker_runtime')
+          AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole)
+    ) THEN
+        RAISE EXCEPTION 'prototype role has an unsafe elevated attribute';
+    END IF;
+END
+$test$;
+
+INSERT INTO snarg_control.authority_audit (
+    tenant_id, actor_issuer, actor_subject, event_type, target_type,
+    target_id, decision, reason_code, correlation_id
+) VALUES (
+    'tenant-alpha', 'https://issuer.example', 'user-001',
+    'membership.checked', 'membership', 'fixture', 'allow', 'test',
+    'tenant-authority-prototype'
+);
+
+DO $audit$
+BEGIN
+    BEGIN
+        UPDATE snarg_control.authority_audit
+        SET reason_code = 'tampered'
+        WHERE correlation_id = 'tenant-authority-prototype';
+        RAISE EXCEPTION 'audit UPDATE unexpectedly succeeded';
+    EXCEPTION WHEN SQLSTATE '55000' THEN
+        NULL;
+    END;
+
+    BEGIN
+        DELETE FROM snarg_control.authority_audit
+        WHERE correlation_id = 'tenant-authority-prototype';
+        RAISE EXCEPTION 'audit DELETE unexpectedly succeeded';
+    EXCEPTION WHEN SQLSTATE '55000' THEN
+        NULL;
+    END;
+END
+$audit$;
+
+ROLLBACK;
