@@ -369,12 +369,10 @@ GRANT USAGE, SELECT ON SEQUENCE snarg_control.authorization_decisions_decision_i
     TO snarg_identity_verifier_owner;
 
 
--- Narrow privileges for the future SECURITY DEFINER membership provisioning
--- function. The owner can read verified identity and authority state, insert
--- membership/audit rows, and allocate only those two identity sequences.
--- It receives no login, role membership, UPDATE, DELETE, or TRUNCATE rights.
-GRANT USAGE ON SCHEMA snarg_identity TO snarg_membership_provisioner_owner;
-GRANT SELECT ON snarg_identity.bindings TO snarg_membership_provisioner_owner;
+-- Narrow authority-schema privileges for the future SECURITY DEFINER
+-- membership provisioning function. Verified-identity access is granted only
+-- by the later transaction-bound bridge, after snarg_identity exists.
+-- The owner receives no login, role membership, UPDATE, DELETE, or TRUNCATE.
 GRANT SELECT ON snarg_control.tenants, snarg_control.principals,
     snarg_control.memberships, snarg_control.roles,
     snarg_control.permissions, snarg_control.membership_roles,
