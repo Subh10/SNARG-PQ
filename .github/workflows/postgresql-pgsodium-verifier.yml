@@ -8,6 +8,8 @@ on:
       - "experiments/rustls-hybrid-tls13/tests/tenant_assertion_v1_signature_vector.sql"
       - "experiments/rustls-hybrid-tls13/tests/tenant_authority_schema_prototype.sql"
       - "experiments/rustls-hybrid-tls13/tests/tenant_authority_schema_prototype_contract.sql"
+      - "experiments/rustls-hybrid-tls13/tests/tenant_authority_transaction_bridge.sql"
+      - "experiments/rustls-hybrid-tls13/tests/tenant_authority_transaction_bridge_contract.sql"
       - "experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.sql"
       - "experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.py"
       - "docs/security/**"
@@ -104,6 +106,18 @@ jobs:
           sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
             --dbname=snarg_pgsodium_smoke \
             --file=experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.sql
+
+      - name: Apply isolated verified-identity authority bridge
+        run: |
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --file=experiments/rustls-hybrid-tls13/tests/tenant_authority_transaction_bridge.sql
+
+      - name: Run adversarial verified-identity authority bridge contracts
+        run: |
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --file=experiments/rustls-hybrid-tls13/tests/tenant_authority_transaction_bridge_contract.sql
 
       - name: Configure loopback-only CI authentication and PgBouncer transaction pooling
         run: |
