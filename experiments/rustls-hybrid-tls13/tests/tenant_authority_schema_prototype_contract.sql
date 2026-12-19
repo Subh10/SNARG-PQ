@@ -88,69 +88,69 @@ DECLARE
     v_role bigint;
 BEGIN
     IF NOT snarg_control.authorize_operation(
-        'https://issuer.example', 'user-001', 'tenant-alpha', 'security.events', 'read'
+        'https://issuer.example', 'user-001', 'human', 'tenant-alpha', 'security.events', 'read'
     ) THEN
         RAISE EXCEPTION 'active tenant membership and role should allow exact permission';
     END IF;
 
     IF snarg_control.authorize_operation(
-        'https://issuer.example', 'user-001', 'tenant-beta', 'security.events', 'read'
+        'https://issuer.example', 'user-001', 'human', 'tenant-beta', 'security.events', 'read'
     ) THEN
         RAISE EXCEPTION 'membership without role permission must deny';
     END IF;
 
     IF snarg_control.authorize_operation(
-        'https://issuer.example', 'user-001', 'tenant-alpha', 'security.events', 'delete'
+        'https://issuer.example', 'user-001', 'human', 'tenant-alpha', 'security.events', 'delete'
     ) THEN
         RAISE EXCEPTION 'inactive permission must deny';
     END IF;
 
     IF snarg_control.authorize_operation(
-        'https://issuer.example', 'user-001', 'tenant-disabled', 'security.events', 'read'
+        'https://issuer.example', 'user-001', 'human', 'tenant-disabled', 'security.events', 'read'
     ) THEN
         RAISE EXCEPTION 'disabled tenant must deny';
     END IF;
 
     IF snarg_control.authorize_operation(
-        'https://issuer.example', 'user-suspended', 'tenant-alpha', 'security.events', 'read'
+        'https://issuer.example', 'user-suspended', 'human', 'tenant-alpha', 'security.events', 'read'
     ) THEN
         RAISE EXCEPTION 'suspended principal must deny';
     END IF;
 
     IF snarg_control.authorize_operation(
-        'https://issuer.example', 'user-revoked', 'tenant-alpha', 'security.events', 'read'
+        'https://issuer.example', 'user-revoked', 'human', 'tenant-alpha', 'security.events', 'read'
     ) THEN
         RAISE EXCEPTION 'revoked principal must deny';
     END IF;
 
     IF snarg_control.authorize_operation(
-        'https://issuer.example', 'user-expired', 'tenant-alpha', 'security.events', 'read'
+        'https://issuer.example', 'user-expired', 'human', 'tenant-alpha', 'security.events', 'read'
     ) THEN
         RAISE EXCEPTION 'expired membership must deny';
     END IF;
 
     IF snarg_control.authorize_operation(
-        'https://issuer.example', 'user-future', 'tenant-alpha', 'security.events', 'read'
+        'https://issuer.example', 'user-future', 'human', 'tenant-alpha', 'security.events', 'read'
     ) THEN
         RAISE EXCEPTION 'membership before not_before must deny';
     END IF;
 
     IF snarg_control.authorize_operation(
-        'https://issuer.example', 'user-membership-suspended', 'tenant-alpha',
+        'https://issuer.example', 'user-membership-suspended', 'human', 'tenant-alpha',
         'security.events', 'read'
     ) THEN
         RAISE EXCEPTION 'suspended membership must deny';
     END IF;
 
     IF snarg_control.authorize_operation(
-        'https://issuer.example', 'user-membership-revoked', 'tenant-alpha',
+        'https://issuer.example', 'user-membership-revoked', 'human', 'tenant-alpha',
         'security.events', 'read'
     ) THEN
         RAISE EXCEPTION 'revoked membership must deny';
     END IF;
 
     IF snarg_control.authorize_operation(
-        'https://issuer.example', 'user-inactive-role', 'tenant-alpha',
+        'https://issuer.example', 'user-inactive-role', 'human', 'tenant-alpha',
         'security.events', 'read'
     ) THEN
         RAISE EXCEPTION 'inactive role must deny';
@@ -194,7 +194,7 @@ BEGIN
     -- broker must not be able to invoke it (otherwise it can impersonate users).
     IF has_function_privilege(
         'snarg_broker_runtime',
-        'snarg_control.authorize_operation(text,text,text,text,text)',
+        'snarg_control.authorize_operation(text,text,text,text,text,text)',
         'EXECUTE'
     ) THEN
         RAISE EXCEPTION 'broker runtime can invoke authorization with caller-asserted identity';
