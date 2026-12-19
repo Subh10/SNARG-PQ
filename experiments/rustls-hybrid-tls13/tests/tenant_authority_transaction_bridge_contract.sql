@@ -55,6 +55,29 @@ WHERE m.tenant_id = 'bridge-tenant-a'
   AND p.issuer = 'https://bridge-issuer.example'
   AND p.subject = 'verified-subject-1';
 
+
+-- Administrative capability is explicitly assigned to the fixture actor only.
+INSERT INTO snarg_control.roles (role_key, status, catalog_version)
+VALUES ('bridge.membership.admin', 'active', 1);
+INSERT INTO snarg_control.role_permissions (role_id, permission_id)
+SELECT r.role_id, p.permission_id
+  FROM snarg_control.roles AS r
+  JOIN snarg_control.permissions AS p
+    ON p.resource_key = 'tenant.memberships' AND p.action_key = 'provision'
+ WHERE r.role_key = 'bridge.membership.admin';
+INSERT INTO snarg_control.membership_roles (tenant_id, membership_id, role_id, granted_by)
+SELECT m.tenant_id, m.membership_id, r.role_id, 'ci-authority-fixture'
+  FROM snarg_control.memberships AS m
+  JOIN snarg_control.principals AS p USING (principal_id)
+  JOIN snarg_control.roles AS r ON r.role_key = 'bridge.membership.admin'
+ WHERE m.tenant_id = 'bridge-tenant-a'
+   AND p.issuer = 'https://bridge-issuer.example'
+   AND p.subject = 'verified-subject-1';
+
+INSERT INTO snarg_control.principals (issuer, subject, principal_type, status)
+VALUES ('https://bridge-issuer.example', 'provision-target-1', 'human', 'active'),
+       ('https://bridge-issuer.example', 'provision-target-2', 'human', 'active');
+
 DO $test$
 BEGIN
     -- Without a verified binding, even an otherwise-authorized operation denies.
@@ -114,6 +137,14 @@ BEGIN
         RAISE EXCEPTION 'unknown operation must deny';
     END IF;
 
+    IF has_function_privilege(
+        current_user,
+        'snarg_control.provision_tenant_membership(text,text,text)',
+        'EXECUTE'
+    ) THEN
+        RAISE EXCEPTION 'broker can execute membership provisioning';
+    END IF;
+
     -- The broker receives no identity parameters and cannot call the unsafe
     -- legacy predicate directly or inspect the protected identity binding.
     IF has_function_privilege(
@@ -149,6 +180,181 @@ END
 $broker$;
 
 RESET ROLE;
+
+
+-- Inject an audit-storage failure and prove the membership insert rolls back.
+CREATE FUNCTION snarg_control.reject_test_provision_audit()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $test$
+BEGIN
+    RAISE EXCEPTION 'injected authority audit failure';
+END
+$test$;
+CREATE TRIGGER test_reject_provision_audit
+    BEFORE INSERT ON snarg_control.authority_audit
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.reject_test_provision_audit();
+
+SET LOCAL ROLE snarg_provisioning_runtime;
+DO $audit_atomicity$
+DECLARE
+    v_failed boolean := false;
+BEGIN
+    BEGIN
+        PERFORM snarg_control.provision_tenant_membership(
+            'https://bridge-issuer.example', 'provision-target-1', 'approved_test'
+        );
+    EXCEPTION WHEN OTHERS THEN
+        v_failed := true;
+    END;
+    IF NOT v_failed THEN
+        RAISE EXCEPTION 'provisioning unexpectedly succeeded when audit storage failed';
+    END IF;
+END
+$audit_atomicity$;
+RESET ROLE;
+
+DROP TRIGGER test_reject_provision_audit ON snarg_control.authority_audit;
+DROP FUNCTION snarg_control.reject_test_provision_audit();
+
+DO $audit_rollback_check$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+          FROM snarg_control.memberships AS m
+          JOIN snarg_control.principals AS p USING (principal_id)
+         WHERE m.tenant_id = 'bridge-tenant-a'
+           AND p.issuer = 'https://bridge-issuer.example'
+           AND p.subject = 'provision-target-1'
+    ) THEN
+        RAISE EXCEPTION 'membership survived failed atomic audit append';
+    END IF;
+END
+$audit_rollback_check$;
+
+-- Successful provisioning derives the actor and tenant from the verified
+-- binding, creates no default roles, and writes a correlated audit event.
+SET LOCAL ROLE snarg_provisioning_runtime;
+DO $successful_provision$
+DECLARE
+    v_membership_id bigint;
+BEGIN
+    v_membership_id := snarg_control.provision_tenant_membership(
+        'https://bridge-issuer.example', 'provision-target-1', 'approved_test'
+    );
+    IF NOT EXISTS (
+        SELECT 1 FROM snarg_control.memberships
+         WHERE membership_id = v_membership_id
+           AND tenant_id = 'bridge-tenant-a'
+           AND status = 'active'
+    ) THEN
+        RAISE EXCEPTION 'provisioned membership episode was not created';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM snarg_control.membership_roles
+         WHERE tenant_id = 'bridge-tenant-a'
+           AND membership_id = v_membership_id
+    ) THEN
+        RAISE EXCEPTION 'new membership received roles by default';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM snarg_control.authority_audit
+         WHERE tenant_id = 'bridge-tenant-a'
+           AND actor_issuer = 'https://bridge-issuer.example'
+           AND actor_subject = 'verified-subject-1'
+           AND event_type = 'tenant.membership.provisioned'
+           AND target_type = 'membership'
+           AND target_id = v_membership_id::text
+           AND decision = 'change'
+           AND reason_code = 'approved_test'
+           AND details->>'target_subject' = 'provision-target-1'
+    ) THEN
+        RAISE EXCEPTION 'actor-attributed provisioning audit event missing';
+    END IF;
+END
+$successful_provision$;
+RESET ROLE;
+
+-- A verified human without the exact provisioning capability is denied.
+DELETE FROM snarg_control.membership_roles
+ WHERE tenant_id = 'bridge-tenant-a'
+   AND membership_id = (
+       SELECT m.membership_id
+         FROM snarg_control.memberships AS m
+         JOIN snarg_control.principals AS p USING (principal_id)
+        WHERE m.tenant_id = 'bridge-tenant-a'
+          AND p.issuer = 'https://bridge-issuer.example'
+          AND p.subject = 'verified-subject-1'
+   )
+   AND role_id = (SELECT role_id FROM snarg_control.roles
+                   WHERE role_key = 'bridge.membership.admin');
+
+SET LOCAL ROLE snarg_provisioning_runtime;
+DO $provision_denied$
+DECLARE
+    v_denied boolean := false;
+BEGIN
+    BEGIN
+        PERFORM snarg_control.provision_tenant_membership(
+            'https://bridge-issuer.example', 'provision-target-2', 'unauthorized_test'
+        );
+    EXCEPTION WHEN insufficient_privilege THEN
+        v_denied := true;
+    END;
+    IF NOT v_denied THEN
+        RAISE EXCEPTION 'actor without tenant.memberships/provision was not denied';
+    END IF;
+END
+$provision_denied$;
+RESET ROLE;
+
+DO $provision_denied_no_row$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM snarg_control.memberships AS m
+        JOIN snarg_control.principals AS p USING (principal_id)
+        WHERE m.tenant_id = 'bridge-tenant-a'
+          AND p.issuer = 'https://bridge-issuer.example'
+          AND p.subject = 'provision-target-2'
+    ) THEN
+        RAISE EXCEPTION 'unauthorized provisioning created a membership';
+    END IF;
+END
+$provision_denied_no_row$;
+
+
+-- Verify provisioning is SECURITY DEFINER under its isolated non-login owner.
+DO $provisioner_ownership$
+DECLARE
+    v_owner text;
+    v_definer boolean;
+BEGIN
+    SELECT r.rolname, p.prosecdef
+      INTO v_owner, v_definer
+      FROM pg_catalog.pg_proc AS p
+      JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+      JOIN pg_catalog.pg_roles AS r ON r.oid = p.proowner
+     WHERE n.nspname = 'snarg_control'
+       AND p.proname = 'provision_tenant_membership'
+       AND pg_catalog.pg_get_function_identity_arguments(p.oid)
+           = 'p_target_issuer text, p_target_subject text, p_reason_code text';
+
+    IF v_owner <> 'snarg_membership_provisioner_owner' OR NOT v_definer THEN
+        RAISE EXCEPTION 'provisioning function must be SECURITY DEFINER under isolated owner';
+    END IF;
+    IF NOT has_function_privilege(
+        'snarg_provisioning_runtime',
+        'snarg_control.provision_tenant_membership(text,text,text)',
+        'EXECUTE'
+    ) OR has_function_privilege(
+        'snarg_broker_runtime',
+        'snarg_control.provision_tenant_membership(text,text,text)',
+        'EXECUTE'
+    ) THEN
+        RAISE EXCEPTION 'provisioning function execute boundary is incorrect';
+    END IF;
+END
+$provisioner_ownership$;
 
 -- Verify the bridge is a definer function owned by the non-login verifier role.
 DO $ownership$
