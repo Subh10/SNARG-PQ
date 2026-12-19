@@ -132,3 +132,28 @@ END
 $ownership$;
 
 ROLLBACK;
+
+-- A committed or stale binding for the same backend must not authorize a
+-- later transaction. Seed an intentionally stale fixture as the test
+-- administrator, then exercise the bridge as the broker in a fresh xact.
+BEGIN;
+
+INSERT INTO snarg_identity.bindings (
+    backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer
+) VALUES (
+    pg_backend_pid(), '0', 'bridge-tenant-a', 'verified-subject-1',
+    'human', 'https://bridge-issuer.example'
+);
+
+SET LOCAL ROLE snarg_broker_runtime;
+
+DO $stale_binding$
+BEGIN
+    IF snarg_control.authorize_current_operation('security.events', 'read') THEN
+        RAISE EXCEPTION 'stale binding from another transaction authorized operation';
+    END IF;
+END
+$stale_binding$;
+
+RESET ROLE;
+ROLLBACK;
