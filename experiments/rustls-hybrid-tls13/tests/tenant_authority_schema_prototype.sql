@@ -150,6 +150,7 @@ TO snarg_identity_verifier_owner;
 CREATE FUNCTION snarg_control.authorize_operation(
     p_issuer text,
     p_subject text,
+    p_actor_type text,
     p_tenant_id text,
     p_resource_key text,
     p_action_key text
@@ -180,6 +181,8 @@ AS $function$
           AND t.status = 'active'
           AND p.issuer = p_issuer
           AND p.subject = p_subject
+          AND p.principal_type = p_actor_type
+          AND p_actor_type IN ('human', 'service', 'worker')
           AND p.status = 'active'
           AND m.status = 'active'
           AND m.not_before <= statement_timestamp()
@@ -191,13 +194,13 @@ AS $function$
     );
 $function$;
 
-ALTER FUNCTION snarg_control.authorize_operation(text, text, text, text, text)
+ALTER FUNCTION snarg_control.authorize_operation(text, text, text, text, text, text)
     OWNER TO snarg_identity_verifier_owner;
-REVOKE ALL ON FUNCTION snarg_control.authorize_operation(text, text, text, text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION snarg_control.authorize_operation(text, text, text, text, text, text) FROM PUBLIC;
 -- Fail closed: do not expose caller-asserted identity parameters to the broker.
 -- A later bridge must derive identity from the verified transaction binding and
 -- must be covered by spoofing, replay, pooler, and privilege regression tests.
-REVOKE ALL ON FUNCTION snarg_control.authorize_operation(text, text, text, text, text)
+REVOKE ALL ON FUNCTION snarg_control.authorize_operation(text, text, text, text, text, text)
     FROM PUBLIC, snarg_broker_runtime;
 
 -- No table or authorization-function privileges are granted to the broker
