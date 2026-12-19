@@ -24,6 +24,7 @@ def provision(signing_key):
         with conn.cursor() as cur:
             cur.execute("ALTER ROLE snarg_runtime_a PASSWORD %s", (PASSWORD,))
             cur.execute("ALTER ROLE snarg_runtime_b PASSWORD %s", (PASSWORD,))
+            cur.execute("GRANT snarg_provisioning_runtime TO snarg_runtime_a")
             cur.execute(
                 """INSERT INTO snarg_identity.trusted_keys(key_id, issuer, public_key)
                    VALUES ('ci-key', 'ci-broker', %s)""",
