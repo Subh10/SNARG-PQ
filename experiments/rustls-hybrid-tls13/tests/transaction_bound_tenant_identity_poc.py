@@ -44,7 +44,8 @@ def provision(signing_key):
                 """INSERT INTO snarg_control.principals(issuer,subject,principal_type,status)
                    VALUES ('ci-broker','ci-user-tenant-a','human','active'),
                           ('ci-broker','ci-target-tenant-a','human','active'),
-                          ('ci-broker','ci-unprivileged-tenant-a','human','active')"""
+                          ('ci-broker','ci-unprivileged-tenant-a','human','active'),
+                          ('ci-broker','ci-race-target-tenant-a','human','active')"""
             )
             cur.execute(
                 """INSERT INTO snarg_control.memberships(tenant_id,principal_id,status)
@@ -184,6 +185,79 @@ def assert_provisioning_denied(signing_key):
     conn.close()
 
 
+
+def assert_provisioning_revocation_serialization(signing_key):
+    """A catalogue permission revocation must wait for an authorized provision transaction."""
+    holder = connect("snarg_runtime_a")
+    holder.autocommit = False
+    try:
+        holder_cur, _, _ = establish(holder, signing_key, "tenant-a")
+        holder_cur.execute("SET LOCAL ROLE snarg_provisioning_runtime")
+        holder_cur.execute(
+            "SELECT snarg_control.provision_tenant_membership(%s,%s,%s)",
+            ("ci-broker", "ci-race-target-tenant-a", "concurrency_lock_test"),
+        )
+        raced_membership_id = holder_cur.fetchone()[0]
+        holder_cur.execute("RESET ROLE")
+
+        revoker = psycopg2.connect(**ADMIN)
+        revoker.autocommit = False
+        revoker_cur = revoker.cursor()
+        try:
+            # The role-permission trigger advances catalogue_state. The
+            # provisioner holds FOR SHARE on that row until holder commits.
+            revoker_cur.execute("SET LOCAL lock_timeout = '250ms'")
+            try:
+                revoker_cur.execute(
+                    """DELETE FROM snarg_control.role_permissions rp
+                       USING snarg_control.roles r,
+                             snarg_control.permissions p
+                       WHERE rp.role_id = r.role_id
+                         AND rp.permission_id = p.permission_id
+                         AND r.role_key = 'ci.membership.admin'
+                         AND p.resource_key = 'tenant.memberships'
+                         AND p.action_key = 'provision'"""
+                )
+                raise AssertionError(
+                    "permission revocation bypassed the in-flight provisioning lock"
+                )
+            except psycopg2.errors.LockNotAvailable:
+                revoker.rollback()
+
+            holder.commit()
+            revoker_cur.execute(
+                """DELETE FROM snarg_control.role_permissions rp
+                   USING snarg_control.roles r,
+                         snarg_control.permissions p
+                   WHERE rp.role_id = r.role_id
+                     AND rp.permission_id = p.permission_id
+                     AND r.role_key = 'ci.membership.admin'
+                     AND p.resource_key = 'tenant.memberships'
+                     AND p.action_key = 'provision'"""
+            )
+            assert revoker_cur.rowcount == 1, (
+                "permission revocation did not apply after provisioning committed"
+            )
+            revoker.commit()
+        finally:
+            revoker.close()
+
+        with psycopg2.connect(**ADMIN) as verify_conn:
+            with verify_conn.cursor() as verify_cur:
+                verify_cur.execute(
+                    """SELECT count(*) FROM snarg_control.memberships
+                       WHERE membership_id = %s AND tenant_id = 'tenant-a'
+                         AND status = 'active'""",
+                    (raced_membership_id,),
+                )
+                assert verify_cur.fetchone()[0] == 1, (
+                    "provisioning did not commit before the serialized revocation"
+                )
+    finally:
+        holder.rollback()
+        holder.close()
+
+
 def assert_signed_rejected(signing_key, tenant, **claim_overrides):
     """A correctly signed but policy-invalid assertion must fail closed."""
     conn = connect("snarg_runtime_a")
@@ -255,6 +329,7 @@ def main():
                 authority_cur.fetchone()[0] == 1
             ), "verifier-derived actor audit event missing"
     assert_provisioning_denied(signing_key)
+    assert_provisioning_revocation_serialization(signing_key)
     cur_a, _, _ = establish(a, signing_key, "tenant-a")
     cur_a.execute("SELECT tenant_id, record_id FROM snarg_identity.tenant_records ORDER BY record_id")
     rows_a = cur_a.fetchall()
