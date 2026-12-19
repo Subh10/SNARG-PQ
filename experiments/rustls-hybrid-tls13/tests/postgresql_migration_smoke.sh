@@ -35,6 +35,10 @@ APPROVAL_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postg
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$APPROVAL_MIGRATION"
 OUTBOX_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0014_connector_dispatch_outbox_leases.sql"
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$OUTBOX_MIGRATION"
+TENANT_AUTHORITY_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0015_tenant_membership_authority.sql"
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$TENANT_AUTHORITY_MIGRATION"
+TENANT_AUTHORITY_CONTRACT="${ROOT_DIR}/experiments/rustls-hybrid-tls13/tests/tenant_authority_schema_contract.sql"
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$TENANT_AUTHORITY_CONTRACT"
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO aegis_authority.agents (
