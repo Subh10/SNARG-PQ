@@ -55,11 +55,15 @@ BEGIN
      WHERE m.tenant_id = v_tenant_id
        AND p.issuer = v_issuer AND p.subject = v_subject;
 
+    -- Shared locks keep both version rows stable until this transaction ends.
+    -- Authority/catalogue mutations advance these rows through triggers and
+    -- therefore cannot race the decision snapshot.
     SELECT s.authorization_epoch, c.catalogue_version
       INTO v_authorization_epoch, v_catalogue_version
       FROM snarg_control.tenant_authority_state AS s
       CROSS JOIN snarg_control.catalogue_state AS c
-     WHERE s.tenant_id = v_tenant_id AND c.singleton;
+     WHERE s.tenant_id = v_tenant_id AND c.singleton
+     FOR SHARE OF s, c;
 
     IF NOT FOUND THEN
         RETURN false;
