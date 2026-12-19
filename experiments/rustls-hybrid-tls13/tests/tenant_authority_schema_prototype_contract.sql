@@ -200,9 +200,43 @@ BEGIN
         RAISE EXCEPTION 'broker runtime can invoke authorization with caller-asserted identity';
     END IF;
 
+    -- Provisioning is a distinct database trust identity, not an alias of
+    -- the broker. The exact capability is catalogued but not assigned or
+    -- executable yet; the future function must bind it to a verified actor.
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_roles
+        WHERE rolname = 'snarg_provisioning_runtime'
+          AND NOT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb
+          AND NOT rolcreaterole AND NOT rolbypassrls AND NOT rolinherit
+    ) THEN
+        RAISE EXCEPTION 'dedicated provisioning runtime role is missing or unsafe';
+    END IF;
+    IF pg_catalog.pg_has_role('snarg_broker_runtime', 'snarg_provisioning_runtime', 'MEMBER')
+       OR pg_catalog.pg_has_role('snarg_provisioning_runtime', 'snarg_control_owner', 'MEMBER')
+       OR pg_catalog.pg_has_role('snarg_provisioning_runtime', 'snarg_identity_verifier_owner', 'MEMBER') THEN
+        RAISE EXCEPTION 'provisioning role has an unsafe role-membership edge';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM snarg_control.permissions
+        WHERE resource_key = 'tenant.memberships'
+          AND action_key = 'provision' AND status = 'active'
+    ) THEN
+        RAISE EXCEPTION 'exact tenant membership provisioning capability is not catalogued';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM snarg_control.role_permissions rp
+        JOIN snarg_control.permissions p USING (permission_id)
+        WHERE p.resource_key = 'tenant.memberships' AND p.action_key = 'provision'
+    ) THEN
+        RAISE EXCEPTION 'provisioning capability must not be assigned by default';
+    END IF;
+    IF has_table_privilege('snarg_provisioning_runtime', 'snarg_control.memberships', 'INSERT')
+       OR has_table_privilege('snarg_provisioning_runtime', 'snarg_control.authority_audit', 'INSERT') THEN
+        RAISE EXCEPTION 'provisioning runtime has direct table-write privileges';
+    END IF;
     IF EXISTS (
         SELECT 1 FROM pg_catalog.pg_roles
-        WHERE rolname IN ('snarg_control_owner', 'snarg_identity_verifier_owner', 'snarg_broker_runtime')
+        WHERE rolname IN ('snarg_control_owner', 'snarg_identity_verifier_owner', 'snarg_broker_runtime', 'snarg_provisioning_runtime')
           AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole)
     ) THEN
         RAISE EXCEPTION 'prototype role has an unsafe elevated attribute';
