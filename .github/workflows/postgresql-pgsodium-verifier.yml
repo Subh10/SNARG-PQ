@@ -81,8 +81,8 @@ jobs:
 
       - name: Verify published SNARG-PQ tenant assertion v1 binary vector
         run: |
-          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \\
-            --dbname=snarg_pgsodium_smoke \\
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
             --file=experiments/rustls-hybrid-tls13/tests/tenant_assertion_v1_signature_vector.sql
 
       - name: Apply isolated transaction-bound identity PoC DDL
