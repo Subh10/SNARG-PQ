@@ -16,7 +16,7 @@ CREATE FUNCTION snarg_control.authorize_current_operation(
 )
 RETURNS boolean
 LANGUAGE sql
-STABLE
+VOLATILE
 SECURITY DEFINER
 SET search_path = pg_catalog, snarg_control, snarg_identity
 AS $function$
