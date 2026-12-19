@@ -33,11 +33,53 @@ def provision(signing_key):
                 """INSERT INTO snarg_identity.tenant_records(tenant_id, record_id, payload)
                    VALUES ('tenant-a','a-1','A secret'), ('tenant-b','b-1','B secret')"""
             )
+            # Seed the independent authority prototype for the end-to-end
+            # verifier -> transaction binding -> membership provisioner path.
+            cur.execute(
+                """INSERT INTO snarg_control.tenants(tenant_id,display_name,status)
+                   VALUES ('tenant-a','Tenant A','active'), ('tenant-b','Tenant B','active')"""
+            )
+            cur.execute(
+                """INSERT INTO snarg_control.principals(issuer,subject,principal_type,status)
+                   VALUES ('ci-broker','ci-user-tenant-a','human','active'),
+                          ('ci-broker','ci-target-tenant-a','human','active'),
+                          ('ci-broker','ci-unprivileged-tenant-a','human','active')"""
+            )
+            cur.execute(
+                """INSERT INTO snarg_control.memberships(tenant_id,principal_id,status)
+                   SELECT 'tenant-a',principal_id,'active'
+                     FROM snarg_control.principals
+                    WHERE issuer='ci-broker' AND subject='ci-user-tenant-a'"""
+            )
+            cur.execute(
+                """INSERT INTO snarg_control.roles(role_key,status,catalog_version)
+                   VALUES ('ci.membership.admin','active',1)"""
+            )
+            cur.execute(
+                """INSERT INTO snarg_control.role_permissions(role_id,permission_id)
+                   SELECT r.role_id,p.permission_id
+                     FROM snarg_control.roles r
+                     CROSS JOIN snarg_control.permissions p
+                    WHERE r.role_key='ci.membership.admin'
+                      AND p.resource_key='tenant.memberships'
+                      AND p.action_key='provision'"""
+            )
+            cur.execute(
+                """INSERT INTO snarg_control.membership_roles(tenant_id,membership_id,role_id,granted_by)
+                   SELECT m.tenant_id,m.membership_id,r.role_id,'ci-fixture'
+                     FROM snarg_control.memberships m
+                     JOIN snarg_control.principals p ON p.principal_id=m.principal_id
+                     CROSS JOIN snarg_control.roles r
+                    WHERE m.tenant_id='tenant-a'
+                      AND p.issuer='ci-broker' AND p.subject='ci-user-tenant-a'
+                      AND r.role_key='ci.membership.admin'"""
+            )
 
 
 def make_assertion(cur, challenge, tenant, *, issued_at=None, expires_at=None,
                    audience="snarg-pq-postgresql", issuer="ci-broker",
-                   key_id="ci-key", actor_type="human", nonce_override=None):
+                   key_id="ci-key", actor_type="human", nonce_override=None,
+                   subject_id=None):
     nonce, pid, xid = challenge
     nonce = nonce if nonce_override is None else nonce_override
     now = int(time.time())
@@ -52,18 +94,18 @@ def make_assertion(cur, challenge, tenant, *, issued_at=None, expires_at=None,
              'issued_at',%s,'expires_at',%s,'backend_pid',%s,
              'transaction_id',%s,'nonce',%s
            )::text""",
-        (audience, tenant, f"ci-user-{tenant}", actor_type, issuer, key_id,
+        (audience, tenant, subject_id or f"ci-user-{tenant}", actor_type, issuer, key_id,
          str(issued_at), str(expires_at), str(pid), str(xid), nonce),
     )
     return cur.fetchone()[0].encode("utf-8")
 
 
-def establish(conn, signing_key, tenant):
+def establish(conn, signing_key, tenant, *, subject_id=None):
     conn.autocommit = False
     cur = conn.cursor()
     cur.execute("SELECT * FROM snarg_identity.issue_challenge()")
     challenge = cur.fetchone()
-    assertion = make_assertion(cur, challenge, tenant)
+    assertion = make_assertion(cur, challenge, tenant, subject_id=subject_id)
     signature = signing_key.sign(assertion).signature
 
     # A second backend must not be able to consume a challenge bound to this
@@ -97,6 +139,50 @@ def establish(conn, signing_key, tenant):
 
 
 
+def assert_provisioning_denied(signing_key):
+    """A real verified but unprivileged actor, and an unbound caller, cannot provision."""
+    unbound = connect("snarg_runtime_a")
+    unbound.autocommit = False
+    unbound_cur = unbound.cursor()
+    unbound_cur.execute("SET LOCAL ROLE snarg_provisioning_runtime")
+    try:
+        unbound_cur.execute(
+            "SELECT snarg_control.provision_tenant_membership(%s,%s,%s)",
+            ("ci-broker", "ci-target-tenant-a", "unbound_test"),
+        )
+        raise AssertionError("provisioning without a verifier binding was accepted")
+    except psycopg2.errors.InsufficientPrivilege:
+        unbound.rollback()
+    unbound.close()
+
+    conn = connect("snarg_runtime_a")
+    conn.autocommit = False
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM snarg_identity.issue_challenge()")
+    challenge = cur.fetchone()
+    assertion = make_assertion(
+        cur, challenge, "tenant-a", subject_id="ci-unprivileged-tenant-a"
+    )
+    signature = signing_key.sign(assertion).signature
+    cur.execute(
+        "SELECT snarg_identity.verify_assertion(%s,%s)",
+        (Binary(assertion), Binary(signature)),
+    )
+    assert cur.fetchone()[0] is True, "valid unprivileged actor assertion was rejected"
+    cur.execute("SET LOCAL ROLE snarg_provisioning_runtime")
+    try:
+        cur.execute(
+            "SELECT snarg_control.provision_tenant_membership(%s,%s,%s)",
+            ("ci-broker", "ci-target-tenant-a", "unauthorized_test"),
+        )
+        raise AssertionError("verified actor without provisioning permission was accepted")
+    except psycopg2.errors.InsufficientPrivilege:
+        conn.rollback()
+    else:
+        conn.rollback()
+    conn.close()
+
+
 def assert_signed_rejected(signing_key, tenant, **claim_overrides):
     """A correctly signed but policy-invalid assertion must fail closed."""
     conn = connect("snarg_runtime_a")
@@ -123,6 +209,40 @@ def main():
     # Distinct database LOGIN principals, not SET ROLE or a caller-controlled GUC.
     a = connect("snarg_runtime_a")
     cur_a, assertion_a, signature_a = establish(a, signing_key, "tenant-a")
+    # Exercise the real verifier-created binding through the isolated
+    # provisioning runtime. No test code writes snarg_identity.bindings.
+    cur_a.execute("SET LOCAL ROLE snarg_provisioning_runtime")
+    cur_a.execute(
+        "SELECT snarg_control.provision_tenant_membership(%s,%s,%s)",
+        ("ci-broker", "ci-target-tenant-a", "verified_ci_test"),
+    )
+    provisioned_membership_id = cur_a.fetchone()[0]
+    cur_a.execute("RESET ROLE")
+    with psycopg2.connect(**ADMIN) as authority_conn:
+        with authority_conn.cursor() as authority_cur:
+            authority_cur.execute(
+                """SELECT m.membership_id, count(mr.role_id)
+                     FROM snarg_control.memberships m
+                     JOIN snarg_control.principals p ON p.principal_id=m.principal_id
+                     LEFT JOIN snarg_control.membership_roles mr
+                       ON mr.tenant_id=m.tenant_id AND mr.membership_id=m.membership_id
+                    WHERE m.tenant_id='tenant-a' AND p.issuer='ci-broker'
+                      AND p.subject='ci-target-tenant-a'
+                    GROUP BY m.membership_id"""
+            )
+            assert authority_cur.fetchone() == (provisioned_membership_id, 0), \\
+                "verified provisioning must create a membership without default roles"
+            authority_cur.execute(
+                """SELECT count(*) FROM snarg_control.authority_audit
+                    WHERE tenant_id='tenant-a' AND actor_issuer='ci-broker'
+                      AND actor_subject='ci-user-tenant-a'
+                      AND event_type='tenant.membership.provisioned'
+                      AND target_id=%s AND reason_code='verified_ci_test'""",
+                (str(provisioned_membership_id),),
+            )
+            assert authority_cur.fetchone()[0] == 1, \\
+                "verifier-derived actor audit event missing"
+    assert_provisioning_denied(signing_key)
     cur_a.execute("SELECT tenant_id, record_id FROM snarg_identity.tenant_records ORDER BY record_id")
     rows_a = cur_a.fetchall()
     assert rows_a == [("tenant-a", "a-1")], rows_a
@@ -412,7 +532,7 @@ def main():
     revoked.close()
 
 
-    print("PASS: direct PostgreSQL and PgBouncer transaction-pool tenant isolation, backend pinning, cross-transaction identity cleanup, protected authority tables, privilege escalation denial, legacy-GUC resistance, replay/rollback rejection, issuer/key/expiry/audience/actor/nonce validation, malformed-claim and signature rejection")
+    print("PASS: direct PostgreSQL and PgBouncer tenant isolation; transaction-bound signed verifier to atomic membership provisioning; unbound and unauthorized provisioning denial; actor-attributed audit; no default roles; protected authority tables; replay/rollback and claim validation")
 
 
 if __name__ == "__main__":
