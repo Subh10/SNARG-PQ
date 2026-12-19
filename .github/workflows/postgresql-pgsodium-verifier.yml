@@ -6,6 +6,7 @@ on:
       - ".github/workflows/postgresql-pgsodium-verifier.yml"
       - "experiments/rustls-hybrid-tls13/tests/pgsodium_signature_smoke.sql"
       - "experiments/rustls-hybrid-tls13/tests/tenant_assertion_v1_signature_vector.sql"
+      - "experiments/rustls-hybrid-tls13/tests/tenant_assertion_v1_binary_parser_contract.sql"
       - "experiments/rustls-hybrid-tls13/tests/tenant_authority_schema_prototype.sql"
       - "experiments/rustls-hybrid-tls13/tests/tenant_authority_schema_prototype_contract.sql"
       - "experiments/rustls-hybrid-tls13/tests/tenant_authority_transaction_bridge.sql"
@@ -88,6 +89,12 @@ jobs:
           sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
             --dbname=snarg_pgsodium_smoke \
             --file=experiments/rustls-hybrid-tls13/tests/tenant_assertion_v1_signature_vector.sql
+
+      - name: Verify independent PostgreSQL tenant assertion v1 binary decoder
+        run: |
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --file=experiments/rustls-hybrid-tls13/tests/tenant_assertion_v1_binary_parser_contract.sql
 
       - name: Apply isolated SNARG-PQ tenant authority schema prototype
         run: |
