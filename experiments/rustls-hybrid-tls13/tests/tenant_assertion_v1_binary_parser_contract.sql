@@ -278,6 +278,26 @@ BEGIN
         IF NOT v_rejected THEN
             RAISE EXCEPTION 'parser accepted over-limit %', v_string_names[v_i];
         END IF;
+
+        v_bad := set_byte(v_payload, v_string_offsets[v_i] + 2, 0);
+        v_rejected := false;
+        BEGIN
+            PERFORM pg_temp.snarg_decode_tenant_assertion_v1(v_bad);
+        EXCEPTION WHEN OTHERS THEN v_rejected := true;
+        END;
+        IF NOT v_rejected THEN
+            RAISE EXCEPTION 'parser accepted embedded NUL in %', v_string_names[v_i];
+        END IF;
+
+        v_bad := set_byte(v_payload, v_string_offsets[v_i] + 2, 255);
+        v_rejected := false;
+        BEGIN
+            PERFORM pg_temp.snarg_decode_tenant_assertion_v1(v_bad);
+        EXCEPTION WHEN OTHERS THEN v_rejected := true;
+        END;
+        IF NOT v_rejected THEN
+            RAISE EXCEPTION 'parser accepted invalid UTF-8 in %', v_string_names[v_i];
+        END IF;
     END LOOP;
 
     -- The final byte of expires_at is at zero-based offset 130 in this vector.
