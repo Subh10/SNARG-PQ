@@ -2135,20 +2135,18 @@ mod tests {
                 .begin_dispatch_with_authenticated_workload(&connection, &claim)
                 .await
         });
-        let dispatch_waiting_on_intent = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let dispatch_backend_pid = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
-                let waiting: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%tool_execution_intents%' AND query LIKE '%FOR UPDATE%')"
-                ).fetch_one(&pool).await.expect("inspect dispatch intent lock wait");
-                if waiting { break; }
+                let pid: Option<i32> = sqlx::query_scalar(
+                    "SELECT pid FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%tool_execution_intents%' AND query LIKE '%FOR UPDATE%' LIMIT 1"
+                ).fetch_optional(&pool).await.expect("inspect dispatch intent lock wait");
+                if let Some(pid) = pid { break pid; }
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
-        }).await;
-        assert!(dispatch_waiting_on_intent.is_ok(),
-            "dispatch must acquire earlier authority locks before waiting on the intent barrier");
+        }).await.expect("dispatch must acquire earlier authority locks before waiting on the intent barrier");
 
-        // Revocation now contends with the issuer FOR SHARE lock already held
-        // by dispatch. It must wait until the dispatch transaction commits.
+        // Revocation must be blocked specifically by the dispatch backend,
+        // not merely by an unrelated UPDATE or another concurrent test.
         let issuer_lifecycle =
             crate::postgres_workload_lifecycle::PostgresWorkloadLifecycleRepository::new(pool.clone());
         let issuer_lifecycle_context =
@@ -2170,8 +2168,9 @@ mod tests {
         let revocation_waiting_on_issuer = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
                 let waiting: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%workload_trust_issuers%' AND query LIKE 'UPDATE%')"
-                ).fetch_one(&pool).await.expect("inspect issuer revocation lock wait");
+                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.wait_event_type='Lock' AND a.query LIKE 'UPDATE aegis_authority.workload_trust_issuers%' AND $1 = ANY(pg_blocking_pids(a.pid)))"
+                ).bind(dispatch_backend_pid).fetch_one(&pool)
+                    .await.expect("inspect issuer revocation blocker");
                 if waiting { break; }
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
