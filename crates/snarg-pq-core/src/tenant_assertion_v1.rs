@@ -461,7 +461,14 @@ mod tests {
         let payload = fixture().encode().unwrap();
         let offsets = [10usize, 24, 35, 59, 80, 92];
         let limits = [128u16, 256, 128, 128, 64, 128];
-        let fields = ["tenant_id", "subject_id", "issuer", "audience", "key_id", "operation_scope"];
+        let fields = [
+            "tenant_id",
+            "subject_id",
+            "issuer",
+            "audience",
+            "key_id",
+            "operation_scope",
+        ];
 
         for ((offset, limit), field) in offsets.into_iter().zip(limits).zip(fields) {
             let mut zero_length = payload.clone();
@@ -473,8 +480,7 @@ mod tests {
             );
 
             let mut oversized_length = payload.clone();
-            oversized_length[offset..offset + 2]
-                .copy_from_slice(&(limit + 1).to_be_bytes());
+            oversized_length[offset..offset + 2].copy_from_slice(&(limit + 1).to_be_bytes());
             assert_eq!(
                 TenantAssertionV1::decode(&oversized_length),
                 Err(AssertionError::InvalidString(field)),
