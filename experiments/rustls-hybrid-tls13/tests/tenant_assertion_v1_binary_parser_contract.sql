@@ -144,6 +144,9 @@ DECLARE
     v_bad bytea;
     v_i integer;
     v_rejected boolean;
+    v_string_offsets integer[] := ARRAY[10,24,35,59,80,92];
+    v_string_limits integer[] := ARRAY[128,256,128,128,64,128];
+    v_string_names text[] := ARRAY['tenant_id','subject_id','issuer','audience','key_id','operation_scope'];
 BEGIN
     v_decoded := pg_temp.snarg_decode_tenant_assertion_v1(v_payload);
     IF octet_length(v_payload) <> 199
@@ -249,23 +252,33 @@ BEGIN
     END;
     IF NOT v_rejected THEN RAISE EXCEPTION 'parser accepted invalid UTF-8'; END IF;
 
-    v_bad := set_byte(v_payload, 10, 0);
-    v_bad := set_byte(v_bad, 11, 0);
-    v_rejected := false;
-    BEGIN
-        PERFORM pg_temp.snarg_decode_tenant_assertion_v1(v_bad);
-    EXCEPTION WHEN OTHERS THEN v_rejected := true;
-    END;
-    IF NOT v_rejected THEN RAISE EXCEPTION 'parser accepted zero-length string'; END IF;
+    -- Exercise empty and over-limit length prefixes for every string field,
+    -- not only tenant_id. Offsets are the published fixture's fixed prefix layout.
+    FOR v_i IN 1..array_length(v_string_offsets, 1) LOOP
+        v_bad := set_byte(v_payload, v_string_offsets[v_i], 0);
+        v_bad := set_byte(v_bad, v_string_offsets[v_i] + 1, 0);
+        v_rejected := false;
+        BEGIN
+            PERFORM pg_temp.snarg_decode_tenant_assertion_v1(v_bad);
+        EXCEPTION WHEN OTHERS THEN v_rejected := true;
+        END;
+        IF NOT v_rejected THEN
+            RAISE EXCEPTION 'parser accepted zero-length %', v_string_names[v_i];
+        END IF;
 
-    v_bad := set_byte(v_payload, 10, 0);
-    v_bad := set_byte(v_bad, 11, 129);
-    v_rejected := false;
-    BEGIN
-        PERFORM pg_temp.snarg_decode_tenant_assertion_v1(v_bad);
-    EXCEPTION WHEN OTHERS THEN v_rejected := true;
-    END;
-    IF NOT v_rejected THEN RAISE EXCEPTION 'parser accepted oversized tenant string'; END IF;
+        v_bad := set_byte(v_payload, v_string_offsets[v_i],
+            ((v_string_limits[v_i] + 1) >> 8) & 255);
+        v_bad := set_byte(v_bad, v_string_offsets[v_i] + 1,
+            (v_string_limits[v_i] + 1) & 255);
+        v_rejected := false;
+        BEGIN
+            PERFORM pg_temp.snarg_decode_tenant_assertion_v1(v_bad);
+        EXCEPTION WHEN OTHERS THEN v_rejected := true;
+        END;
+        IF NOT v_rejected THEN
+            RAISE EXCEPTION 'parser accepted over-limit %', v_string_names[v_i];
+        END IF;
+    END LOOP;
 
     -- The final byte of expires_at is at zero-based offset 130 in this vector.
     v_bad := set_byte(v_payload, 130, 0);
