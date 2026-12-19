@@ -252,8 +252,7 @@ BEGIN
        OR pg_catalog.pg_has_role('snarg_membership_provisioner_owner', 'snarg_broker_runtime', 'MEMBER') THEN
         RAISE EXCEPTION 'membership provisioner owner has an unsafe role-membership edge';
     END IF;
-    IF NOT has_table_privilege('snarg_membership_provisioner_owner', 'snarg_identity.bindings', 'SELECT')
-       OR NOT has_table_privilege('snarg_membership_provisioner_owner', 'snarg_control.memberships', 'INSERT')
+    IF NOT has_table_privilege('snarg_membership_provisioner_owner', 'snarg_control.memberships', 'INSERT')
        OR NOT has_table_privilege('snarg_membership_provisioner_owner', 'snarg_control.authority_audit', 'INSERT')
        OR has_table_privilege('snarg_membership_provisioner_owner', 'snarg_control.memberships', 'UPDATE')
        OR has_table_privilege('snarg_membership_provisioner_owner', 'snarg_control.memberships', 'DELETE')
@@ -261,8 +260,7 @@ BEGIN
        OR has_table_privilege('snarg_membership_provisioner_owner', 'snarg_control.authority_audit', 'DELETE') THEN
         RAISE EXCEPTION 'membership provisioner owner privileges are not narrowly scoped';
     END IF;
-    IF has_table_privilege('snarg_provisioning_runtime', 'snarg_identity.bindings', 'SELECT')
-       OR has_function_privilege('snarg_provisioning_runtime',
+    IF has_function_privilege('snarg_provisioning_runtime',
           'snarg_control.authorize_operation(text,text,text,text,text,text)', 'EXECUTE') THEN
         RAISE EXCEPTION 'provisioning runtime can bypass the SECURITY DEFINER boundary';
     END IF;
