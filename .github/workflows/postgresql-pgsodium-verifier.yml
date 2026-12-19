@@ -4,7 +4,8 @@ on:
   pull_request:
     paths:
       - ".github/workflows/postgresql-pgsodium-verifier.yml"
-      - "experiments/rustls-hybrid-tls13/tests/pgsodium_signature_smoke.sql"\n      - "experiments/rustls-hybrid-tls13/tests/tenant_assertion_v1_signature_vector.sql"
+      - "experiments/rustls-hybrid-tls13/tests/pgsodium_signature_smoke.sql"
+      - "experiments/rustls-hybrid-tls13/tests/tenant_assertion_v1_signature_vector.sql"
       - "experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.sql"
       - "experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.py"
       - "docs/security/**"
