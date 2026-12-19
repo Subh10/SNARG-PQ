@@ -168,22 +168,20 @@ CREATE TRIGGER tenant_epoch_on_principal_change
 CREATE TRIGGER tenant_epoch_on_membership_change
     AFTER INSERT OR UPDATE OR DELETE ON snarg_control.memberships
     FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_tenant_authorization_epoch();
-CREATE TRIGGER tenant_epoch_on_membership_role_change
-    AFTER INSERT OR UPDATE OR DELETE ON snarg_control.membership_roles
-    FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_tenant_authorization_epoch();
-CREATE TRIGGER catalogue_version_on_role_change
-    AFTER INSERT OR UPDATE OR DELETE ON snarg_control.roles
-    FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_catalogue_version();
-CREATE TRIGGER catalogue_version_on_permission_change
-    AFTER INSERT OR UPDATE OR DELETE ON snarg_control.permissions
-    FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_catalogue_version();
-CREATE TRIGGER catalogue_version_on_role_permission_change
-    AFTER INSERT OR UPDATE OR DELETE ON snarg_control.role_permissions
-    FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_catalogue_version();
 
 REVOKE ALL ON FUNCTION snarg_control.reject_principal_identity_mutation() FROM PUBLIC;
 REVOKE ALL ON FUNCTION snarg_control.bump_tenant_authorization_epoch() FROM PUBLIC;
 REVOKE ALL ON FUNCTION snarg_control.bump_catalogue_version() FROM PUBLIC;
+
+CREATE FUNCTION snarg_control.reject_authority_audit_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, snarg_control
+AS $function$
+BEGIN
+    RAISE EXCEPTION 'authority audit is append-only' USING ERRCODE = '55000';
+END
+$function$;
 
 CREATE TABLE snarg_control.authorization_decisions (
     decision_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -250,6 +248,18 @@ CREATE TABLE snarg_control.role_permissions (
     PRIMARY KEY (role_id, permission_id)
 );
 
+CREATE TRIGGER tenant_epoch_on_membership_role_change
+    AFTER INSERT OR UPDATE OR DELETE ON snarg_control.membership_roles
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_tenant_authorization_epoch();
+CREATE TRIGGER catalogue_version_on_role_change
+    AFTER INSERT OR UPDATE OR DELETE ON snarg_control.roles
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_catalogue_version();
+CREATE TRIGGER catalogue_version_on_permission_change
+    AFTER INSERT OR UPDATE OR DELETE ON snarg_control.permissions
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_catalogue_version();
+CREATE TRIGGER catalogue_version_on_role_permission_change
+    AFTER INSERT OR UPDATE OR DELETE ON snarg_control.role_permissions
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_catalogue_version();
 CREATE TABLE snarg_control.authority_audit (
     event_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     tenant_id text REFERENCES snarg_control.tenants(tenant_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
@@ -267,16 +277,6 @@ CREATE TABLE snarg_control.authority_audit (
 
 CREATE INDEX authority_audit_tenant_time_idx
     ON snarg_control.authority_audit (tenant_id, occurred_at DESC, event_id DESC);
-
-CREATE FUNCTION snarg_control.reject_authority_audit_mutation()
-RETURNS trigger
-LANGUAGE plpgsql
-SET search_path = pg_catalog, snarg_control
-AS $function$
-BEGIN
-    RAISE EXCEPTION 'authority audit is append-only' USING ERRCODE = '55000';
-END
-$function$;
 
 CREATE TRIGGER authority_audit_no_row_mutation
     BEFORE UPDATE OR DELETE ON snarg_control.authority_audit
