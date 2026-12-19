@@ -185,7 +185,8 @@ RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog, aegis_authority
 AS $fn$
 BEGIN
-  IF NEW.identity_kind IS DISTINCT FROM OLD.identity_kind
+  IF NEW.principal_id IS DISTINCT FROM OLD.principal_id
+     OR NEW.identity_kind IS DISTINCT FROM OLD.identity_kind
      OR NEW.issuer IS DISTINCT FROM OLD.issuer
      OR NEW.subject IS DISTINCT FROM OLD.subject THEN
     RAISE EXCEPTION 'principal identity key is immutable';
@@ -196,6 +197,59 @@ $fn$;
 CREATE TRIGGER authority_principal_identity_immutable
 BEFORE UPDATE OF identity_kind, issuer, subject ON aegis_authority.authority_principals
 FOR EACH ROW EXECUTE FUNCTION aegis_authority.reject_principal_identity_change();
+
+CREATE FUNCTION aegis_authority.reject_authority_relationship_rekey()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, aegis_authority
+AS $fn$
+BEGIN
+  IF TG_TABLE_NAME = 'authority_tenants' AND NEW.tenant_id IS DISTINCT FROM OLD.tenant_id THEN
+    RAISE EXCEPTION 'tenant identity is immutable';
+  ELSIF TG_TABLE_NAME = 'authority_memberships' AND
+    (NEW.membership_id IS DISTINCT FROM OLD.membership_id
+     OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+     OR NEW.principal_id IS DISTINCT FROM OLD.principal_id) THEN
+    RAISE EXCEPTION 'membership identity and tenant binding are immutable';
+  ELSIF TG_TABLE_NAME = 'authority_roles' AND
+    (NEW.role_id IS DISTINCT FROM OLD.role_id OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id) THEN
+    RAISE EXCEPTION 'role identity and tenant binding are immutable';
+  ELSIF TG_TABLE_NAME = 'authority_role_permissions' AND
+    (NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+     OR NEW.role_id IS DISTINCT FROM OLD.role_id
+     OR NEW.permission_id IS DISTINCT FROM OLD.permission_id) THEN
+    RAISE EXCEPTION 'role permission binding is immutable; delete and recreate it';
+  ELSIF TG_TABLE_NAME = 'authority_membership_roles' AND
+    (NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+     OR NEW.membership_id IS DISTINCT FROM OLD.membership_id
+     OR NEW.role_id IS DISTINCT FROM OLD.role_id) THEN
+    RAISE EXCEPTION 'membership role binding is immutable; delete and recreate it';
+  ELSIF TG_TABLE_NAME = 'authority_permissions' AND
+    (NEW.permission_id IS DISTINCT FROM OLD.permission_id
+     OR NEW.operation_scope IS DISTINCT FROM OLD.operation_scope) THEN
+    RAISE EXCEPTION 'permission identity and operation scope are immutable; retire and replace';
+  END IF;
+  RETURN NEW;
+END;
+$fn$;
+
+CREATE TRIGGER authority_tenant_identity_immutable
+BEFORE UPDATE OF tenant_id ON aegis_authority.authority_tenants
+FOR EACH ROW EXECUTE FUNCTION aegis_authority.reject_authority_relationship_rekey();
+CREATE TRIGGER authority_membership_binding_immutable
+BEFORE UPDATE OF membership_id, tenant_id, principal_id ON aegis_authority.authority_memberships
+FOR EACH ROW EXECUTE FUNCTION aegis_authority.reject_authority_relationship_rekey();
+CREATE TRIGGER authority_role_binding_immutable
+BEFORE UPDATE OF role_id, tenant_id ON aegis_authority.authority_roles
+FOR EACH ROW EXECUTE FUNCTION aegis_authority.reject_authority_relationship_rekey();
+CREATE TRIGGER authority_role_permission_binding_immutable
+BEFORE UPDATE OF tenant_id, role_id, permission_id ON aegis_authority.authority_role_permissions
+FOR EACH ROW EXECUTE FUNCTION aegis_authority.reject_authority_relationship_rekey();
+CREATE TRIGGER authority_membership_role_binding_immutable
+BEFORE UPDATE OF tenant_id, membership_id, role_id ON aegis_authority.authority_membership_roles
+FOR EACH ROW EXECUTE FUNCTION aegis_authority.reject_authority_relationship_rekey();
+CREATE TRIGGER authority_permission_identity_immutable
+BEFORE UPDATE OF permission_id, operation_scope ON aegis_authority.authority_permissions
+FOR EACH ROW EXECUTE FUNCTION aegis_authority.reject_authority_relationship_rekey();
 CREATE TRIGGER authority_membership_lifecycle BEFORE UPDATE OF status, expires_at ON aegis_authority.authority_memberships
 FOR EACH ROW EXECUTE FUNCTION aegis_authority.enforce_authority_lifecycle();
 
@@ -283,6 +337,7 @@ ALTER TABLE aegis_authority.authority_membership_roles OWNER TO snarg_authority_
 ALTER TABLE aegis_authority.authority_audit_events OWNER TO snarg_authority_owner;
 ALTER FUNCTION aegis_authority.enforce_authority_lifecycle() OWNER TO snarg_authority_owner;
 ALTER FUNCTION aegis_authority.reject_principal_identity_change() OWNER TO snarg_authority_owner;
+ALTER FUNCTION aegis_authority.reject_authority_relationship_rekey() OWNER TO snarg_authority_owner;
 ALTER FUNCTION aegis_authority.bump_membership_authority_epoch() OWNER TO snarg_authority_owner;
 ALTER FUNCTION aegis_authority.reject_authority_audit_mutation() OWNER TO snarg_authority_owner;
 
@@ -300,6 +355,7 @@ REVOKE ALL ON TABLE
 FROM PUBLIC;
 REVOKE ALL ON FUNCTION aegis_authority.enforce_authority_lifecycle() FROM PUBLIC;
 REVOKE ALL ON FUNCTION aegis_authority.reject_principal_identity_change() FROM PUBLIC;
+REVOKE ALL ON FUNCTION aegis_authority.reject_authority_relationship_rekey() FROM PUBLIC;
 REVOKE ALL ON FUNCTION aegis_authority.bump_membership_authority_epoch() FROM PUBLIC;
 REVOKE ALL ON FUNCTION aegis_authority.reject_authority_audit_mutation() FROM PUBLIC;
 
