@@ -638,7 +638,11 @@ def main():
 
     # Correctly signed assertions with unknown trust metadata, future issuance,
     # invalid actor type, or a nonce not issued by this transaction must fail.
-    # Authority contract: a correctly signed assertion may live for at most 60s.\n    assert_signed_rejected(\n        signing_key, "tenant-a", expires_at=int(time.time()) + 61\n    )\n    assert_signed_rejected(signing_key, "tenant-a", issuer="untrusted-broker")
+    # Authority contract: a correctly signed assertion may live for at most 60s.
+    assert_signed_rejected(
+        signing_key, "tenant-a", expires_at=int(time.time()) + 61
+    )
+    assert_signed_rejected(signing_key, "tenant-a", issuer="untrusted-broker")
     assert_signed_rejected(signing_key, "tenant-a", key_id="unknown-key")
     assert_signed_rejected(
         signing_key, "tenant-a", issued_at=int(time.time()) + 120
