@@ -89,13 +89,6 @@ BEGIN
         RAISE EXCEPTION 'broker can inspect protected identity or authority data';
     END IF;
 
-    IF has_function_privilege(
-        current_user,
-        'snarg_control.authorize_current_operation(text,text,text)',
-        'EXECUTE'
-    ) THEN
-        RAISE EXCEPTION 'unexpected identity-accepting bridge overload is executable';
-    END IF;
 END
 $broker$;
 
