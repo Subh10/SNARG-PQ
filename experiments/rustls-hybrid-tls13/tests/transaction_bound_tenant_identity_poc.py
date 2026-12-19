@@ -358,7 +358,6 @@ def main():
                 authority_cur.fetchone()[0] == 1
             ), "verifier-derived actor audit event missing"
     assert_provisioning_denied(signing_key)
-    assert_provisioning_revocation_serialization(signing_key)
     cur_a, _, _ = establish(a, signing_key, "tenant-a")
     cur_a.execute("SELECT tenant_id, record_id FROM snarg_identity.tenant_records ORDER BY record_id")
     rows_a = cur_a.fetchall()
@@ -573,6 +572,10 @@ def main():
     assert pooled_cur.fetchall() == [("tenant-b", "b-1")], "PgBouncer pooled tenant-B isolation failed"
     pooled.commit()
     pooled.close()
+
+    # Run the destructive permission-revocation regression last: it intentionally
+    # revokes the fixture's provision permission after proving lock serialization.
+    assert_provisioning_revocation_serialization(signing_key)
 
     # A correctly signed but expired assertion must be rejected.
     expired = connect("snarg_runtime_a")
