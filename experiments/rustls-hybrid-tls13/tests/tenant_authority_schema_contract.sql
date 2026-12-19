@@ -74,6 +74,16 @@ BEGIN
 
   rejected := false;
   BEGIN
+    UPDATE aegis_authority.authority_principals
+       SET subject = 'attacker-controlled-subject'
+     WHERE principal_id = principal_a;
+  EXCEPTION WHEN OTHERS THEN
+    rejected := true;
+  END;
+  IF NOT rejected THEN RAISE EXCEPTION 'immutable OIDC principal key was changed'; END IF;
+
+  rejected := false;
+  BEGIN
     INSERT INTO aegis_authority.authority_membership_roles
       (tenant_id, membership_id, role_id)
     VALUES (tenant_a, membership_a, role_b);
@@ -108,8 +118,15 @@ BEGIN
     RAISE EXCEPTION 'authority owner role has unsafe attributes';
   END IF;
 
-  IF has_table_privilege('public', 'aegis_authority.authority_memberships', 'SELECT')
-     OR has_table_privilege('public', 'aegis_authority.authority_memberships', 'INSERT') THEN
+  IF EXISTS (
+    SELECT 1 FROM pg_catalog.pg_class c
+    CROSS JOIN LATERAL pg_catalog.aclexplode(
+      COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))
+    ) acl
+    WHERE c.oid = 'aegis_authority.authority_memberships'::regclass
+      AND acl.grantee = 0
+      AND acl.privilege_type IN ('SELECT','INSERT','UPDATE','DELETE','TRUNCATE')
+  ) THEN
     RAISE EXCEPTION 'PUBLIC unexpectedly has authority table privileges';
   END IF;
 END;
