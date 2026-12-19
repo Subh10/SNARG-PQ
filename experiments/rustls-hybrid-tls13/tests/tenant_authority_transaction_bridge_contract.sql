@@ -225,8 +225,9 @@ BEGIN
         RAISE EXCEPTION 'revoked membership was reactivated';
     END IF;
 
-    -- Re-provisioning creates a new auditable membership episode. The old
-    -- revoked row remains immutable, and the new episode starts without roles.
+    -- Fixture-level re-provisioning creates a new membership episode. This PoC
+    -- does not implement the production actor-attributed audit coupling. The
+    -- old revoked row remains immutable; the new episode starts without roles.
     INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
     SELECT 'bridge-tenant-a', principal_id, 'active'
       FROM snarg_control.principals
