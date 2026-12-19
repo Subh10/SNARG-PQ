@@ -146,6 +146,10 @@ BEGIN
     IF OLD.status = 'suspended' AND NEW.status NOT IN ('suspended','active','closed') THEN RAISE EXCEPTION 'invalid tenant transition'; END IF;
     IF NEW.status = 'closed' AND NEW.closed_at IS NULL THEN NEW.closed_at := clock_timestamp(); END IF;
     IF NEW.status <> 'closed' THEN NEW.closed_at := NULL; END IF;
+    IF NEW.status IS DISTINCT FROM OLD.status THEN
+      NEW.membership_version := OLD.membership_version + 1;
+      NEW.updated_at := clock_timestamp();
+    END IF;
   ELSIF TG_TABLE_NAME = 'authority_principals' THEN
     IF OLD.status = 'disabled' AND NEW.status <> 'disabled' THEN RAISE EXCEPTION 'disabled principal is terminal'; END IF;
     IF OLD.status = 'active' AND NEW.status NOT IN ('active','suspended','disabled') THEN RAISE EXCEPTION 'invalid principal transition'; END IF;
@@ -216,12 +220,10 @@ BEGIN
         updated_at = clock_timestamp() WHERE tenant_id = v_tenant_id;
     END LOOP;
   END IF;
-  RETURN COALESCE(NEW, OLD);
+  RETURN NULL; -- AFTER-trigger return values are ignored.
 END;
 $fn$;
 
-CREATE TRIGGER authority_tenant_epoch AFTER UPDATE OF status ON aegis_authority.authority_tenants
-FOR EACH ROW EXECUTE FUNCTION aegis_authority.bump_membership_authority_epoch();
 CREATE TRIGGER authority_principal_epoch AFTER UPDATE OF status ON aegis_authority.authority_principals
 FOR EACH ROW EXECUTE FUNCTION aegis_authority.bump_membership_authority_epoch();
 CREATE TRIGGER authority_membership_epoch AFTER INSERT OR UPDATE OR DELETE ON aegis_authority.authority_memberships
