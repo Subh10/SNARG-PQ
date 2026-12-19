@@ -64,6 +64,25 @@ CREATE TABLE snarg_control.memberships (
 CREATE INDEX memberships_principal_lookup_idx
     ON snarg_control.memberships (principal_id, tenant_id, status);
 
+CREATE FUNCTION snarg_control.reject_principal_identity_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, snarg_control
+AS $function$
+BEGIN
+    IF NEW.issuer IS DISTINCT FROM OLD.issuer
+       OR NEW.subject IS DISTINCT FROM OLD.subject
+       OR NEW.principal_type IS DISTINCT FROM OLD.principal_type THEN
+        RAISE EXCEPTION 'principal issuer, subject, and actor class are immutable'
+            USING ERRCODE = '55000';
+    END IF;
+    RETURN NEW;
+END
+$function$;
+CREATE TRIGGER principal_identity_immutable
+    BEFORE UPDATE ON snarg_control.principals
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.reject_principal_identity_mutation();
+
 -- Transactional authorization versions. Tenant epochs cover membership and
 -- principal lifecycle changes; the global catalogue epoch covers role and
 -- permission changes. Decisions snapshot both values while the protected
@@ -144,7 +163,7 @@ CREATE TRIGGER tenant_epoch_on_tenant_change
     AFTER INSERT OR UPDATE ON snarg_control.tenants
     FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_tenant_authorization_epoch();
 CREATE TRIGGER tenant_epoch_on_principal_change
-    AFTER UPDATE OF status, principal_type ON snarg_control.principals
+    AFTER UPDATE OF status ON snarg_control.principals
     FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_tenant_authorization_epoch();
 CREATE TRIGGER tenant_epoch_on_membership_change
     AFTER INSERT OR UPDATE OR DELETE ON snarg_control.memberships
@@ -161,6 +180,10 @@ CREATE TRIGGER catalogue_version_on_permission_change
 CREATE TRIGGER catalogue_version_on_role_permission_change
     AFTER INSERT OR UPDATE OR DELETE ON snarg_control.role_permissions
     FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_catalogue_version();
+
+REVOKE ALL ON FUNCTION snarg_control.reject_principal_identity_mutation() FROM PUBLIC;
+REVOKE ALL ON FUNCTION snarg_control.bump_tenant_authorization_epoch() FROM PUBLIC;
+REVOKE ALL ON FUNCTION snarg_control.bump_catalogue_version() FROM PUBLIC;
 
 CREATE TABLE snarg_control.authorization_decisions (
     decision_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
