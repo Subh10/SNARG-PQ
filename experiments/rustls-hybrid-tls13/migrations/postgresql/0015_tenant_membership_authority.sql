@@ -82,7 +82,7 @@ CREATE TABLE aegis_authority.authority_roles (
 
 CREATE TABLE aegis_authority.authority_permissions (
   permission_id uuid PRIMARY KEY,
-  operation_scope text NOT NULL UNIQUE CHECK (operation_scope ~ '^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$'),
+  operation_scope text NOT NULL UNIQUE CHECK (operation_scope ~ '^[a-z][a-z0-9_]*([.][a-z][a-z0-9_]*)+$'),
   description text NOT NULL,
   status text NOT NULL CHECK (status IN ('active','retired')),
   created_at timestamptz NOT NULL DEFAULT clock_timestamp()
