@@ -225,6 +225,28 @@ BEGIN
         RAISE EXCEPTION 'revoked membership was reactivated';
     END IF;
 
+    -- Re-provisioning creates a new auditable membership episode. The old
+    -- revoked row remains immutable, and the new episode starts without roles.
+    INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
+    SELECT 'bridge-tenant-a', principal_id, 'active'
+      FROM snarg_control.principals
+     WHERE issuer = 'https://bridge-issuer.example'
+       AND subject = 'verified-subject-1';
+    IF (SELECT count(*) FROM snarg_control.memberships AS m
+         JOIN snarg_control.principals AS p USING (principal_id)
+        WHERE m.tenant_id = 'bridge-tenant-a'
+          AND p.issuer = 'https://bridge-issuer.example'
+          AND p.subject = 'verified-subject-1'
+          AND m.status = 'revoked') <> 1
+       OR (SELECT count(*) FROM snarg_control.memberships AS m
+            JOIN snarg_control.principals AS p USING (principal_id)
+           WHERE m.tenant_id = 'bridge-tenant-a'
+             AND p.issuer = 'https://bridge-issuer.example'
+             AND p.subject = 'verified-subject-1'
+             AND m.status = 'active') <> 1 THEN
+        RAISE EXCEPTION 're-provisioning did not preserve revoked history and create one new active episode';
+    END IF;
+
     v_rejected := false;
     UPDATE snarg_control.principals
        SET status = 'revoked'
