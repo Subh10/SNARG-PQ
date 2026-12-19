@@ -58,6 +58,30 @@ INSERT INTO snarg_identity.bindings (
     'verified-subject-1', 'human', 'https://bridge-issuer.example'
 );
 
+-- Deliberately corrupt the verifier fixture's actor class to prove the bridge
+-- compares it with the immutable authority principal type. Restore it before
+-- the ordinary positive/negative operation assertions below.
+UPDATE snarg_identity.bindings
+   SET actor_type = 'service'
+ WHERE backend_pid = pg_backend_pid()
+   AND transaction_id = pg_current_xact_id()::text;
+
+SET LOCAL ROLE snarg_broker_runtime;
+
+DO $actor_mismatch$
+BEGIN
+    IF snarg_control.authorize_current_operation('security.events', 'read') THEN
+        RAISE EXCEPTION 'actor-class mismatch must deny authorization';
+    END IF;
+END
+$actor_mismatch$;
+
+RESET ROLE;
+UPDATE snarg_identity.bindings
+   SET actor_type = 'human'
+ WHERE backend_pid = pg_backend_pid()
+   AND transaction_id = pg_current_xact_id()::text;
+
 SET LOCAL ROLE snarg_broker_runtime;
 
 DO $broker$
@@ -78,7 +102,7 @@ BEGIN
     -- legacy predicate directly or inspect the protected identity binding.
     IF has_function_privilege(
         current_user,
-        'snarg_control.authorize_operation(text,text,text,text,text)',
+        'snarg_control.authorize_operation(text,text,text,text,text,text)',
         'EXECUTE'
     ) THEN
         RAISE EXCEPTION 'broker can call caller-asserted identity predicate';
