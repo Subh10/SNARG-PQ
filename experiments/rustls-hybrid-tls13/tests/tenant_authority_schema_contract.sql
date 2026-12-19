@@ -170,7 +170,7 @@ $$;
 
 -- Principal suspension/disablement and permission revocation must invalidate
 -- tenant authorization epochs; disabled principals and audit rows are terminal.
-DO $
+DO $$
 DECLARE
   tenant_a uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   principal_a uuid := '11111111-1111-4111-8111-111111111111';
@@ -216,6 +216,6 @@ BEGIN
   END;
   IF NOT rejected THEN RAISE EXCEPTION 'audit event DELETE was accepted'; END IF;
 END;
-$;
+$$;
 
 SELECT 'tenant authority schema contract checks passed' AS result;
