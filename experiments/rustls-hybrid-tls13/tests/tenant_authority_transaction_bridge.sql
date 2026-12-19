@@ -10,6 +10,11 @@ BEGIN;
 GRANT USAGE ON SCHEMA snarg_identity TO snarg_identity_verifier_owner;
 GRANT SELECT ON snarg_identity.bindings TO snarg_identity_verifier_owner;
 
+-- The provisioning definer receives verified-binding read access only after
+-- the identity schema has been created. Runtime identities remain unprivileged.
+GRANT USAGE ON SCHEMA snarg_identity TO snarg_membership_provisioner_owner;
+GRANT SELECT ON snarg_identity.bindings TO snarg_membership_provisioner_owner;
+
 -- PostgreSQL requires UPDATE privilege on a row-locked relation for SELECT
 -- ... FOR SHARE. Grant it only on the non-authoritative timestamp columns;
 -- the verifier owner cannot rewrite tenant epochs or catalogue versions.
