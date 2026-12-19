@@ -167,4 +167,55 @@ BEGIN
 END;
 $$;
 
+
+-- Principal suspension/disablement and permission revocation must invalidate
+-- tenant authorization epochs; disabled principals and audit rows are terminal.
+DO $
+DECLARE
+  tenant_a uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  principal_a uuid := '11111111-1111-4111-8111-111111111111';
+  permission_a uuid := '55555555-5555-4555-8555-555555555555';
+  before_epoch bigint;
+  after_epoch bigint;
+  rejected boolean := false;
+BEGIN
+  SELECT membership_version INTO before_epoch
+    FROM aegis_authority.authority_tenants WHERE tenant_id = tenant_a;
+  UPDATE aegis_authority.authority_principals
+     SET status = 'suspended' WHERE principal_id = principal_a;
+  SELECT membership_version INTO after_epoch
+    FROM aegis_authority.authority_tenants WHERE tenant_id = tenant_a;
+  IF after_epoch <= before_epoch THEN
+    RAISE EXCEPTION 'principal suspension did not invalidate tenant epoch';
+  END IF;
+
+  UPDATE aegis_authority.authority_principals
+     SET status = 'disabled' WHERE principal_id = principal_a;
+  BEGIN
+    UPDATE aegis_authority.authority_principals
+       SET status = 'active' WHERE principal_id = principal_a;
+  EXCEPTION WHEN OTHERS THEN rejected := true;
+  END;
+  IF NOT rejected THEN RAISE EXCEPTION 'disabled principal was reactivated'; END IF;
+
+  SELECT membership_version INTO before_epoch
+    FROM aegis_authority.authority_tenants WHERE tenant_id = tenant_a;
+  UPDATE aegis_authority.authority_permissions
+     SET status = 'retired' WHERE permission_id = permission_a;
+  SELECT membership_version INTO after_epoch
+    FROM aegis_authority.authority_tenants WHERE tenant_id = tenant_a;
+  IF after_epoch <= before_epoch THEN
+    RAISE EXCEPTION 'permission retirement did not invalidate tenant epoch';
+  END IF;
+
+  rejected := false;
+  BEGIN
+    DELETE FROM aegis_authority.authority_audit_events
+     WHERE event_id = '66666666-6666-4666-8666-666666666666';
+  EXCEPTION WHEN OTHERS THEN rejected := true;
+  END;
+  IF NOT rejected THEN RAISE EXCEPTION 'audit event DELETE was accepted'; END IF;
+END;
+$;
+
 SELECT 'tenant authority schema contract checks passed' AS result;
