@@ -486,6 +486,22 @@ mod tests {
                 Err(AssertionError::InvalidString(field)),
                 "accepted over-limit {field}"
             );
+
+            let mut nul_string = payload.clone();
+            nul_string[offset + 2] = 0;
+            assert_eq!(
+                TenantAssertionV1::decode(&nul_string),
+                Err(AssertionError::InvalidString(field)),
+                "accepted embedded NUL in {field}"
+            );
+
+            let mut invalid_utf8 = payload.clone();
+            invalid_utf8[offset + 2] = 0xff;
+            assert_eq!(
+                TenantAssertionV1::decode(&invalid_utf8),
+                Err(AssertionError::InvalidUtf8(field)),
+                "accepted invalid UTF-8 in {field}"
+            );
         }
     }
 
