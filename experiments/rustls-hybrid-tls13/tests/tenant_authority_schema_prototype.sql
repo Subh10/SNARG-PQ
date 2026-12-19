@@ -19,6 +19,11 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'snarg_broker_runtime') THEN
         CREATE ROLE snarg_broker_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
     END IF;
+    -- Separate provisioning-service identity; deliberately receives no table
+    -- or function grants until a verified-actor provisioning boundary exists.
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'snarg_provisioning_runtime') THEN
+        CREATE ROLE snarg_provisioning_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+    END IF;
 END
 $roles$;
 
@@ -277,6 +282,12 @@ CREATE TABLE snarg_control.permissions (
     catalog_version integer NOT NULL CHECK (catalog_version > 0),
     UNIQUE (resource_key, action_key)
 );
+
+-- Exact administrative capability required by the future membership
+-- provisioning operation. This catalogue entry alone grants no principal access.
+INSERT INTO snarg_control.permissions (resource_key, action_key, status, catalog_version)
+VALUES ('tenant.memberships', 'provision', 'active', 1)
+ON CONFLICT (resource_key, action_key) DO NOTHING;
 
 CREATE TABLE snarg_control.membership_roles (
     tenant_id text NOT NULL,
