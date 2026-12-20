@@ -1,0 +1,154 @@
+-- Experimental, disposable-database model for immutable role grant episodes.
+-- This is NOT a production migration and is not wired into authorization yet.
+-- Apply after tenant_authority_schema_prototype.sql and transaction-bound bridge.
+
+BEGIN;
+
+CREATE TABLE snarg_control.role_grant_requests (
+    request_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id text NOT NULL,
+    membership_id bigint NOT NULL,
+    role_id bigint NOT NULL REFERENCES snarg_control.roles(role_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    requester_principal_id bigint NOT NULL REFERENCES snarg_control.principals(principal_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    request_digest bytea NOT NULL CHECK (octet_length(request_digest) = 32),
+    requested_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    not_before timestamptz NOT NULL DEFAULT clock_timestamp(),
+    expires_at timestamptz,
+    reason_code text NOT NULL CHECK (length(reason_code) BETWEEN 1 AND 128),
+    FOREIGN KEY (tenant_id, membership_id)
+        REFERENCES snarg_control.memberships(tenant_id, membership_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CHECK (expires_at IS NULL OR expires_at > not_before),
+    UNIQUE (request_id, request_digest)
+);
+
+CREATE TABLE snarg_control.role_grant_approvals (
+    approval_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    request_id bigint NOT NULL,
+    request_digest bytea NOT NULL CHECK (octet_length(request_digest) = 32),
+    approver_principal_id bigint NOT NULL REFERENCES snarg_control.principals(principal_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    approved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    approval_expires_at timestamptz NOT NULL,
+    FOREIGN KEY (request_id, request_digest)
+        REFERENCES snarg_control.role_grant_requests(request_id, request_digest)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    UNIQUE (request_id, approver_principal_id),
+    CHECK (approval_expires_at > approved_at)
+);
+
+CREATE FUNCTION snarg_control.check_role_grant_approval()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, snarg_control
+AS $function$
+DECLARE
+    v_requester bigint;
+BEGIN
+    SELECT requester_principal_id INTO v_requester
+      FROM snarg_control.role_grant_requests
+     WHERE request_id = NEW.request_id;
+    IF NOT FOUND OR NEW.approver_principal_id = v_requester THEN
+        RAISE EXCEPTION 'requester cannot approve own role grant request'
+            USING ERRCODE = '42501';
+    END IF;
+    RETURN NEW;
+END
+$function$;
+
+CREATE TRIGGER role_grant_approval_separation_of_duties
+    BEFORE INSERT ON snarg_control.role_grant_approvals
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.check_role_grant_approval();
+
+CREATE TABLE snarg_control.role_grant_episodes (
+    grant_episode_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    request_id bigint NOT NULL UNIQUE REFERENCES snarg_control.role_grant_requests(request_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    tenant_id text NOT NULL,
+    membership_id bigint NOT NULL,
+    role_id bigint NOT NULL REFERENCES snarg_control.roles(role_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    granted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    not_before timestamptz NOT NULL,
+    expires_at timestamptz,
+    request_digest bytea NOT NULL CHECK (octet_length(request_digest) = 32),
+    FOREIGN KEY (tenant_id, membership_id)
+        REFERENCES snarg_control.memberships(tenant_id, membership_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CHECK (expires_at IS NULL OR expires_at > not_before)
+);
+
+CREATE FUNCTION snarg_control.require_two_role_grant_approvals()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, snarg_control
+AS $function$
+DECLARE
+    v_request snarg_control.role_grant_requests%ROWTYPE;
+    v_approval_count integer;
+BEGIN
+    SELECT * INTO v_request
+      FROM snarg_control.role_grant_requests
+     WHERE request_id = NEW.request_id;
+    IF NOT FOUND
+       OR NEW.tenant_id <> v_request.tenant_id
+       OR NEW.membership_id <> v_request.membership_id
+       OR NEW.role_id <> v_request.role_id
+       OR NEW.not_before <> v_request.not_before
+       OR NEW.expires_at IS DISTINCT FROM v_request.expires_at
+       OR NEW.request_digest <> v_request.request_digest THEN
+        RAISE EXCEPTION 'grant episode does not match immutable request'
+            USING ERRCODE = '23514';
+    END IF;
+
+    SELECT count(*) INTO v_approval_count
+      FROM snarg_control.role_grant_approvals
+     WHERE request_id = NEW.request_id
+       AND request_digest = NEW.request_digest
+       AND approved_at <= clock_timestamp()
+       AND approval_expires_at > clock_timestamp();
+    IF v_approval_count < 2 THEN
+        RAISE EXCEPTION 'two distinct current approvals are required'
+            USING ERRCODE = '42501';
+    END IF;
+    RETURN NEW;
+END
+$function$;
+
+CREATE TRIGGER role_grant_episode_requires_two_approvals
+    BEFORE INSERT ON snarg_control.role_grant_episodes
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.require_two_role_grant_approvals();
+
+CREATE TABLE snarg_control.role_grant_revocations (
+    revocation_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    grant_episode_id bigint NOT NULL UNIQUE
+        REFERENCES snarg_control.role_grant_episodes(grant_episode_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    revoked_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    revoker_principal_id bigint NOT NULL REFERENCES snarg_control.principals(principal_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    reason_code text NOT NULL CHECK (length(reason_code) BETWEEN 1 AND 128),
+    correlation_id text NOT NULL CHECK (length(correlation_id) BETWEEN 1 AND 128)
+);
+
+CREATE FUNCTION snarg_control.reject_role_grant_history_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $function$
+BEGIN
+    RAISE EXCEPTION 'role grant lifecycle records are append-only'
+        USING ERRCODE = '55000';
+END
+$function$;
+
+CREATE TRIGGER role_grant_requests_append_only
+    BEFORE UPDATE OR DELETE ON snarg_control.role_grant_requests
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.reject_role_grant_history_mutation();
+CREATE TRIGGER role_grant_approvals_append_only
+    BEFORE UPDATE OR DELETE ON snarg_control.role_grant_approvals
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.reject_role_grant_history_mutation();
+CREATE TRIGGER role_grant_episodes_append_only
+    BEFORE UPDATE OR DELETE ON snarg_control.role_grant_episodes
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.reject_role_grant_history_mutation();
+CREATE TRIGGER role_grant_revocations_append_only
+    BEFORE UPDATE OR DELETE ON snarg_control.role_grant_revocations
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.reject_role_grant_history_mutation();
+
+COMMIT;
