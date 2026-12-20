@@ -367,6 +367,67 @@ CREATE TRIGGER authority_audit_no_truncate
     BEFORE TRUNCATE ON snarg_control.authority_audit
     FOR EACH STATEMENT EXECUTE FUNCTION snarg_control.reject_authority_audit_mutation();
 
+-- A transactional outbox mirrors each audit event in the same transaction.
+-- It is an internal staging table only: no runtime/exporter access is granted
+-- until a separately authenticated, leased export boundary is implemented.
+CREATE TABLE snarg_control.authority_audit_outbox (
+    event_id bigint PRIMARY KEY
+        REFERENCES snarg_control.authority_audit(event_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    tenant_id text,
+    occurred_at timestamptz NOT NULL,
+    event_type text NOT NULL,
+    event_payload jsonb NOT NULL CHECK (jsonb_typeof(event_payload) = 'object'),
+    queued_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    exported_at timestamptz,
+    attempt_count integer NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+    last_error_code text,
+    CHECK (exported_at IS NULL OR exported_at >= queued_at)
+);
+CREATE INDEX authority_audit_outbox_pending_idx
+    ON snarg_control.authority_audit_outbox (queued_at, event_id)
+    WHERE exported_at IS NULL;
+
+CREATE FUNCTION snarg_control.enqueue_authority_audit_outbox()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, snarg_control
+AS $function$
+BEGIN
+    INSERT INTO snarg_control.authority_audit_outbox (
+        event_id, tenant_id, occurred_at, event_type, event_payload
+    ) VALUES (
+        NEW.event_id,
+        NEW.tenant_id,
+        NEW.occurred_at,
+        NEW.event_type,
+        jsonb_build_object(
+            'event_id', NEW.event_id,
+            'tenant_id', NEW.tenant_id,
+            'actor_issuer', NEW.actor_issuer,
+            'actor_subject', NEW.actor_subject,
+            'event_type', NEW.event_type,
+            'target_type', NEW.target_type,
+            'target_id', NEW.target_id,
+            'decision', NEW.decision,
+            'reason_code', NEW.reason_code,
+            'occurred_at', NEW.occurred_at,
+            'correlation_id', NEW.correlation_id,
+            'details', NEW.details
+        )
+    );
+    RETURN NEW;
+END
+$function$;
+ALTER FUNCTION snarg_control.enqueue_authority_audit_outbox()
+    OWNER TO snarg_control_owner;
+REVOKE ALL ON FUNCTION snarg_control.enqueue_authority_audit_outbox() FROM PUBLIC;
+
+CREATE TRIGGER authority_audit_enqueue_outbox
+    AFTER INSERT ON snarg_control.authority_audit
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.enqueue_authority_audit_outbox();
+
 RESET ROLE;
 
 -- The verifier owner can read the minimum authority catalogue. The broker
