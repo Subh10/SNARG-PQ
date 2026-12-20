@@ -17,6 +17,14 @@ SELECT 'grant-contract-tenant', principal_id, 'active'
   FROM snarg_control.principals
  WHERE issuer = 'https://grant-contract.example' AND subject = 'target';
 
+INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
+SELECT 'grant-contract-tenant', principal_id, 'active'
+  FROM snarg_control.principals
+ WHERE issuer = 'https://grant-contract.example'
+   AND subject IN ('requester', 'approver-one', 'approver-two');
+INSERT INTO snarg_control.tenants (tenant_id, display_name, status)
+VALUES ('grant-contract-other-tenant', 'Other Grant Tenant', 'active');
+
 INSERT INTO snarg_control.role_grant_requests
     (tenant_id, membership_id, role_id, requester_principal_id, request_digest, not_before, expires_at, reason_code)
 SELECT 'grant-contract-tenant', m.membership_id, r.role_id, requester.principal_id,
@@ -59,9 +67,15 @@ BEGIN
 
     v_rejected := false;
     BEGIN
-        INSERT INTO snarg_control.role_grant_approvals
-            (request_id, request_digest, approver_principal_id, approval_expires_at)
-        VALUES (v_request, v_digest, v_requester, clock_timestamp() + interval '5 minutes');
+        DELETE FROM snarg_identity.bindings
+         WHERE backend_pid = pg_backend_pid()
+           AND transaction_id = pg_current_xact_id()::text;
+        INSERT INTO snarg_identity.bindings
+            (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer)
+        VALUES (pg_backend_pid(), pg_current_xact_id()::text,
+                v_tenant, 'requester', 'human', 'https://grant-contract.example');
+        PERFORM snarg_control.record_role_grant_approval(
+            v_request, v_digest, clock_timestamp() + interval '5 minutes');
     EXCEPTION WHEN insufficient_privilege THEN
         v_rejected := true;
     END;
@@ -69,9 +83,35 @@ BEGIN
         RAISE EXCEPTION 'self-approval was accepted';
     END IF;
 
-    INSERT INTO snarg_control.role_grant_approvals
-        (request_id, request_digest, approver_principal_id, approval_expires_at)
-    VALUES (v_request, v_digest, v_approver_one, clock_timestamp() + interval '5 minutes');
+    DELETE FROM snarg_identity.bindings
+     WHERE backend_pid = pg_backend_pid()
+       AND transaction_id = pg_current_xact_id()::text;
+    INSERT INTO snarg_identity.bindings
+        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer)
+    VALUES (pg_backend_pid(), pg_current_xact_id()::text,
+            v_tenant, 'approver-one', 'human', 'https://grant-contract.example');
+    PERFORM snarg_control.record_role_grant_approval(
+        v_request, v_digest, clock_timestamp() + interval '5 minutes');
+
+    -- A valid principal bound to a different tenant cannot approve this request.
+    DELETE FROM snarg_identity.bindings
+     WHERE backend_pid = pg_backend_pid()
+       AND transaction_id = pg_current_xact_id()::text;
+    INSERT INTO snarg_identity.bindings
+        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer)
+    VALUES (pg_backend_pid(), pg_current_xact_id()::text,
+            'grant-contract-other-tenant', 'approver-two', 'human',
+            'https://grant-contract.example');
+    v_rejected := false;
+    BEGIN
+        PERFORM snarg_control.record_role_grant_approval(
+            v_request, v_digest, clock_timestamp() + interval '5 minutes');
+    EXCEPTION WHEN insufficient_privilege THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'cross-tenant approval was accepted';
+    END IF;
 
     v_rejected := false;
     BEGIN
@@ -85,9 +125,25 @@ BEGIN
         RAISE EXCEPTION 'single approval was sufficient';
     END IF;
 
-    INSERT INTO snarg_control.role_grant_approvals
-        (request_id, request_digest, approver_principal_id, approval_expires_at)
-    VALUES (v_request, v_digest, v_approver_two, clock_timestamp() + interval '5 minutes');
+    DELETE FROM snarg_identity.bindings
+     WHERE backend_pid = pg_backend_pid()
+       AND transaction_id = pg_current_xact_id()::text;
+    INSERT INTO snarg_identity.bindings
+        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer)
+    VALUES (pg_backend_pid(), pg_current_xact_id()::text,
+            v_tenant, 'approver-two', 'human', 'https://grant-contract.example');
+    PERFORM snarg_control.record_role_grant_approval(
+        v_request, v_digest, clock_timestamp() + interval '5 minutes');
+
+    IF has_table_privilege('snarg_broker_runtime',
+            'snarg_control.role_grant_approvals', 'INSERT') THEN
+        RAISE EXCEPTION 'broker runtime can directly forge approval rows';
+    END IF;
+    IF NOT has_function_privilege('snarg_broker_runtime',
+            'snarg_control.record_role_grant_approval(bigint,bytea,timestamp with time zone)',
+            'EXECUTE') THEN
+        RAISE EXCEPTION 'broker runtime cannot call verified approval API';
+    END IF;
 
     INSERT INTO snarg_control.role_grant_episodes
         (request_id, tenant_id, membership_id, role_id, not_before, expires_at, request_digest)
