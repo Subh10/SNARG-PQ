@@ -85,7 +85,10 @@ WHERE m.tenant_id = 'tenant-alpha'
 DO $test$
 DECLARE
     v_membership bigint;
+    v_membership_beta bigint;
     v_role bigint;
+    v_epoch_alpha bigint;
+    v_epoch_beta bigint;
 BEGIN
     IF NOT snarg_control.authorize_operation(
         'https://issuer.example', 'user-001', 'human', 'tenant-alpha', 'security.events', 'read'
@@ -182,6 +185,33 @@ BEGIN
     EXCEPTION WHEN foreign_key_violation THEN
         NULL;
     END;
+
+    -- Moving a membership-role assignment between tenants must invalidate
+    -- both tenants' authorization epochs. Otherwise the old tenant can retain
+    -- stale authorization state after its assignment is removed.
+    SELECT membership_id INTO v_membership_beta
+    FROM snarg_control.memberships
+    WHERE tenant_id = 'tenant-beta'
+      AND principal_id = (SELECT principal_id FROM snarg_control.principals WHERE subject = 'user-001');
+    SELECT authorization_epoch INTO v_epoch_alpha
+    FROM snarg_control.tenant_authority_state WHERE tenant_id = 'tenant-alpha';
+    SELECT authorization_epoch INTO v_epoch_beta
+    FROM snarg_control.tenant_authority_state WHERE tenant_id = 'tenant-beta';
+
+    UPDATE snarg_control.membership_roles
+       SET tenant_id = 'tenant-beta', membership_id = v_membership_beta
+     WHERE tenant_id = 'tenant-alpha'
+       AND membership_id = v_membership
+       AND role_id = v_role;
+
+    IF (SELECT authorization_epoch FROM snarg_control.tenant_authority_state
+        WHERE tenant_id = 'tenant-alpha') <> v_epoch_alpha + 1 THEN
+        RAISE EXCEPTION 'old tenant authorization epoch was not advanced on role reassignment';
+    END IF;
+    IF (SELECT authorization_epoch FROM snarg_control.tenant_authority_state
+        WHERE tenant_id = 'tenant-beta') <> v_epoch_beta + 1 THEN
+        RAISE EXCEPTION 'new tenant authorization epoch was not advanced on role reassignment';
+    END IF;
 
     -- The broker role must not read authority tables directly or mutate audit.
     IF has_table_privilege('snarg_broker_runtime', 'snarg_control.tenants', 'SELECT')
