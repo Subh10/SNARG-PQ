@@ -27,11 +27,13 @@ The Python end-to-end harness now races independent PostgreSQL sessions for gran
 **Closure boundary:** F-02 is closed in the isolated prototype only. This is one successful CI execution, not repeated stress evidence or production integration.
 
 ### F-03 — Caller-asserted identity authorization function must remain unreachable to runtimes
-**Severity: High**
+**Severity: High — closed in isolated prototype; production integration remains gated**
 
-The base schema's `authorize_operation(issuer, subject, actor_type, tenant_id, ...)` accepts identity and tenant as arguments. The prototype revokes execution from `PUBLIC` and broker runtime, which is the correct fail-closed posture. It must not be exposed to application roles as an authentication boundary.
+The base schema's `authorize_operation(issuer, subject, actor_type, tenant_id, ...)` accepts caller-asserted identity and tenant arguments. The prototype now revokes EXECUTE from `PUBLIC`, `snarg_broker_runtime`, `snarg_provisioning_runtime`, `snarg_runtime_a`, and `snarg_runtime_b`. The transaction-bound `authorize_current_operation` path derives actor and tenant from the verifier-owned binding matching the current backend PID and transaction ID; its SECURITY DEFINER boundary uses a fixed search path.
 
-**Required closure:** only expose the transaction-bound identity API after verifying issuer, subject, actor type, and tenant are resolved from the verifier-owned binding inside the same transaction. Preserve spoofing, replay, pooler, and privilege regression tests.
+The contract verifies that the base caller-asserted function is not executable by PUBLIC or runtime roles and that none of the four runtime roles inherits any of the internal authority-owner roles (`snarg_membership_provisioner_owner`, `snarg_role_grant_mutator_owner`, `snarg_identity_verifier_owner`, or `snarg_control_owner`). Existing transaction-bridge contracts retain stale-binding, cross-tenant, and direct-write denial checks. On commit `da9db88c47f84177c245938c694426cdc435d4f3`, all nine associated workflow runs completed successfully, including PostgreSQL 16/pgsodium, core CI, Rustls, API fuzz smoke, OpenSSL ML-KEM interoperability, Marketplace Action, feature isolation, and released-action install smoke.
+
+**Closure boundary:** F-03 is closed in the isolated prototype only. This does not establish production identity-broker integration, deployment role topology, or production readiness.
 
 ### F-04 — Append-only triggers do not provide external tamper resistance or retention
 **Severity: High**
@@ -61,10 +63,11 @@ The lifecycle prototype defaults unclassified roles to privileged, which is cons
 - Grant and revocation mutations use dedicated SECURITY DEFINER functions and a separate NOLOGIN mutator owner.
 - The lifecycle contract covers two-person approvals, immutable grant episodes, duplicate activation, revocation rollback on audit failure, future/expired grants, legacy membership-role non-authority, controlled delegation creation/revocation, and audit-failure rollback.
 - The Python end-to-end harness covers concurrent grant activation/revocation and activation racing delegation revocation using independent verified sessions. On commit 4ee7a368c45809493c36ec4c7901cb1210af7ada, all eight required PR workflows passed; the PostgreSQL 16/pgsodium job completed all substantive checks. Repeatability/stress evidence and production integration remain open.
+- The base caller-asserted authorization function is not executable by PUBLIC or runtime roles, and runtime roles cannot inherit the internal authority-owner roles. On commit da9db88c47f84177c245938c694426cdc435d4f3, all nine associated workflow runs completed successfully.
 
 ## Release gates
 
-1. F-01 and F-02 are closed in the isolated prototype only; retain repeatability/stress testing and production integration as release gates.
+1. F-01, F-02, and F-03 are closed in the isolated prototype only; retain repeatability/stress testing and production integration as release gates.
 2. Define audit retention/export, bootstrap, break-glass, and recovery policy.
 3. Verify role ownership, membership edges, grants, RLS, SECURITY DEFINER search paths, and provider compatibility against the actual deployment target.
 4. Complete migration-upgrade/rollback and backup/restore exercises.
