@@ -528,6 +528,38 @@ BEGIN
         RAISE EXCEPTION 'duplicate activation appended an audit event';
     END IF;
 
+    -- Revoke approver-two's effective approval grant after both approvals
+    -- have been recorded. A fresh activation attempt must fail specifically
+    -- because the approver's authority is no longer live (not merely because
+    -- the request already has a grant episode).
+    INSERT INTO snarg_control.role_grant_revocations
+        (grant_episode_id, revoker_principal_id, reason_code, correlation_id)
+    SELECT ge.grant_episode_id, v_requester, 'approver_authority_revoked',
+           'grant-contract:revoke-approver-authority'
+      FROM snarg_control.role_grant_episodes AS ge
+      JOIN snarg_control.role_grant_requests AS q
+        ON q.request_id = ge.request_id
+      JOIN snarg_control.memberships AS m
+        ON m.membership_id = ge.membership_id
+      JOIN snarg_control.principals AS p
+        ON p.principal_id = m.principal_id
+     WHERE q.reason_code = 'bootstrap_fixture'
+       AND p.subject = 'approver-two';
+    v_rejected := false;
+    BEGIN
+        PERFORM snarg_control.activate_role_grant(
+            v_request, v_digest, 'grant-contract:activation-after-approver-revoke');
+    EXCEPTION WHEN insufficient_privilege THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'activation accepted an approval from an approver whose live capability was revoked';
+    END IF;
+    IF EXISTS (SELECT 1 FROM snarg_control.authority_audit
+                WHERE correlation_id = 'grant-contract:activation-after-approver-revoke') THEN
+        RAISE EXCEPTION 'rejected activation appended an audit event';
+    END IF;
+
     v_rejected := false;
     BEGIN
         UPDATE snarg_control.role_grant_episodes
