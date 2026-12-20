@@ -412,6 +412,21 @@ def assert_provisioning_revocation_serialization(signing_key):
     holder.autocommit = False
     try:
         holder_cur, _, _ = establish(holder, signing_key, "tenant-a")
+
+        # Exercise the public authorization decision itself, not only the
+        # provisioning function's internal authorization/locking path.
+        holder_cur.execute("SET LOCAL ROLE snarg_broker_runtime")
+        holder_cur.execute(
+            "SELECT snarg_control.authorize_current_operation(%s,%s)",
+            ("tenant.memberships", "provision"),
+        )
+        assert holder_cur.fetchone()[0] is True, (
+            "catalogue permission should authorize before concurrent revocation"
+        )
+        holder_cur.execute("SELECT pg_current_xact_id()::text")
+        decision_xid = holder_cur.fetchone()[0]
+        holder_cur.execute("RESET ROLE")
+
         holder_cur.execute("SET LOCAL ROLE snarg_provisioning_runtime")
         holder_cur.execute(
             "SELECT snarg_control.provision_tenant_membership(%s,%s,%s)",
@@ -486,6 +501,23 @@ def assert_provisioning_revocation_serialization(signing_key):
                 assert verify_cur.fetchall() == [
                     ("tenant-a", "active"), ("tenant-b", "active")
                 ], "tenant-a provisioning modified the target's tenant-b membership"
+                verify_cur.execute(
+                    """SELECT d.catalogue_version, c.catalogue_version
+                         FROM snarg_control.authorization_decisions AS d
+                         CROSS JOIN snarg_control.catalogue_state AS c
+                        WHERE d.transaction_id = %s
+                          AND d.tenant_id = 'tenant-a'
+                          AND d.resource_key = 'tenant.memberships'
+                          AND d.action_key = 'provision'
+                        ORDER BY d.decision_id DESC
+                        LIMIT 1""",
+                    (decision_xid,),
+                )
+                decision_version, current_version = verify_cur.fetchone()
+                assert current_version > decision_version, (
+                    "catalogue revocation did not advance beyond the in-flight "
+                    "authorization decision's version snapshot"
+                )
     finally:
         holder.rollback()
         holder.close()
