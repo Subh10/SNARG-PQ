@@ -4,6 +4,77 @@
 
 BEGIN;
 
+-- Role classification is explicit; absence is interpreted as privileged.
+CREATE TABLE snarg_control.role_classifications (
+    role_id bigint PRIMARY KEY REFERENCES snarg_control.roles(role_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    classification text NOT NULL CHECK (classification IN ('privileged', 'standard')),
+    policy_version bigint NOT NULL CHECK (policy_version > 0),
+    classified_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    classified_by_principal_id bigint NOT NULL
+        REFERENCES snarg_control.principals(principal_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT
+);
+
+CREATE VIEW snarg_control.effective_role_classifications AS
+SELECT r.role_id,
+       COALESCE(c.classification, 'privileged') AS classification,
+       COALESCE(c.policy_version, 1) AS policy_version
+  FROM snarg_control.roles AS r
+  LEFT JOIN snarg_control.role_classifications AS c USING (role_id);
+
+-- Delegation is exact to tenant, grantor membership, and role. No wildcard.
+CREATE TABLE snarg_control.tenant_role_delegations (
+    delegation_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id text NOT NULL,
+    grantor_membership_id bigint NOT NULL,
+    role_id bigint NOT NULL REFERENCES snarg_control.roles(role_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    valid_from timestamptz NOT NULL DEFAULT clock_timestamp(),
+    valid_until timestamptz,
+    delegated_by_principal_id bigint NOT NULL
+        REFERENCES snarg_control.principals(principal_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    policy_version bigint NOT NULL CHECK (policy_version > 0),
+    FOREIGN KEY (tenant_id, grantor_membership_id)
+        REFERENCES snarg_control.memberships(tenant_id, membership_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CHECK (valid_until IS NULL OR valid_until > valid_from),
+    UNIQUE (tenant_id, grantor_membership_id, role_id, delegation_id)
+);
+
+CREATE TABLE snarg_control.tenant_role_delegation_revocations (
+    delegation_revocation_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    delegation_id bigint NOT NULL UNIQUE
+        REFERENCES snarg_control.tenant_role_delegations(delegation_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    revoked_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    revoked_by_principal_id bigint NOT NULL
+        REFERENCES snarg_control.principals(principal_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    reason_code text NOT NULL CHECK (length(reason_code) BETWEEN 1 AND 128)
+);
+
+CREATE FUNCTION snarg_control.reject_role_delegation_history_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $function$
+BEGIN
+    RAISE EXCEPTION 'role classification and delegation records are append-only'
+        USING ERRCODE = '55000';
+END
+$function$;
+
+CREATE TRIGGER role_delegations_append_only
+    BEFORE UPDATE OR DELETE ON snarg_control.tenant_role_delegations
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.reject_role_delegation_history_mutation();
+CREATE TRIGGER role_delegation_revocations_append_only
+    BEFORE UPDATE OR DELETE ON snarg_control.tenant_role_delegation_revocations
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.reject_role_delegation_history_mutation();
+CREATE TRIGGER role_classifications_append_only
+    BEFORE UPDATE OR DELETE ON snarg_control.role_classifications
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.reject_role_delegation_history_mutation();
+
 CREATE TABLE snarg_control.role_grant_requests (
     request_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     tenant_id text NOT NULL,
@@ -174,6 +245,7 @@ AS $approval$
 DECLARE
     v_binding snarg_identity.bindings%ROWTYPE;
     v_approver_id bigint;
+    v_approver_membership_id bigint;
     v_request snarg_control.role_grant_requests%ROWTYPE;
     v_approval_id bigint;
 BEGIN
@@ -197,7 +269,8 @@ BEGIN
             USING ERRCODE = '42501';
     END IF;
 
-    SELECT p.principal_id INTO v_approver_id
+    SELECT p.principal_id, m.membership_id
+      INTO v_approver_id, v_approver_membership_id
       FROM snarg_control.principals AS p
       JOIN snarg_control.memberships AS m
         ON m.principal_id = p.principal_id
@@ -217,6 +290,22 @@ BEGIN
 
     IF v_approver_id = v_request.requester_principal_id THEN
         RAISE EXCEPTION 'requester cannot approve own role grant request'
+            USING ERRCODE = '42501';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+          FROM snarg_control.tenant_role_delegations AS d
+          LEFT JOIN snarg_control.tenant_role_delegation_revocations AS x
+            ON x.delegation_id = d.delegation_id
+         WHERE d.tenant_id = v_binding.tenant_id
+           AND d.grantor_membership_id = v_approver_membership_id
+           AND d.role_id = v_request.role_id
+           AND d.valid_from <= clock_timestamp()
+           AND (d.valid_until IS NULL OR d.valid_until > clock_timestamp())
+           AND x.delegation_id IS NULL
+    ) THEN
+        RAISE EXCEPTION 'verified approver lacks exact tenant and role delegation'
             USING ERRCODE = '42501';
     END IF;
 
