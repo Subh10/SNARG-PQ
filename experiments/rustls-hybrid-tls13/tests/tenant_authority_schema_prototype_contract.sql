@@ -409,6 +409,72 @@ END
 $audit$;
 
 
+-- Audit insertion and outbox enqueue are one atomic database transaction.
+DO $audit_outbox_contract$
+DECLARE
+    v_event_id bigint;
+    v_rollback_event_id bigint;
+    v_count integer;
+BEGIN
+    SELECT event_id INTO v_event_id
+      FROM snarg_control.authority_audit
+     WHERE correlation_id = 'tenant-authority-prototype';
+
+    SELECT count(*) INTO v_count
+      FROM snarg_control.authority_audit_outbox
+     WHERE event_id = v_event_id
+       AND event_payload->>'actor_subject' = 'user-001'
+       AND event_payload->>'event_type' = 'membership.checked';
+    IF v_count <> 1 THEN
+        RAISE EXCEPTION 'audit event was not mirrored exactly once to transactional outbox';
+    END IF;
+
+    BEGIN
+        INSERT INTO snarg_control.authority_audit (
+            tenant_id, actor_issuer, actor_subject, event_type, target_type,
+            target_id, decision, reason_code, correlation_id
+        ) VALUES (
+            'tenant-alpha', 'https://issuer.example', 'user-001',
+            'membership.rollback_probe', 'membership', 'rollback-probe',
+            'change', 'test', 'audit-outbox-rollback-probe'
+        ) RETURNING event_id INTO v_rollback_event_id;
+        RAISE EXCEPTION 'force audit/outbox transaction rollback';
+    EXCEPTION WHEN raise_exception THEN
+        NULL;
+    END;
+
+    IF EXISTS (
+        SELECT 1 FROM snarg_control.authority_audit
+         WHERE correlation_id = 'audit-outbox-rollback-probe'
+    ) OR EXISTS (
+        SELECT 1 FROM snarg_control.authority_audit_outbox
+         WHERE event_id = v_rollback_event_id
+    ) THEN
+        RAISE EXCEPTION 'audit or outbox row survived transaction rollback';
+    END IF;
+
+    IF has_table_privilege('snarg_broker_runtime',
+          'snarg_control.authority_audit_outbox', 'SELECT')
+       OR has_table_privilege('snarg_broker_runtime',
+          'snarg_control.authority_audit_outbox', 'INSERT')
+       OR has_table_privilege('snarg_broker_runtime',
+          'snarg_control.authority_audit_outbox', 'UPDATE')
+       OR has_table_privilege('snarg_broker_runtime',
+          'snarg_control.authority_audit_outbox', 'DELETE')
+       OR has_table_privilege('snarg_provisioning_runtime',
+          'snarg_control.authority_audit_outbox', 'SELECT')
+       OR has_table_privilege('snarg_provisioning_runtime',
+          'snarg_control.authority_audit_outbox', 'INSERT')
+       OR has_table_privilege('snarg_provisioning_runtime',
+          'snarg_control.authority_audit_outbox', 'UPDATE')
+       OR has_table_privilege('snarg_provisioning_runtime',
+          'snarg_control.authority_audit_outbox', 'DELETE') THEN
+        RAISE EXCEPTION 'application runtime role has direct audit outbox access';
+    END IF;
+END
+$audit_outbox_contract$;
+
+
 -- A revoked membership is retained as an immutable episode, while a fresh
 -- episode may be created for the same tenant/principal pair. A suspended
 -- episode remains live and must continue to block a second episode.
