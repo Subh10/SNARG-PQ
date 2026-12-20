@@ -441,8 +441,12 @@ $effective_authorization$;
 
 ALTER FUNCTION snarg_control.authorize_operation(text, text, text, text, text, text)
     OWNER TO snarg_identity_verifier_owner;
+-- Caller-asserted identity authorization is an internal-only primitive.
+-- No application/runtime principal may execute it; the dedicated NOLOGIN
+-- SECURITY DEFINER owners may use it only inside reviewed control-plane APIs.
 REVOKE ALL ON FUNCTION snarg_control.authorize_operation(text, text, text, text, text, text)
-    FROM PUBLIC, snarg_broker_runtime;
+    FROM PUBLIC, snarg_broker_runtime, snarg_provisioning_runtime,
+         snarg_runtime_a, snarg_runtime_b;
 GRANT EXECUTE ON FUNCTION snarg_control.authorize_operation(text, text, text, text, text, text)
     TO snarg_membership_provisioner_owner;
 
