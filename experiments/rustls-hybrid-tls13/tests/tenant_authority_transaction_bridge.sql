@@ -158,6 +158,33 @@ BEGIN
             USING ERRCODE = '42501';
     END IF;
 
+    -- Acquire locks in lifecycle-trigger order: tenant row, target principal
+    -- row, then authorization-version rows. Tenant/principal status updates
+    -- lock their source row before their AFTER trigger advances the epoch;
+    -- taking the version lock first here would create a lock-order inversion.
+    PERFORM 1
+      FROM snarg_control.tenants AS t
+     WHERE t.tenant_id = v_tenant_id
+       AND t.status = 'active'
+     FOR SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'verified tenant is not active'
+            USING ERRCODE = '42501';
+    END IF;
+
+    SELECT p.principal_id
+      INTO v_target_principal_id
+      FROM snarg_control.principals AS p
+     WHERE p.issuer = p_target_issuer
+       AND p.subject = p_target_subject
+       AND p.status = 'active'
+     FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'target principal is not active or does not exist'
+            USING ERRCODE = '22023';
+    END IF;
+
     -- Hold a stable authority snapshot until this transaction ends. The
     -- triggers that advance these rows on tenant, membership, principal,
     -- role, and permission changes must wait, preventing a revoke/grant race
@@ -172,16 +199,17 @@ BEGIN
             USING ERRCODE = '42501';
     END IF;
 
-    SELECT p.principal_id
-      INTO v_target_principal_id
-      FROM snarg_control.principals AS p
-     WHERE p.issuer = p_target_issuer
-       AND p.subject = p_target_subject
-       AND p.status = 'active';
-
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'target principal is not active or does not exist'
-            USING ERRCODE = '22023';
+    -- A suspended episode is still live and must not be bypassed. A revoked
+    -- episode is historical and may be followed by a new membership ID.
+    IF EXISTS (
+        SELECT 1
+          FROM snarg_control.memberships AS m
+         WHERE m.tenant_id = v_tenant_id
+           AND m.principal_id = v_target_principal_id
+           AND m.status IN ('active', 'suspended')
+    ) THEN
+        RAISE EXCEPTION 'target already has a live tenant membership episode'
+            USING ERRCODE = '23505';
     END IF;
 
     IF NOT snarg_control.authorize_operation(
