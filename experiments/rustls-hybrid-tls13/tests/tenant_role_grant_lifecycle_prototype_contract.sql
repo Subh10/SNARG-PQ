@@ -132,7 +132,7 @@ BEGIN
     -- Emit the effective SECURITY DEFINER privilege context before the
     -- first successful-approval attempt. This distinguishes a rename/schema
     -- issue from an owner, ACL, or sequence-privilege mismatch.
-    RAISE NOTICE 'approval privilege diagnostics: caller=%, session=%, function_owner=%, security_definer=%, schema_usage=%, table_insert=%, sequence_usage=%, sequence_select=%',
+    RAISE NOTICE 'approval privilege diagnostics: caller=%, session=%, function_owner=%, security_definer=%, schema_usage=%, table_insert=%, column_select=%, sequence_usage=%, sequence_select=%',
         current_user,
         session_user,
         pg_get_userbyid((
