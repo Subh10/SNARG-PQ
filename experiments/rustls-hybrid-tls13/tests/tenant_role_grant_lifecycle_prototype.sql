@@ -490,4 +490,276 @@ CREATE TRIGGER role_grant_revocation_bumps_tenant_epoch
     AFTER INSERT ON snarg_control.role_grant_revocations
     FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_grant_authority_epoch();
 
+
+-- Atomic grant activation and revocation APIs. Actor identity is derived only
+-- from the verifier-owned binding for this backend and top-level transaction.
+GRANT SELECT ON snarg_control.role_grant_approvals,
+    snarg_control.authority_audit TO snarg_identity_verifier_owner;
+GRANT INSERT ON snarg_control.role_grant_episodes,
+    snarg_control.role_grant_revocations,
+    snarg_control.authority_audit TO snarg_identity_verifier_owner;
+GRANT USAGE, SELECT ON SEQUENCE
+    snarg_control.role_grant_episodes_grant_episode_id_seq,
+    snarg_control.role_grant_revocations_revocation_id_seq,
+    snarg_control.authority_audit_event_id_seq
+    TO snarg_identity_verifier_owner;
+
+CREATE FUNCTION snarg_control.activate_role_grant(
+    p_request_id bigint,
+    p_request_digest bytea,
+    p_correlation_id text
+)
+RETURNS bigint
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, snarg_control, snarg_identity
+AS $activate_grant$
+DECLARE
+    v_binding snarg_identity.bindings%ROWTYPE;
+    v_actor_id bigint;
+    v_request snarg_control.role_grant_requests%ROWTYPE;
+    v_approval record;
+    v_delegation_id bigint;
+    v_approval_count integer := 0;
+    v_episode_id bigint;
+BEGIN
+    IF p_request_id IS NULL
+       OR p_request_digest IS NULL
+       OR octet_length(p_request_digest) <> 32
+       OR p_correlation_id IS NULL
+       OR length(p_correlation_id) NOT BETWEEN 1 AND 128 THEN
+        RAISE EXCEPTION 'invalid grant activation arguments'
+            USING ERRCODE = '22023';
+    END IF;
+
+    SELECT * INTO v_binding
+      FROM snarg_identity.bindings
+     WHERE backend_pid = pg_backend_pid()
+       AND transaction_id = pg_current_xact_id()::text;
+    IF NOT FOUND OR v_binding.actor_type <> 'human' THEN
+        RAISE EXCEPTION 'verified human transaction identity required'
+            USING ERRCODE = '42501';
+    END IF;
+
+    SELECT p.principal_id INTO v_actor_id
+      FROM snarg_control.principals AS p
+     WHERE p.issuer = v_binding.issuer
+       AND p.subject = v_binding.subject_id
+       AND p.principal_type = 'human'
+       AND p.status = 'active'
+     FOR SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'verified grant activator is not an active human principal'
+            USING ERRCODE = '42501';
+    END IF;
+
+    SELECT * INTO v_request
+      FROM snarg_control.role_grant_requests
+     WHERE request_id = p_request_id
+       AND request_digest = p_request_digest
+     FOR UPDATE;
+    IF NOT FOUND OR v_request.tenant_id <> v_binding.tenant_id THEN
+        RAISE EXCEPTION 'grant request is not in verified tenant scope'
+            USING ERRCODE = '42501';
+    END IF;
+
+    IF v_request.not_before > clock_timestamp()
+       OR (v_request.expires_at IS NOT NULL
+           AND v_request.expires_at <= clock_timestamp()) THEN
+        RAISE EXCEPTION 'grant request is not currently eligible for activation'
+            USING ERRCODE = '42501';
+    END IF;
+
+    IF NOT snarg_control.authorize_current_operation(
+        'tenant.role_grants', 'activate'
+    ) THEN
+        RAISE EXCEPTION 'verified actor lacks role-grant activation authority'
+            USING ERRCODE = '42501';
+    END IF;
+
+    -- Stable lock order: request, approval/principal/membership rows ordered
+    -- by approver, then exact delegation rows. Delegation revocation APIs must
+    -- lock the delegation row FOR UPDATE before appending a revocation.
+    FOR v_approval IN
+        SELECT a.approval_id, a.approver_principal_id,
+               a.approved_at, a.approval_expires_at,
+               p.issuer, p.subject, m.membership_id
+          FROM snarg_control.role_grant_approvals AS a
+          JOIN snarg_control.principals AS p
+            ON p.principal_id = a.approver_principal_id
+          JOIN snarg_control.memberships AS m
+            ON m.principal_id = p.principal_id
+           AND m.tenant_id = v_request.tenant_id
+         WHERE a.request_id = v_request.request_id
+           AND a.request_digest = v_request.request_digest
+           AND a.approved_at <= clock_timestamp()
+           AND a.approval_expires_at > clock_timestamp()
+           AND a.approver_principal_id <> v_request.requester_principal_id
+           AND p.principal_type = 'human'
+           AND p.status = 'active'
+           AND m.status = 'active'
+           AND m.not_before <= clock_timestamp()
+           AND (m.expires_at IS NULL OR m.expires_at > clock_timestamp())
+         ORDER BY a.approver_principal_id
+         FOR SHARE OF a, p, m
+    LOOP
+        SELECT d.delegation_id INTO v_delegation_id
+          FROM snarg_control.tenant_role_delegations AS d
+          LEFT JOIN snarg_control.tenant_role_delegation_revocations AS x
+            ON x.delegation_id = d.delegation_id
+         WHERE d.tenant_id = v_request.tenant_id
+           AND d.grantor_membership_id = v_approval.membership_id
+           AND d.role_id = v_request.role_id
+           AND d.valid_from <= clock_timestamp()
+           AND (d.valid_until IS NULL OR d.valid_until > clock_timestamp())
+           AND x.delegation_id IS NULL
+         ORDER BY d.delegation_id
+         LIMIT 1
+         FOR SHARE OF d;
+        IF FOUND THEN
+            v_approval_count := v_approval_count + 1;
+        END IF;
+    END LOOP;
+
+    IF v_approval_count < 2 THEN
+        RAISE EXCEPTION 'two distinct live, delegated approvals are required'
+            USING ERRCODE = '42501';
+    END IF;
+
+    INSERT INTO snarg_control.role_grant_episodes
+        (request_id, tenant_id, membership_id, role_id,
+         not_before, expires_at, request_digest)
+    VALUES
+        (v_request.request_id, v_request.tenant_id, v_request.membership_id,
+         v_request.role_id, v_request.not_before, v_request.expires_at,
+         v_request.request_digest)
+    RETURNING grant_episode_id INTO v_episode_id;
+
+    INSERT INTO snarg_control.authority_audit
+        (tenant_id, actor_issuer, actor_subject, event_type, target_type,
+         target_id, decision, reason_code, correlation_id, details)
+    VALUES
+        (v_request.tenant_id, v_binding.issuer, v_binding.subject_id,
+         'role_grant.activated', 'role_grant_episode',
+         v_episode_id::text, 'change', v_request.reason_code,
+         p_correlation_id,
+         jsonb_build_object(
+             'request_id', v_request.request_id,
+             'role_id', v_request.role_id,
+             'membership_id', v_request.membership_id,
+             'approval_count', v_approval_count
+         ));
+
+    -- The AFTER INSERT trigger advances the tenant authorization epoch in
+    -- this same transaction. Any audit or epoch failure aborts all writes.
+    RETURN v_episode_id;
+END
+$activate_grant$;
+
+ALTER FUNCTION snarg_control.activate_role_grant(bigint, bytea, text)
+    OWNER TO snarg_identity_verifier_owner;
+REVOKE ALL ON FUNCTION snarg_control.activate_role_grant(bigint, bytea, text)
+    FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION snarg_control.activate_role_grant(bigint, bytea, text)
+    TO snarg_broker_runtime;
+
+CREATE FUNCTION snarg_control.revoke_role_grant(
+    p_grant_episode_id bigint,
+    p_reason_code text,
+    p_correlation_id text
+)
+RETURNS bigint
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, snarg_control, snarg_identity
+AS $revoke_grant$
+DECLARE
+    v_binding snarg_identity.bindings%ROWTYPE;
+    v_actor_id bigint;
+    v_episode snarg_control.role_grant_episodes%ROWTYPE;
+    v_revocation_id bigint;
+BEGIN
+    IF p_grant_episode_id IS NULL
+       OR p_reason_code IS NULL
+       OR length(p_reason_code) NOT BETWEEN 1 AND 128
+       OR p_correlation_id IS NULL
+       OR length(p_correlation_id) NOT BETWEEN 1 AND 128 THEN
+        RAISE EXCEPTION 'invalid grant revocation arguments'
+            USING ERRCODE = '22023';
+    END IF;
+
+    SELECT * INTO v_binding
+      FROM snarg_identity.bindings
+     WHERE backend_pid = pg_backend_pid()
+       AND transaction_id = pg_current_xact_id()::text;
+    IF NOT FOUND OR v_binding.actor_type <> 'human' THEN
+        RAISE EXCEPTION 'verified human transaction identity required'
+            USING ERRCODE = '42501';
+    END IF;
+
+    SELECT p.principal_id INTO v_actor_id
+      FROM snarg_control.principals AS p
+     WHERE p.issuer = v_binding.issuer
+       AND p.subject = v_binding.subject_id
+       AND p.principal_type = 'human'
+       AND p.status = 'active'
+     FOR SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'verified grant revoker is not an active human principal'
+            USING ERRCODE = '42501';
+    END IF;
+
+    SELECT * INTO v_episode
+      FROM snarg_control.role_grant_episodes
+     WHERE grant_episode_id = p_grant_episode_id
+     FOR UPDATE;
+    IF NOT FOUND OR v_episode.tenant_id <> v_binding.tenant_id THEN
+        RAISE EXCEPTION 'grant episode is not in verified tenant scope'
+            USING ERRCODE = '42501';
+    END IF;
+
+    IF NOT snarg_control.authorize_current_operation(
+        'tenant.role_grants', 'revoke'
+    ) THEN
+        RAISE EXCEPTION 'verified actor lacks role-grant revocation authority'
+            USING ERRCODE = '42501';
+    END IF;
+
+    INSERT INTO snarg_control.role_grant_revocations
+        (grant_episode_id, revoker_principal_id, reason_code, correlation_id)
+    VALUES
+        (v_episode.grant_episode_id, v_actor_id, p_reason_code, p_correlation_id)
+    RETURNING revocation_id INTO v_revocation_id;
+
+    INSERT INTO snarg_control.authority_audit
+        (tenant_id, actor_issuer, actor_subject, event_type, target_type,
+         target_id, decision, reason_code, correlation_id, details)
+    VALUES
+        (v_episode.tenant_id, v_binding.issuer, v_binding.subject_id,
+         'role_grant.revoked', 'role_grant_episode',
+         v_episode.grant_episode_id::text, 'change', p_reason_code,
+         p_correlation_id,
+         jsonb_build_object(
+             'grant_episode_id', v_episode.grant_episode_id,
+             'request_id', v_episode.request_id,
+             'role_id', v_episode.role_id,
+             'membership_id', v_episode.membership_id
+         ));
+
+    -- The AFTER INSERT trigger advances the tenant authorization epoch in
+    -- this same transaction. Any audit or epoch failure aborts all writes.
+    RETURN v_revocation_id;
+END
+$revoke_grant$;
+
+ALTER FUNCTION snarg_control.revoke_role_grant(bigint, text, text)
+    OWNER TO snarg_identity_verifier_owner;
+REVOKE ALL ON FUNCTION snarg_control.revoke_role_grant(bigint, text, text)
+    FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION snarg_control.revoke_role_grant(bigint, text, text)
+    TO snarg_broker_runtime;
+
+
 COMMIT;
