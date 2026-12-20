@@ -190,8 +190,7 @@ BEGIN
     SELECT * INTO v_request
       FROM snarg_control.role_grant_requests
      WHERE request_id = p_request_id
-       AND request_digest = p_request_digest
-     FOR SHARE;
+       AND request_digest = p_request_digest;
 
     IF NOT FOUND OR v_request.tenant_id <> v_binding.tenant_id THEN
         RAISE EXCEPTION 'role grant request is not in verified tenant scope'
