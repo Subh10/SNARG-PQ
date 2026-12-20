@@ -209,3 +209,22 @@ Implementation must remain blocked until the isolated prototype adds and tests a
 Required negative tests include an administrator attempting to grant an undelegated role, a non-privileged role being misclassified by omission, requester self-approval, two approval records for the same principal, approval for a modified request, expired approval, cross-tenant delegation reuse, and attempts by broker/provisioning runtime roles to call the mutation functions or write approval/grant tables directly.
 
 **Decision:** do not add grant/revoke SECURITY DEFINER functions in this change. The missing delegation and approval relations are security policy, not implementation detail. First add the explicit policy schema and adversarial contracts; only then implement transaction-bound grant/revoke functions against that schema. This keeps the prototype fail-closed rather than creating a broad role-administration capability by assumption.
+
+
+### 8.5 Authorization cutover gate — role-grant episodes are not yet authoritative
+
+The role-grant lifecycle prototype now contains explicit role classification, tenant-scoped delegation and revocation records, immutable grant requests and approvals, grant episodes, and grant-revocation records. The PostgreSQL contracts currently validate important append-only, separation-of-duties, verifier-provenance, and runtime-ACL boundaries. These additions do **not** complete the authorization cutover.
+
+The current `snarg_control.authorize_operation` predicate still joins `snarg_control.membership_roles`. It does not consult `role_grant_episodes` or exclude rows present in `role_grant_revocations`. Consequently, the new grant history is not yet the effective source of authorization, and a revocation recorded only in the new history is not proven to remove an operation's permission. Treating the lifecycle-table tests as proof of effective revocation would be incorrect.
+
+The next implementation slice must:
+
+1. Add a test-only effective-grant authorization predicate that joins tenant, active principal, active membership, active role, active permission, and a matching grant episode whose `not_before` has arrived and whose `expires_at` is null or in the future; exclude any episode with a revocation record.
+2. Add tenant-epoch advancement for grant-episode insertion and revocation insertion, in the same transaction as their audit facts. Verify the global catalogue version continues to cover role and permission retirement.
+3. Prove allow-before-revocation and deny-after-revocation, future-dated grants, expired grants, suspended/revoked memberships, inactive roles/permissions, cross-tenant isolation, and audit-failure rollback in PostgreSQL contracts.
+4. Prove concurrent grant/revoke and authorization-version behavior using the lock order in section 8.3.
+5. Only after those tests pass, replace the legacy predicate in the isolated prototype and update every dependent contract/fixture. Do not leave an implicit OR/fallback to `membership_roles` in the effective authorization path.
+
+Until the complete cutover contract passes, `membership_roles` remains a legacy test fixture, the new grant episodes remain non-authoritative history, and no production migration or application authorization integration is approved. No SECURITY DEFINER grant/revoke mutation API should be exposed before verified actor provenance, approval consumption, immutable audit, epoch updates, and rollback behavior are atomic and tested.
+
+**Current gate status:** schema and ACL foundations are present and their latest PR checks pass; effective authorization cutover and atomic grant/revoke operations remain unimplemented and unaccepted.
