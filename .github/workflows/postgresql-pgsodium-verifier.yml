@@ -15,6 +15,7 @@ on:
       - "experiments/rustls-hybrid-tls13/tests/tenant_role_grant_lifecycle_prototype_contract.sql"
       - "experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.sql"
       - "experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.py"
+      - "experiments/rustls-hybrid-tls13/tests/openbao_postgres_mtls_compatibility.sh"
       - "docs/security/**"
   push:
     branches:
@@ -42,7 +43,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential curl git pkg-config postgresql-16 \
-            postgresql-server-dev-16 pgbouncer
+            postgresql-server-dev-16 pgbouncer jq
 
       - name: Build checksum-pinned libsodium 1.0.22
         run: |
@@ -79,6 +80,9 @@ jobs:
           sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
             --dbname=snarg_pgsodium_smoke \
             --command="CREATE EXTENSION pgsodium"
+
+      - name: Test OpenBao PKI to PostgreSQL 16 mTLS compatibility (disposable CI only)
+        run: bash experiments/rustls-hybrid-tls13/tests/openbao_postgres_mtls_compatibility.sh
 
       - name: Verify exact verifier API and signature behavior
         run: |
