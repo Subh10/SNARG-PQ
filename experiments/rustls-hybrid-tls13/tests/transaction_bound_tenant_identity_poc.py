@@ -916,7 +916,187 @@ def assert_concurrent_role_grant_lifecycle(signing_key):
                 "revocation race must increment the tenant epoch exactly once"
             )
 
-    print("PASS: two-session competing grant activation and revocation; one winner, one unique-conflict loser, one audit event and one epoch increment per race")
+    # Race activation against revocation of one approver's exact delegation.
+    # The tenant epoch lock must serialize these operations: activation either
+    # commits before revocation, or observes the revocation and is denied.
+    with psycopg2.connect(**ADMIN) as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO snarg_control.role_grant_requests
+                    (tenant_id,membership_id,role_id,requester_principal_id,
+                     request_digest,not_before,expires_at,reason_code)
+                SELECT m.tenant_id,m.membership_id,r.role_id,requester.principal_id,
+                       decode(repeat('e1',32),'hex'),clock_timestamp(),
+                       clock_timestamp()+interval '1 day','ci_delegation_revocation_race'
+                  FROM snarg_control.memberships m
+                  JOIN snarg_control.principals target ON target.principal_id=m.principal_id
+                  JOIN snarg_control.roles r ON r.role_key='ci.concurrent.reader'
+                  JOIN snarg_control.principals requester
+                    ON requester.issuer='ci-broker'
+                   AND requester.subject='ci-user-tenant-a'
+                 WHERE m.tenant_id='tenant-a'
+                   AND target.issuer='ci-broker'
+                   AND target.subject='ci-grant-race-target'
+                RETURNING request_id
+            """)
+            delegation_race_request_id = cur.fetchone()[0]
+            cur.execute("""
+                INSERT INTO snarg_control.role_grant_approvals
+                    (request_id,request_digest,approver_principal_id,approval_expires_at)
+                SELECT %s,decode(repeat('e1',32),'hex'),p.principal_id,
+                       clock_timestamp()+interval '1 hour'
+                  FROM snarg_control.principals p
+                 WHERE p.issuer='ci-broker'
+                   AND p.subject IN ('ci-grant-operator-one','ci-grant-operator-two')
+            """, (delegation_race_request_id,))
+            cur.execute("""
+                SELECT d.delegation_id
+                  FROM snarg_control.tenant_role_delegations d
+                  JOIN snarg_control.memberships m
+                    ON m.membership_id=d.grantor_membership_id
+                  JOIN snarg_control.principals p ON p.principal_id=m.principal_id
+                 WHERE d.tenant_id='tenant-a'
+                   AND d.role_id=(SELECT role_id FROM snarg_control.roles
+                                   WHERE role_key='ci.concurrent.reader')
+                   AND p.issuer='ci-broker'
+                   AND p.subject='ci-grant-operator-one'
+                   AND d.delegated_by_principal_id=(
+                       SELECT principal_id FROM snarg_control.principals
+                        WHERE issuer='ci-broker' AND subject='ci-user-tenant-a')
+                   AND NOT EXISTS (
+                       SELECT 1 FROM snarg_control.tenant_role_delegation_revocations x
+                        WHERE x.delegation_id=d.delegation_id)
+                 LIMIT 1
+            """)
+            delegation_to_revoke = cur.fetchone()[0]
+            cur.execute("""
+                SELECT authorization_epoch FROM snarg_control.tenant_authority_state
+                 WHERE tenant_id='tenant-a'
+            """)
+            epoch_before_delegation_race = cur.fetchone()[0]
+
+    barrier = __import__("threading").Barrier(2)
+    race_outcomes = []
+    race_lock = __import__("threading").Lock()
+
+    def activation_vs_delegation_revocation():
+        def activate():
+            conn = connect("snarg_runtime_a")
+            try:
+                cur, _, _ = establish(
+                    conn, signing_key, "tenant-a",
+                    subject_id="ci-grant-operator-one")
+                cur.execute("SET LOCAL lock_timeout = '8s'")
+                cur.execute("SET LOCAL statement_timeout = '12s'")
+                cur.execute("SET LOCAL ROLE snarg_broker_runtime")
+                barrier.wait(timeout=10)
+                cur.execute(
+                    "SELECT snarg_control.activate_role_grant(%s,%s,%s)",
+                    (delegation_race_request_id, bytes.fromhex("e1" * 32),
+                     "ci-delegation-race-activate"),
+                )
+                value = cur.fetchone()[0]
+                conn.commit()
+                outcome = ("activated", value)
+            except psycopg2.errors.InsufficientPrivilege:
+                conn.rollback()
+                outcome = ("denied", None)
+            except Exception as exc:
+                conn.rollback()
+                outcome = ("error", repr(exc))
+            finally:
+                conn.close()
+            with race_lock:
+                race_outcomes.append(("activation", outcome))
+
+        def revoke_delegation():
+            conn = connect("snarg_runtime_a")
+            try:
+                cur, _, _ = establish(
+                    conn, signing_key, "tenant-a",
+                    subject_id="ci-user-tenant-a")
+                cur.execute("SET LOCAL lock_timeout = '8s'")
+                cur.execute("SET LOCAL statement_timeout = '12s'")
+                cur.execute("SET LOCAL ROLE snarg_broker_runtime")
+                barrier.wait(timeout=10)
+                cur.execute(
+                    "SELECT snarg_control.revoke_role_delegation(%s,%s,%s)",
+                    (delegation_to_revoke, "ci_concurrency_probe",
+                     "ci-delegation-race-revoke"),
+                )
+                value = cur.fetchone()[0]
+                conn.commit()
+                outcome = ("revoked", value)
+            except Exception as exc:
+                conn.rollback()
+                outcome = ("error", repr(exc))
+            finally:
+                conn.close()
+            with race_lock:
+                race_outcomes.append(("delegation_revocation", outcome))
+
+        import threading
+        threads = [
+            threading.Thread(target=activate),
+            threading.Thread(target=revoke_delegation),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=25)
+        assert all(not thread.is_alive() for thread in threads), (
+            "activation/delegation-revocation serialization timed out"
+        )
+
+    activation_vs_delegation_revocation()
+    activation_outcome = next(value for name, value in race_outcomes if name == "activation")
+    revocation_outcome = next(
+        value for name, value in race_outcomes if name == "delegation_revocation")
+    assert revocation_outcome[0] == "revoked", (
+        f"delegation revocation race failed: {race_outcomes!r}")
+    assert activation_outcome[0] in ("activated", "denied"), (
+        f"activation/delegation race had unexpected outcome: {race_outcomes!r}")
+
+    with psycopg2.connect(**ADMIN) as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT count(*) FROM snarg_control.tenant_role_delegation_revocations
+                 WHERE delegation_id=%s
+            """, (delegation_to_revoke,))
+            assert cur.fetchone()[0] == 1, "delegation race did not persist exactly one revocation"
+            cur.execute("""
+                SELECT count(*) FROM snarg_control.authority_audit
+                 WHERE event_type='role_delegation.revoked'
+                   AND target_id=%s
+                   AND correlation_id='ci-delegation-race-revoke'
+            """, (str(delegation_to_revoke),))
+            assert cur.fetchone()[0] == 1, "delegation race revocation audit missing"
+            cur.execute("""
+                SELECT count(*) FROM snarg_control.role_grant_episodes
+                 WHERE request_id=%s
+            """, (delegation_race_request_id,))
+            episode_count = cur.fetchone()[0]
+            cur.execute("""
+                SELECT count(*) FROM snarg_control.authority_audit
+                 WHERE event_type='role_grant.activated'
+                   AND correlation_id='ci-delegation-race-activate'
+            """)
+            activation_audit_count = cur.fetchone()[0]
+            expected_episodes = 1 if activation_outcome[0] == "activated" else 0
+            assert episode_count == expected_episodes, (
+                "activation race episode does not match serialized outcome")
+            assert activation_audit_count == expected_episodes, (
+                "activation race audit does not match serialized outcome")
+            cur.execute("""
+                SELECT authorization_epoch FROM snarg_control.tenant_authority_state
+                 WHERE tenant_id='tenant-a'
+            """)
+            epoch_after_delegation_race = cur.fetchone()[0]
+            expected_epoch = epoch_before_delegation_race + 1 + expected_episodes
+            assert epoch_after_delegation_race == expected_epoch, (
+                "delegation/activation race epoch count does not match committed mutations")
+
+    print("PASS: two-session competing grant activation/revocation and activation-versus-delegation-revocation serialization")
 
 def main():
     signing_key = SigningKey.generate()
