@@ -68,7 +68,7 @@ bao_write "pki/root/generate/internal" \
 jq -er '.data.certificate' "$WORK/root.json" > "$WORK/root-ca.pem"
 
 bao_write "pki/roles/snarg-ci" \
-  '{"allowed_domains":["localhost","snarg_audit_exporter","other_identity"],"allow_bare_domains":true,"allow_localhost":true,"allow_ip_sans":true,"max_ttl":"1h","key_type":"rsa","key_bits":2048}' >/dev/null
+  '{"allowed_domains":["localhost","snarg-audit-exporter","other-identity"],"allow_bare_domains":true,"allow_localhost":true,"allow_ip_sans":true,"max_ttl":"1h","key_type":"rsa","key_bits":2048}' >/dev/null
 
 bao_write "pki/issue/snarg-ci" \
   '{"common_name":"localhost","ip_sans":"127.0.0.1","ttl":"1h"}' > "$WORK/server.json"
@@ -76,13 +76,13 @@ jq -er '.data.certificate' "$WORK/server.json" > "$WORK/server.crt"
 jq -er '.data.private_key' "$WORK/server.json" > "$WORK/server.key"
 
 bao_write "pki/issue/snarg-ci" \
-  '{"common_name":"snarg_audit_exporter","ttl":"1h"}' > "$WORK/exporter.json"
+  '{"common_name":"snarg-audit-exporter","ttl":"1h"}' > "$WORK/exporter.json"
 jq -er '.data.certificate' "$WORK/exporter.json" > "$WORK/exporter.crt"
 jq -er '.data.private_key' "$WORK/exporter.json" > "$WORK/exporter.key"
 EXPORTER_SERIAL="$(jq -er '.data.serial_number' "$WORK/exporter.json")"
 
 bao_write "pki/issue/snarg-ci" \
-  '{"common_name":"other_identity","ttl":"1h"}' > "$WORK/wrong-identity.json"
+  '{"common_name":"other-identity","ttl":"1h"}' > "$WORK/wrong-identity.json"
 jq -er '.data.certificate' "$WORK/wrong-identity.json" > "$WORK/wrong-identity.crt"
 jq -er '.data.private_key' "$WORK/wrong-identity.json" > "$WORK/wrong-identity.key"
 
@@ -115,7 +115,9 @@ sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
   --command="ALTER SYSTEM RESET ssl_crl_file"
 
 PG_HBA="$(sudo -u postgres psql -Atqc 'SHOW hba_file')"
-sudo sed -i '1ihostssl snarg_pgsodium_smoke snarg_audit_exporter 127.0.0.1/32 cert' "$PG_HBA"
+PG_IDENT="$(sudo -u postgres psql -Atqc 'SHOW ident_file')"
+printf '%s\\n' 'snarg_exporter_map snarg-audit-exporter snarg_audit_exporter' >> "$PG_IDENT"
+sudo sed -i '1ihostssl snarg_pgsodium_smoke snarg_audit_exporter 127.0.0.1/32 cert map=snarg_exporter_map' "$PG_HBA"
 sudo pg_ctlcluster 16 main restart
 
 export PGHOST=127.0.0.1 PGPORT=5432 PGDATABASE=snarg_pgsodium_smoke PGUSER=snarg_audit_exporter
