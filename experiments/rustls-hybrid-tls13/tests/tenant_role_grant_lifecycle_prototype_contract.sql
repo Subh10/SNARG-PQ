@@ -1,0 +1,137 @@
+-- Adversarial contract for immutable, two-person role-grant episodes.
+-- Requires the isolated tenant authority schema and role grant lifecycle prototype.
+BEGIN;
+
+INSERT INTO snarg_control.tenants (tenant_id, display_name, status)
+VALUES ('grant-contract-tenant', 'Grant Contract Tenant', 'active');
+INSERT INTO snarg_control.principals (issuer, subject, principal_type, status)
+VALUES ('https://grant-contract.example', 'requester', 'human', 'active'),
+       ('https://grant-contract.example', 'approver-one', 'human', 'active'),
+       ('https://grant-contract.example', 'approver-two', 'human', 'active'),
+       ('https://grant-contract.example', 'target', 'human', 'active');
+INSERT INTO snarg_control.roles (role_key, status, catalog_version)
+VALUES ('grant-contract.reader', 'active', 1);
+
+INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
+SELECT 'grant-contract-tenant', principal_id, 'active'
+  FROM snarg_control.principals
+ WHERE issuer = 'https://grant-contract.example' AND subject = 'target';
+
+INSERT INTO snarg_control.role_grant_requests
+    (tenant_id, membership_id, role_id, requester_principal_id, request_digest, not_before, expires_at, reason_code)
+SELECT 'grant-contract-tenant', m.membership_id, r.role_id, requester.principal_id,
+       decode(repeat('11', 32), 'hex'), clock_timestamp(), clock_timestamp() + interval '1 day',
+       'contract_test'
+  FROM snarg_control.memberships AS m
+  JOIN snarg_control.principals AS target ON target.principal_id = m.principal_id
+  JOIN snarg_control.principals AS requester
+    ON requester.issuer = 'https://grant-contract.example' AND requester.subject = 'requester'
+  CROSS JOIN snarg_control.roles AS r
+ WHERE m.tenant_id = 'grant-contract-tenant'
+   AND target.issuer = 'https://grant-contract.example' AND target.subject = 'target'
+   AND r.role_key = 'grant-contract.reader';
+
+DO $tests$
+DECLARE
+    v_request bigint;
+    v_tenant text;
+    v_membership bigint;
+    v_role bigint;
+    v_digest bytea;
+    v_not_before timestamptz;
+    v_expires_at timestamptz;
+    v_requester bigint;
+    v_approver_one bigint;
+    v_approver_two bigint;
+    v_grant bigint;
+    v_rejected boolean;
+BEGIN
+    SELECT request_id, tenant_id, membership_id, role_id, request_digest,
+           not_before, expires_at, requester_principal_id
+      INTO v_request, v_tenant, v_membership, v_role, v_digest,
+           v_not_before, v_expires_at, v_requester
+      FROM snarg_control.role_grant_requests;
+
+    SELECT principal_id INTO v_approver_one FROM snarg_control.principals
+     WHERE subject = 'approver-one';
+    SELECT principal_id INTO v_approver_two FROM snarg_control.principals
+     WHERE subject = 'approver-two';
+
+    v_rejected := false;
+    BEGIN
+        INSERT INTO snarg_control.role_grant_approvals
+            (request_id, request_digest, approver_principal_id, approval_expires_at)
+        VALUES (v_request, v_digest, v_requester, clock_timestamp() + interval '5 minutes');
+    EXCEPTION WHEN insufficient_privilege THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'self-approval was accepted';
+    END IF;
+
+    INSERT INTO snarg_control.role_grant_approvals
+        (request_id, request_digest, approver_principal_id, approval_expires_at)
+    VALUES (v_request, v_digest, v_approver_one, clock_timestamp() + interval '5 minutes');
+
+    v_rejected := false;
+    BEGIN
+        INSERT INTO snarg_control.role_grant_episodes
+            (request_id, tenant_id, membership_id, role_id, not_before, expires_at, request_digest)
+        VALUES (v_request, v_tenant, v_membership, v_role, v_not_before, v_expires_at, v_digest);
+    EXCEPTION WHEN insufficient_privilege THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'single approval was sufficient';
+    END IF;
+
+    INSERT INTO snarg_control.role_grant_approvals
+        (request_id, request_digest, approver_principal_id, approval_expires_at)
+    VALUES (v_request, v_digest, v_approver_two, clock_timestamp() + interval '5 minutes');
+
+    INSERT INTO snarg_control.role_grant_episodes
+        (request_id, tenant_id, membership_id, role_id, not_before, expires_at, request_digest)
+    VALUES (v_request, v_tenant, v_membership, v_role, v_not_before, v_expires_at, v_digest)
+    RETURNING grant_episode_id INTO v_grant;
+
+    v_rejected := false;
+    BEGIN
+        UPDATE snarg_control.role_grant_episodes
+           SET expires_at = expires_at + interval '1 day'
+         WHERE grant_episode_id = v_grant;
+    EXCEPTION WHEN SQLSTATE '55000' THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'grant expiry was mutable in place';
+    END IF;
+
+    INSERT INTO snarg_control.role_grant_revocations
+        (grant_episode_id, revoker_principal_id, reason_code, correlation_id)
+    VALUES (v_grant, v_approver_one, 'emergency_revoke_test', 'grant-contract:revocation-1');
+
+    v_rejected := false;
+    BEGIN
+        INSERT INTO snarg_control.role_grant_revocations
+            (grant_episode_id, revoker_principal_id, reason_code, correlation_id)
+        VALUES (v_grant, v_approver_two, 'duplicate_revoke_test', 'grant-contract:revocation-2');
+    EXCEPTION WHEN unique_violation THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'grant episode accepted duplicate revocation';
+    END IF;
+
+    v_rejected := false;
+    BEGIN
+        DELETE FROM snarg_control.role_grant_approvals WHERE request_id = v_request;
+    EXCEPTION WHEN SQLSTATE '55000' THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'approval history was deletable';
+    END IF;
+END
+$tests$;
+
+ROLLBACK;
