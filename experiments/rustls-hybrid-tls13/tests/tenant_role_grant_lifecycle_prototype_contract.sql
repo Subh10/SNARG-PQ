@@ -496,7 +496,7 @@ BEGIN
       FROM snarg_control.tenant_authority_state
      WHERE tenant_id = v_tenant;
 
-    v_grant := snarg_control.revoke_role_grant(
+    PERFORM snarg_control.revoke_role_grant(
         v_grant, 'emergency_revoke_test', 'grant-contract:revocation-1');
 
     SELECT authorization_epoch INTO v_epoch_after
