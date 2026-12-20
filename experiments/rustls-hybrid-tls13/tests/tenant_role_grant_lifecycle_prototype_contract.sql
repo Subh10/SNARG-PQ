@@ -69,7 +69,9 @@ VALUES ('grant-contract.reader', 'active', 1),
        ('grant-contract.admin', 'active', 1);
 INSERT INTO snarg_control.permissions (resource_key, action_key, status, catalog_version)
 VALUES ('tenant.role_grants', 'approve', 'active', 1),
-       ('security.events', 'read', 'active', 1);
+       ('security.events', 'read', 'active', 1),
+       ('security.future', 'read', 'active', 1),
+       ('security.expired', 'read', 'active', 1);
 INSERT INTO snarg_control.role_permissions (role_id, permission_id)
 SELECT r.role_id, p.permission_id
   FROM snarg_control.roles AS r
@@ -77,7 +79,8 @@ SELECT r.role_id, p.permission_id
  WHERE (r.role_key = 'grant-contract.approver'
         AND p.resource_key = 'tenant.role_grants' AND p.action_key = 'approve')
     OR (r.role_key = 'grant-contract.reader'
-        AND p.resource_key = 'security.events' AND p.action_key = 'read');
+        AND p.resource_key IN ('security.events', 'security.future', 'security.expired')
+        AND p.action_key = 'read');
 
 INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
 SELECT 'grant-contract-tenant', principal_id, 'active'
@@ -171,6 +174,52 @@ SELECT 'grant-contract-tenant', m.membership_id, r.role_id, requester.principal_
  WHERE m.tenant_id = 'grant-contract-tenant'
    AND target.issuer = 'https://grant-contract.example' AND target.subject = 'target'
    AND r.role_key = 'grant-contract.reader';
+
+
+-- Seed distinct future-dated and already-expired episodes to prove their
+-- timestamps are enforced by the effective authorization predicate.
+INSERT INTO snarg_control.role_grant_requests
+    (tenant_id, membership_id, role_id, requester_principal_id,
+     request_digest, not_before, expires_at, reason_code)
+SELECT m.tenant_id, m.membership_id, r.role_id, requester.principal_id,
+       fixture.request_digest, fixture.not_before, fixture.expires_at,
+       fixture.reason_code
+  FROM snarg_control.memberships AS m
+  JOIN snarg_control.principals AS target ON target.principal_id = m.principal_id
+  JOIN snarg_control.roles AS r ON r.role_key = 'grant-contract.reader'
+  JOIN snarg_control.principals AS requester
+    ON requester.issuer = 'https://grant-contract.example'
+   AND requester.subject = 'requester'
+ CROSS JOIN (VALUES
+       (decode(repeat('41', 32), 'hex'),
+        clock_timestamp() + interval '1 day',
+        clock_timestamp() + interval '2 days',
+        'future_fixture'),
+       (decode(repeat('42', 32), 'hex'),
+        clock_timestamp() - interval '2 days',
+        clock_timestamp() - interval '1 day',
+        'expired_fixture')
+ ) AS fixture(request_digest, not_before, expires_at, reason_code)
+ WHERE m.tenant_id = 'grant-contract-tenant'
+   AND target.issuer = 'https://grant-contract.example'
+   AND target.subject = 'target';
+
+INSERT INTO snarg_control.role_grant_approvals
+    (request_id, request_digest, approver_principal_id, approval_expires_at)
+SELECT q.request_id, q.request_digest, approver.principal_id,
+       clock_timestamp() + interval '30 minutes'
+  FROM snarg_control.role_grant_requests AS q
+  CROSS JOIN snarg_control.principals AS approver
+ WHERE q.reason_code IN ('future_fixture', 'expired_fixture')
+   AND approver.issuer = 'https://grant-contract.example'
+   AND approver.subject IN ('approver-one', 'approver-two');
+
+INSERT INTO snarg_control.role_grant_episodes
+    (request_id, tenant_id, membership_id, role_id, not_before, expires_at, request_digest)
+SELECT q.request_id, q.tenant_id, q.membership_id, q.role_id,
+       q.not_before, q.expires_at, q.request_digest
+  FROM snarg_control.role_grant_requests AS q
+ WHERE q.reason_code IN ('future_fixture', 'expired_fixture');
 
 DO $tests$
 DECLARE
@@ -353,6 +402,19 @@ BEGIN
         v_tenant, 'security.events', 'read'
     ) THEN
         RAISE EXCEPTION 'target was authorized before an effective grant existed';
+    END IF;
+
+    IF snarg_control.authorize_operation(
+        'https://grant-contract.example', 'target', 'human',
+        v_tenant, 'security.future', 'read'
+    ) THEN
+        RAISE EXCEPTION 'future-dated grant authorized too early';
+    END IF;
+    IF snarg_control.authorize_operation(
+        'https://grant-contract.example', 'target', 'human',
+        v_tenant, 'security.expired', 'read'
+    ) THEN
+        RAISE EXCEPTION 'expired grant authorized an operation';
     END IF;
 
     SELECT authorization_epoch INTO v_epoch_before
