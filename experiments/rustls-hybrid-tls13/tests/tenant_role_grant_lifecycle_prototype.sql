@@ -458,12 +458,16 @@ AS $grant_epoch$
 DECLARE
     v_tenant_id text;
 BEGIN
-    IF TG_TABLE_NAME = 'role_grant_episodes' THEN
+    IF TG_TABLE_NAME IN ('role_grant_episodes', 'tenant_role_delegations') THEN
         v_tenant_id := NEW.tenant_id;
-    ELSE
+    ELSIF TG_TABLE_NAME = 'role_grant_revocations' THEN
         SELECT ge.tenant_id INTO v_tenant_id
           FROM snarg_control.role_grant_episodes AS ge
          WHERE ge.grant_episode_id = NEW.grant_episode_id;
+    ELSE
+        SELECT d.tenant_id INTO v_tenant_id
+          FROM snarg_control.tenant_role_delegations AS d
+         WHERE d.delegation_id = NEW.delegation_id;
     END IF;
 
     UPDATE snarg_control.tenant_authority_state
@@ -488,6 +492,12 @@ CREATE TRIGGER role_grant_episode_bumps_tenant_epoch
     FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_grant_authority_epoch();
 CREATE TRIGGER role_grant_revocation_bumps_tenant_epoch
     AFTER INSERT ON snarg_control.role_grant_revocations
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_grant_authority_epoch();
+CREATE TRIGGER role_delegation_bumps_tenant_epoch
+    AFTER INSERT ON snarg_control.tenant_role_delegations
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_grant_authority_epoch();
+CREATE TRIGGER role_delegation_revocation_bumps_tenant_epoch
+    AFTER INSERT ON snarg_control.tenant_role_delegation_revocations
     FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_grant_authority_epoch();
 
 
@@ -525,6 +535,20 @@ GRANT EXECUTE ON FUNCTION snarg_control.authorize_operation(text, text, text, te
     TO snarg_role_grant_mutator_owner;
 GRANT SELECT ON snarg_control.tenant_authority_state TO snarg_role_grant_mutator_owner;
 GRANT UPDATE (authorization_epoch) ON snarg_control.tenant_authority_state
+    TO snarg_role_grant_mutator_owner;
+GRANT SELECT ON snarg_control.roles, snarg_control.effective_role_classifications,
+    snarg_control.role_classifications TO snarg_role_grant_mutator_owner;
+GRANT SELECT ON snarg_control.tenant_role_delegations,
+    snarg_control.tenant_role_delegation_revocations TO snarg_control_owner;
+GRANT UPDATE (delegation_id) ON snarg_control.tenant_role_delegations
+    TO snarg_role_grant_mutator_owner;
+GRANT UPDATE (membership_id) ON snarg_control.memberships
+    TO snarg_role_grant_mutator_owner;
+GRANT INSERT ON snarg_control.tenant_role_delegations,
+    snarg_control.tenant_role_delegation_revocations TO snarg_role_grant_mutator_owner;
+GRANT USAGE, SELECT ON SEQUENCE
+    snarg_control.tenant_role_delegations_delegation_id_seq,
+    snarg_control.tenant_role_delegation_revocations_delegation_revocation_id_seq
     TO snarg_role_grant_mutator_owner;
 
 CREATE FUNCTION snarg_control.activate_role_grant(
@@ -830,4 +854,6 @@ GRANT EXECUTE ON FUNCTION snarg_control.revoke_role_grant(bigint, text, text)
     TO snarg_broker_runtime;
 
 
+-- F-02: verified-identity delegation lifecycle APIs are defined below.
+-- (Implementation body inserted in the next controlled patch.)
 COMMIT;
