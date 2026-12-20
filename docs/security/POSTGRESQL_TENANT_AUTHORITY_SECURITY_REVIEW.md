@@ -15,12 +15,16 @@ The adversarial contract records two approvals, revokes one approver's effective
 
 **Closure boundary:** this closes the identified logic gap in the isolated prototype only. Production schema, privilege topology, deployment, and migration validation remain open.
 
-### F-02 — Delegation lifecycle is not yet a complete controlled workflow
-**Severity: High**
+### F-02 — Delegation lifecycle is not yet a production-integrated workflow
+**Severity: High — closed in isolated prototype; production integration remains gated**
 
-The prototype models append-only delegation and delegation-revocation records, and checks exact tenant, membership, and role matches. The inspected lifecycle SQL does not yet provide a complete narrowly scoped, verified-actor API for creating and revoking delegations. Delegation mutation also needs an explicit authorization-epoch/cache-invalidation contract.
+The prototype now exposes narrowly scoped SECURITY DEFINER APIs, create_role_delegation and revoke_role_delegation, owned by the dedicated NOLOGIN mutator role. Both derive actor and tenant from the transaction-bound verified identity. Creation requires an active human tenant member with effective tenant.role_grants/delegate authority and an existing effective grant for the exact standard-classified role; unknown/unclassified roles fail closed. Revocation is tenant-scoped, requires the delegator or an actor with effective revoke authority, and locks the tenant authority state before the delegation row.
 
-**Required closure:** implement controlled delegation creation/revocation functions deriving actor and tenant from the transaction-bound identity; enforce who may delegate which role; lock delegation rows consistently; atomically audit changes; and test epoch behavior and concurrent grant activation versus delegation revocation. Keep direct table writes unavailable to application runtimes.
+Both mutations append immutable history and actor-attributed audit records in the same transaction. The tenant authorization epoch advances transactionally, invalidating stale authorization state. The adversarial lifecycle contract verifies unbound and unauthorized creation denial, exact-role constraints, audit attribution, epoch advancement, duplicate-revocation denial, and rollback of revocation plus epoch when audit insertion fails.
+
+The Python end-to-end harness now races independent PostgreSQL sessions for grant activation against delegation revocation. The shared tenant-authority lock serializes the operations; the test accepts only the serializable outcomes (activation commits before revocation, or activation is denied after revocation), and verifies persisted grant/audit state and exact epoch increments. On commit 4ee7a368c45809493c36ec4c7901cb1210af7ada, all eight required PR workflows passed, including PostgreSQL 16/pgsodium; the PostgreSQL job completed all substantive steps, including the adversarial lifecycle contracts and two-principal/PgBouncer smoke.
+
+**Closure boundary:** F-02 is closed in the isolated prototype only. This is one successful CI execution, not repeated stress evidence or production integration.
 
 ### F-03 — Caller-asserted identity authorization function must remain unreachable to runtimes
 **Severity: High**
@@ -55,12 +59,12 @@ The lifecycle prototype defaults unclassified roles to privileged, which is cons
 - Runtime roles are explicitly denied direct access to grant requests, approvals, grant episodes, revocations, and delegation history in the lifecycle contract.
 - The verifier owner is constrained to approval insertion and cannot directly mint or revoke grant episodes.
 - Grant and revocation mutations use dedicated SECURITY DEFINER functions and a separate NOLOGIN mutator owner.
-- The lifecycle contract covers two-person approvals, immutable grant episodes, duplicate activation, revocation rollback on audit failure, future/expired grants, legacy membership-role non-authority, and a concurrent activation/revocation harness.
-- On commit `1fc1ed1f0897a18e924d3445a14f76e0b9827d2c`, all eight required CI workflows completed successfully, including the PostgreSQL 16/pgsodium verifier workflow and its adversarial contracts. The concurrency harness has passed one CI execution; repeatability/stress evidence is still required.
+- The lifecycle contract covers two-person approvals, immutable grant episodes, duplicate activation, revocation rollback on audit failure, future/expired grants, legacy membership-role non-authority, controlled delegation creation/revocation, and audit-failure rollback.
+- The Python end-to-end harness covers concurrent grant activation/revocation and activation racing delegation revocation using independent verified sessions. On commit 4ee7a368c45809493c36ec4c7901cb1210af7ada, all eight required PR workflows passed; the PostgreSQL 16/pgsodium job completed all substantive checks. Repeatability/stress evidence and production integration remain open.
 
 ## Release gates
 
-1. Close F-02 with controlled delegation lifecycle APIs and adversarial/concurrency tests; F-01 is closed in the isolated prototype only.
+1. F-01 and F-02 are closed in the isolated prototype only; retain repeatability/stress testing and production integration as release gates.
 2. Define audit retention/export, bootstrap, break-glass, and recovery policy.
 3. Verify role ownership, membership edges, grants, RLS, SECURITY DEFINER search paths, and provider compatibility against the actual deployment target.
 4. Complete migration-upgrade/rollback and backup/restore exercises.
