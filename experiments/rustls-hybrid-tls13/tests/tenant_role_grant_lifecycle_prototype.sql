@@ -229,6 +229,9 @@ GRANT USAGE ON SCHEMA snarg_identity TO snarg_identity_verifier_owner;
 GRANT SELECT ON snarg_identity.bindings TO snarg_identity_verifier_owner;
 GRANT SELECT ON snarg_control.role_grant_requests, snarg_control.principals,
     snarg_control.memberships TO snarg_identity_verifier_owner;
+GRANT SELECT ON snarg_control.tenant_role_delegations,
+    snarg_control.tenant_role_delegation_revocations
+    TO snarg_identity_verifier_owner;
 GRANT INSERT ON snarg_control.role_grant_approvals TO snarg_identity_verifier_owner;
 
 CREATE FUNCTION snarg_control.record_role_grant_approval(
