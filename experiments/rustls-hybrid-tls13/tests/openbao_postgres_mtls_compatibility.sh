@@ -39,7 +39,8 @@ bao_write() {
   curl --silent --show-error --fail \
     --header "X-Vault-Token: $BAO_TOKEN" \
     --header "Content-Type: application/json" \
-    --request POST --data "$payload" "$BAO_ADDR/v1/$path"
+    --request POST --data "$payload" "$BAO_ADDR/v1/$path" \
+    --fail-with-body
 }
 
 bao_read() {
@@ -47,7 +48,9 @@ bao_read() {
     --header "X-Vault-Token: $BAO_TOKEN" "$BAO_ADDR/v1/$1"
 }
 
-bao_write "sys/mounts/pki" '{"type":"pki","config":{"max_lease_ttl":"24h"}}' >/dev/null
+if ! bao_read "sys/mounts" | jq -e 'has("data") and (.data | has("pki/"))' >/dev/null; then
+  bao_write "sys/mounts/pki" '{"type":"pki","config":{"max_lease_ttl":"24h"}}' >/dev/null
+fi
 bao_write "pki/root/generate/internal" \
   '{"common_name":"SNARG-PQ CI Test Root","ttl":"24h","key_type":"rsa","key_bits":2048}' \
   > "$WORK/root.json"
