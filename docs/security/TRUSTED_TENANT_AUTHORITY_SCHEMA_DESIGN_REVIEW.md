@@ -168,3 +168,27 @@ The following defaults are accepted as the prototype's initial product-policy ba
 6. Preserve the existing membership-role prototype path only as a clearly marked compatibility fixture until all consumers and runtime tests migrate to the grant-episode model.
 
 No production migration should be generated until this prototype passes PostgreSQL runtime tests and receives independent review.
+
+
+### 8.3 Transaction-bound implementation constraints
+
+The transaction bridge now provides a verified-identity pattern for membership provisioning: it reads the verifier-owned binding for the current backend and top-level transaction, derives the actor and tenant from that binding, and commits the authority mutation with its audit event. Role grant/revoke work must use the same boundary; caller-supplied actor strings are not acceptable evidence.
+
+Before implementing grant/revoke functions, preserve and test this lock order:
+
+1. Lock the active tenant row.
+2. Lock the actor principal row and target membership row in a deterministic order (ascending immutable principal/membership identifiers when more than one is involved).
+3. Lock the target role row and any approval/request rows in a deterministic order.
+4. Lock the tenant authorization-epoch row and global catalogue-version row.
+5. Evaluate delegation and approval policy against the locked state.
+6. Append the immutable grant/revocation facts and mandatory audit event; let the same transaction advance the authorization epoch.
+
+The exact order must be shared by grant, revoke, membership lifecycle, role lifecycle, and permission-catalogue mutation paths. If any path needs a different order, document and test the cycle before merging it. Lock timeouts and serialization/deadlock retries must be bounded and must never convert a failed authorization into an allow.
+
+Current implementation boundary:
+- `tenant_authority_transaction_bridge.sql` has transaction-bound actor derivation and atomic membership provisioning, but no grant/revoke control-plane functions.
+- `membership_roles` is still a mutable compatibility fixture; its `granted_by` text field is not a verified actor reference.
+- The schema prototype's authorization predicate still reads `membership_roles`; it must not be switched to grant episodes until grant/revoke functions, audit coupling, epoch behavior, and adversarial tests land together.
+- Dual approval is the provisional policy for privileged role grants, but no production approval workflow exists yet.
+
+Required concurrency tests include two simultaneous grants for the same membership/role, two simultaneous revocations of one grant, grant racing membership suspension/revocation, role/permission retirement racing grant creation, and audit failure during both grant and revoke. Assert exactly one effective grant/revocation event where appropriate, no stale authorization epoch, and no partial mutation after rollback.
