@@ -680,6 +680,21 @@ ALTER FUNCTION snarg_control.activate_role_grant(bigint, bytea, text)
 -- Reassert the mutator's row-read boundary after ownership is assigned.
 GRANT SELECT ON snarg_control.principals, snarg_control.memberships
     TO snarg_role_grant_mutator_owner;
+-- PostgreSQL requires UPDATE privilege on at least one column of each
+-- relation used by SELECT ... FOR SHARE/UPDATE. Keep this column-scoped to
+-- immutable identity keys; the owner is exposed only through fixed APIs.
+GRANT UPDATE (request_id) ON snarg_control.role_grant_requests
+    TO snarg_role_grant_mutator_owner;
+GRANT UPDATE (approval_id) ON snarg_control.role_grant_approvals
+    TO snarg_role_grant_mutator_owner;
+GRANT UPDATE (principal_id) ON snarg_control.principals
+    TO snarg_role_grant_mutator_owner;
+GRANT UPDATE (membership_id) ON snarg_control.memberships
+    TO snarg_role_grant_mutator_owner;
+GRANT UPDATE (delegation_id) ON snarg_control.tenant_role_delegations
+    TO snarg_role_grant_mutator_owner;
+GRANT UPDATE (grant_episode_id) ON snarg_control.role_grant_episodes
+    TO snarg_role_grant_mutator_owner;
 REVOKE ALL ON FUNCTION snarg_control.activate_role_grant(bigint, bytea, text)
     FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION snarg_control.activate_role_grant(bigint, bytea, text)
