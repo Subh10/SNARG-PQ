@@ -79,3 +79,33 @@ F-04 may be marked closed only when all of the following are true:
 - independent security review accepts the design and implementation.
 
 **Current conclusion:** the prototype has append-only triggers and runtime privilege restrictions, but it has no demonstrated independent archive, external checkpoint signing, retention operations, or restore reconciliation. F-04 remains open. This document is a design gate, not evidence of implemented controls or production readiness.
+
+## 7. Exporter identity and database access contract
+
+The outbox is not an application API. Do not grant direct table access to the broker, provisioning runtime, tenant application roles, or a general-purpose worker role.
+
+Before enabling export, the deployment must provide a dedicated exporter service identity with all of these properties:
+
+- Authentication is established by the deployment's approved workload-identity or mutually authenticated transport mechanism. A caller-supplied tenant ID, request header, PostgreSQL session variable, or freely assumable database role is not proof of exporter identity.
+- The PostgreSQL login is dedicated to the exporter and is not shared with application services, migrations, operators, or other workers. Its authentication material is provisioned and rotated outside the database; no credential is stored in the outbox.
+- The login has no superuser, role-creation, database-creation, replication, RLS-bypass, or ownership capability. It is not a member of broker, provisioning, tenant application, or schema-owner roles.
+- The login receives no direct SELECT/INSERT/UPDATE/DELETE/TRUNCATE rights on audit rows, tenant-authority tables, or the outbox. It invokes only narrowly scoped, fixed-search-path database functions owned by a dedicated NOLOGIN function-owner role.
+- Claim returns a bounded batch with stable event IDs and a lease token. Concurrent exporters cannot own the same live lease; expired leases can be reclaimed without deleting or mutating the source audit event.
+- Acknowledge is accepted only for the matching exporter identity, lease token, and claimed event IDs, and only after the exporter has independently confirmed immutable archive persistence. Failed attempts record bounded, redacted error codes and retry state; they cannot mark an event delivered.
+- The exporter cannot rewrite event payloads, source audit rows, tenant state, signing-key metadata, or retention policy. It cannot shorten leases or bypass retry limits.
+- Export operations are idempotent. A crash after archive write but before acknowledgement causes safe redelivery, not event loss. Cursor advancement follows archive confirmation and is independently verifiable.
+- Database and archive administration remain separate. Exporter authentication, lease activity, acknowledgement, failures, and backlog are observable and alertable.
+
+Do not implement the database login or choose a specific authentication adapter until the first supported deployment profile has selected and tested its workload-identity mechanism. Do not use a shared static password as a substitute for that decision.
+
+### Exporter-boundary acceptance tests
+
+1. Broker, provisioning, application, and ordinary worker roles cannot execute exporter functions or assume the exporter identity.
+2. The exporter cannot read or mutate source audit rows, tenant authority tables, signing-key records, or retention policy.
+3. Unauthenticated, wrong-identity, expired-lease, mismatched-token, and out-of-batch acknowledgements fail closed.
+4. Two independent exporters racing for a batch receive disjoint leases; lease expiry permits safe reclaim.
+5. Archive success followed by process crash produces safe idempotent redelivery; archive failure never advances the durable cursor or marks events delivered.
+6. Replayed acknowledgements, duplicate archive responses, bounded retry exhaustion, and exporter credential rotation are covered.
+7. A live database ACL attestation proves the effective privileges and role-membership graph, not merely the intended GRANT statements.
+
+This section is a design contract, not an implemented exporter or proof of authentication. F-04 remains open until the chosen deployment adapter, constrained claim/acknowledgement functions, immutable archive, signing, retention, and recovery evidence pass review.
