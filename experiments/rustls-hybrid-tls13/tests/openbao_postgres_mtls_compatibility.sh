@@ -35,11 +35,23 @@ done
 curl --silent --show-error --fail "$BAO_ADDR/v1/sys/health" >/dev/null
 
 bao_write() {
-  local path="$1" payload="$2"
-  curl --silent --show-error --fail-with-body \
+  local path="$1" payload="$2" response_file="$WORK/openbao-response.json" http_code
+  echo "OpenBao API request: POST /v1/$path" >&2
+  if ! http_code="$(curl --silent --show-error \
+    --output "$response_file" --write-out '%{http_code}' \
     --header "X-Vault-Token: $BAO_TOKEN" \
     --header "Content-Type: application/json" \
-    --request POST --data "$payload" "$BAO_ADDR/v1/$path"
+    --request POST --data "$payload" "$BAO_ADDR/v1/$path")"; then
+    echo "OpenBao API transport failure for /v1/$path" >&2
+    return 1
+  fi
+  if [[ "$http_code" != 2* ]]; then
+    echo "OpenBao API returned HTTP $http_code for /v1/$path:" >&2
+    cat "$response_file" >&2
+    echo >&2
+    return 1
+  fi
+  cat "$response_file"
 }
 
 bao_read() {
