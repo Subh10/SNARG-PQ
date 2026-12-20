@@ -92,3 +92,47 @@ The prototype is a useful starting point. It separates tenant, principal, member
 - PR #179 remains a prototype and must remain draft until separate production acceptance gates and independent security review are satisfied.
 
 **Review conclusion:** retain the current authority model as the prototype baseline, but resolve the decisions above before writing production DDL. The next code milestone should be a revised, adversarially tested schema prototype—not a mass conversion of existing migrations.
+
+## 7. Proposed role-grant lifecycle contract (design proposal)
+
+This section narrows the role-grant gap into a testable contract. It is a proposal for review, not an authorization to change production DDL or to assume an approval policy.
+
+### 7.1 Separate immutable grant episodes from current authority
+
+- Treat each grant as a distinct episode with a stable grant identifier. A later re-grant creates a new episode; it never edits or resurrects a previously revoked grant.
+- Preserve the granting actor as a verified principal reference (and actor class), not an arbitrary caller-supplied display string. Preserve the request/correlation identifier and grant timestamp.
+- Represent revocation as a separate immutable event referencing the grant episode. Record the verified revoking actor, reason code, request/correlation identifier, and effective timestamp.
+- Derive current effective authority from the grant episode and its revocation state, plus any approved validity window and the current membership/role/permission lifecycle. Do not treat the presence of a historical grant as proof of current authority.
+- If a mutable current-state projection is retained for query efficiency, it must be transactionally maintained from the immutable grant/revoke records and periodically reconcilable. The event records remain authoritative.
+
+### 7.2 Required invariants
+
+1. A grant episode belongs to exactly one tenant-scoped membership and one role; neither association can be reassigned after creation.
+2. A grant can be revoked at most once. Duplicate revocation requests are idempotent only when they resolve to the same grant and compatible request identity; conflicting repeats must return a deterministic conflict.
+3. A revoked grant episode is terminal. Re-granting requires a new grant identifier and a new audit event.
+4. No grant is effective before its effective timestamp or after its optional expiry. Expiry is evaluated by the authorization predicate, not by relying on a background job to revoke access.
+5. Grant and revoke records, the current authority projection (if any), the tenant authorization epoch, and the mandatory audit event commit or roll back atomically.
+6. Every grant/revoke mutation uses the documented lock order and advances the affected tenant authorization epoch exactly once per committed logical mutation.
+7. A grant cannot outlive its membership, principal, tenant, role, or permission eligibility. Suspension/revocation of any parent authority must deny access immediately under the agreed in-flight transaction semantics.
+8. The broker, ordinary application runtime, and provisioning runtime cannot write grant/revoke records directly. Mutations pass through narrowly scoped control-plane functions that derive the actor from the verified transaction-bound identity.
+9. Audit records contain actor, target grant, tenant, action, reason, timestamp, and correlation identifier, but never bearer tokens, private claims, or key material.
+
+### 7.3 Decisions still requiring product/security approval
+
+- Whether grants are time-bounded by default or only when explicitly requested.
+- Whether privileged role grants require dual approval, and which role classes are considered privileged.
+- Whether tenant administrators may grant/revoke all tenant roles or only a constrained subset.
+- Whether grant expiry is allowed to be extended in place (recommended: no; create a new grant episode to preserve history).
+- Whether the system needs scheduled future grants, emergency revocation, or delegated administration in the first release.
+- The retention, export, and tamper-evidence requirements for grant/revoke events.
+
+### 7.4 Acceptance tests before schema promotion
+
+- Grant, revoke, and re-grant produce three distinguishable lifecycle facts; the revoked episode remains immutable.
+- Concurrent duplicate grants cannot create two effective grants for the same membership/role under the chosen uniqueness policy.
+- Concurrent revocations serialize; only one logical revocation event is committed.
+- Expired and not-yet-effective grants deny authorization even when no scheduler has run.
+- Membership, principal, tenant, role, and permission revocation each invalidate a previously effective grant.
+- An audit-write failure rolls back the corresponding grant/revoke mutation and epoch update.
+- Unauthorized runtime roles cannot read sensitive grant history or mutate any grant state outside explicitly approved read paths.
+- Cross-tenant grant reassignment and replay of a grant/revoke request are rejected.
