@@ -255,7 +255,8 @@ BEGIN
            not_before, expires_at, requester_principal_id
       INTO v_request, v_tenant, v_membership, v_role, v_digest,
            v_not_before, v_expires_at, v_requester
-      FROM snarg_control.role_grant_requests;
+      FROM snarg_control.role_grant_requests
+     WHERE reason_code = 'contract_test';
 
     SELECT principal_id INTO v_approver_one FROM snarg_control.principals
      WHERE subject = 'approver-one';
