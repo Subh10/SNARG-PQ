@@ -66,11 +66,13 @@ VALUES ('https://grant-contract.example', 'requester', 'human', 'active'),
 INSERT INTO snarg_control.roles (role_key, status, catalog_version)
 VALUES ('grant-contract.reader', 'active', 1),
        ('grant-contract.approver', 'active', 1),
-       ('grant-contract.admin', 'active', 1);
+       ('grant-contract.admin', 'active', 1),
+       ('grant-contract.standard', 'active', 1);
 INSERT INTO snarg_control.permissions (resource_key, action_key, status, catalog_version)
 VALUES ('tenant.role_grants', 'approve', 'active', 1),
        ('tenant.role_grants', 'activate', 'active', 1),
        ('tenant.role_grants', 'revoke', 'active', 1),
+       ('tenant.role_grants', 'delegate', 'active', 1),
        ('security.events', 'read', 'active', 1),
        ('security.future', 'read', 'active', 1),
        ('security.expired', 'read', 'active', 1);
@@ -79,7 +81,7 @@ SELECT r.role_id, p.permission_id
   FROM snarg_control.roles AS r
   CROSS JOIN snarg_control.permissions AS p
  WHERE (r.role_key = 'grant-contract.approver'
-        AND p.resource_key = 'tenant.role_grants' AND p.action_key IN ('approve', 'activate', 'revoke'))
+        AND p.resource_key = 'tenant.role_grants' AND p.action_key IN ('approve', 'activate', 'revoke', 'delegate'))
     OR (r.role_key = 'grant-contract.reader'
         AND p.resource_key IN ('security.events', 'security.future', 'security.expired')
         AND p.action_key = 'read');
@@ -94,6 +96,14 @@ SELECT 'grant-contract-tenant', principal_id, 'active'
   FROM snarg_control.principals
  WHERE issuer = 'https://grant-contract.example'
    AND subject IN ('requester', 'approver-one', 'approver-two');
+
+-- The API deliberately permits only explicitly classified standard roles.
+INSERT INTO snarg_control.role_classifications
+    (role_id, classification, policy_version, classified_by_principal_id)
+SELECT role_id, 'standard', 1,
+       (SELECT principal_id FROM snarg_control.principals
+         WHERE issuer = 'https://grant-contract.example' AND subject = 'requester')
+  FROM snarg_control.roles WHERE role_key = 'grant-contract.standard';
 
 -- Only the two delegated approvers receive the approval capability.
 INSERT INTO snarg_control.membership_roles (tenant_id, membership_id, role_id, granted_by)
@@ -243,7 +253,10 @@ RETURNS trigger
 LANGUAGE plpgsql
 AS $contract_audit_failure$
 BEGIN
-    IF NEW.correlation_id = 'grant-contract:rollback-revoke' THEN
+    IF NEW.correlation_id IN (
+        'grant-contract:rollback-revoke',
+        'grant-contract:rollback-delegation-revoke'
+    ) THEN
         RAISE EXCEPTION 'injected audit failure for rollback contract';
     END IF;
     RETURN NEW;
@@ -270,6 +283,10 @@ DECLARE
     v_epoch_before bigint;
     v_epoch_after bigint;
     v_rejected boolean;
+    v_target_membership bigint;
+    v_standard_role bigint;
+    v_delegation bigint;
+    v_delegation_revocation bigint;
 BEGIN
     SELECT request_id, tenant_id, membership_id, role_id, request_digest,
            not_before, expires_at, requester_principal_id
@@ -282,6 +299,141 @@ BEGIN
      WHERE subject = 'approver-one';
     SELECT principal_id INTO v_approver_two FROM snarg_control.principals
      WHERE subject = 'approver-two';
+
+    SELECT m.membership_id INTO v_target_membership
+      FROM snarg_control.memberships AS m
+      JOIN snarg_control.principals AS p ON p.principal_id = m.principal_id
+     WHERE m.tenant_id = v_tenant AND p.subject = 'target';
+    SELECT role_id INTO v_standard_role FROM snarg_control.roles
+     WHERE role_key = 'grant-contract.standard';
+
+    -- An unverified transaction cannot create a delegation.
+    DELETE FROM snarg_identity.bindings
+     WHERE backend_pid = pg_backend_pid()
+       AND transaction_id = pg_current_xact_id()::text;
+    v_rejected := false;
+    BEGIN
+        PERFORM snarg_control.create_role_delegation(
+            v_target_membership, v_standard_role, clock_timestamp(),
+            clock_timestamp() + interval '1 hour',
+            'contract_test', 'grant-contract:delegation-unverified');
+    EXCEPTION WHEN insufficient_privilege THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'delegation creation accepted without verified identity';
+    END IF;
+
+    -- An ordinary member cannot create a delegation, even when target and
+    -- role identifiers are valid.
+    INSERT INTO snarg_identity.bindings
+        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer)
+    VALUES (pg_backend_pid(), pg_current_xact_id()::text,
+            v_tenant, 'target', 'human', 'https://grant-contract.example');
+    v_rejected := false;
+    BEGIN
+        PERFORM snarg_control.create_role_delegation(
+            v_target_membership, v_standard_role, clock_timestamp(),
+            clock_timestamp() + interval '1 hour',
+            'contract_test', 'grant-contract:delegation-unauthorized');
+    EXCEPTION WHEN insufficient_privilege THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'ordinary member created a role delegation';
+    END IF;
+
+    -- A delegated approver with explicit delegate authority can create a
+    -- bounded standard-role delegation. The actor is derived from binding.
+    DELETE FROM snarg_identity.bindings
+     WHERE backend_pid = pg_backend_pid()
+       AND transaction_id = pg_current_xact_id()::text;
+    INSERT INTO snarg_identity.bindings
+        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer)
+    VALUES (pg_backend_pid(), pg_current_xact_id()::text,
+            v_tenant, 'approver-one', 'human', 'https://grant-contract.example');
+    SELECT authorization_epoch INTO v_epoch_before
+      FROM snarg_control.tenant_authority_state WHERE tenant_id = v_tenant;
+    v_delegation := snarg_control.create_role_delegation(
+        v_target_membership, v_standard_role, clock_timestamp(),
+        clock_timestamp() + interval '1 hour',
+        'contract_test', 'grant-contract:delegation-create');
+    SELECT authorization_epoch INTO v_epoch_after
+      FROM snarg_control.tenant_authority_state WHERE tenant_id = v_tenant;
+    IF v_epoch_after <= v_epoch_before THEN
+        RAISE EXCEPTION 'delegation creation did not advance tenant epoch';
+    END IF;
+    IF (SELECT count(*) FROM snarg_control.authority_audit
+         WHERE event_type = 'role_delegation.created'
+           AND target_id = v_delegation::text
+           AND actor_subject = 'approver-one'
+           AND correlation_id = 'grant-contract:delegation-create') <> 1 THEN
+        RAISE EXCEPTION 'delegation creation did not append verified actor audit';
+    END IF;
+
+    -- Unclassified roles default to privileged and cannot be delegated.
+    v_rejected := false;
+    BEGIN
+        PERFORM snarg_control.create_role_delegation(
+            v_target_membership, v_role, clock_timestamp(),
+            clock_timestamp() + interval '1 hour',
+            'contract_test', 'grant-contract:delegation-privileged-deny');
+    EXCEPTION WHEN insufficient_privilege THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'unclassified privileged role was delegated';
+    END IF;
+
+    -- Failure after the revocation insert must roll back both history and epoch.
+    SELECT authorization_epoch INTO v_epoch_before
+      FROM snarg_control.tenant_authority_state WHERE tenant_id = v_tenant;
+    v_rejected := false;
+    BEGIN
+        PERFORM snarg_control.revoke_role_delegation(
+            v_delegation, 'rollback_probe',
+            'grant-contract:rollback-delegation-revoke');
+    EXCEPTION WHEN raise_exception THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'injected delegation audit failure did not abort revocation';
+    END IF;
+    SELECT authorization_epoch INTO v_epoch_after
+      FROM snarg_control.tenant_authority_state WHERE tenant_id = v_tenant;
+    IF v_epoch_after <> v_epoch_before
+       OR EXISTS (SELECT 1 FROM snarg_control.tenant_role_delegation_revocations
+                   WHERE delegation_id = v_delegation)
+       OR EXISTS (SELECT 1 FROM snarg_control.authority_audit
+                   WHERE correlation_id = 'grant-contract:rollback-delegation-revoke') THEN
+        RAISE EXCEPTION 'failed delegation revocation left partial state';
+    END IF;
+
+    v_delegation_revocation := snarg_control.revoke_role_delegation(
+        v_delegation, 'contract_test', 'grant-contract:delegation-revoke');
+    SELECT authorization_epoch INTO v_epoch_after
+      FROM snarg_control.tenant_authority_state WHERE tenant_id = v_tenant;
+    IF v_epoch_after <= v_epoch_before THEN
+        RAISE EXCEPTION 'delegation revocation did not advance tenant epoch';
+    END IF;
+    IF (SELECT count(*) FROM snarg_control.authority_audit
+         WHERE event_type = 'role_delegation.revoked'
+           AND target_id = v_delegation::text
+           AND actor_subject = 'approver-one'
+           AND correlation_id = 'grant-contract:delegation-revoke') <> 1 THEN
+        RAISE EXCEPTION 'delegation revocation did not append verified actor audit';
+    END IF;
+
+    v_rejected := false;
+    BEGIN
+        PERFORM snarg_control.revoke_role_delegation(
+            v_delegation, 'duplicate', 'grant-contract:delegation-revoke-duplicate');
+    EXCEPTION WHEN unique_violation THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'delegation accepted duplicate revocation';
+    END IF;
     -- Unclassified roles fail closed to privileged; delegation has no wildcard.
     IF (SELECT classification FROM snarg_control.effective_role_classifications
          WHERE role_id = v_role) <> 'privileged' THEN
