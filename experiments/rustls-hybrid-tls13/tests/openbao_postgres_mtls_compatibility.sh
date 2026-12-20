@@ -116,7 +116,7 @@ sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
 
 PG_HBA="$(sudo -u postgres psql -Atqc 'SHOW hba_file')"
 PG_IDENT="$(sudo -u postgres psql -Atqc 'SHOW ident_file')"
-printf '%s\\n' 'snarg_exporter_map snarg-audit-exporter snarg_audit_exporter' >> "$PG_IDENT"
+printf '%s\n' 'snarg_exporter_map snarg-audit-exporter snarg_audit_exporter' | sudo tee -a "$PG_IDENT" >/dev/null
 sudo sed -i '1ihostssl snarg_pgsodium_smoke snarg_audit_exporter 127.0.0.1/32 cert map=snarg_exporter_map' "$PG_HBA"
 sudo pg_ctlcluster 16 main restart
 
@@ -151,7 +151,7 @@ fi
 
 # Revoke the issued exporter certificate, install the resulting CRL, reload,
 # and prove that a new connection is rejected. Existing sessions are not retroactively closed.
-bao_write "pki/revoke" "{\"serial_number\":\"$EXPORTER_SERIAL\"}" >/dev/null
+bao_write "pki/revoke" "{\\"serial_number\\":\\"$EXPORTER_SERIAL\\"}" >/dev/null
 bao_read "pki/crl/pem" > "$WORK/client.crl"
 sudo install -o postgres -g postgres -m 0644 "$WORK/client.crl" "$PGDATA/snarg-client.crl"
 sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
