@@ -677,6 +677,9 @@ $activate_grant$;
 
 ALTER FUNCTION snarg_control.activate_role_grant(bigint, bytea, text)
     OWNER TO snarg_role_grant_mutator_owner;
+-- Reassert the mutator's row-read boundary after ownership is assigned.
+GRANT SELECT ON snarg_control.principals, snarg_control.memberships
+    TO snarg_role_grant_mutator_owner;
 REVOKE ALL ON FUNCTION snarg_control.activate_role_grant(bigint, bytea, text)
     FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION snarg_control.activate_role_grant(bigint, bytea, text)
