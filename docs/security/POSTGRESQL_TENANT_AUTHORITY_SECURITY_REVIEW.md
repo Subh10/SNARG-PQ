@@ -7,13 +7,13 @@
 ## Review findings
 
 ### F-01 — Approval capability is not revalidated at grant activation
-**Severity: High**
+**Severity: High — closed in isolated prototype; production integration remains gated**
 
-`record_role_grant_approval` checks the verified approver's current `tenant.role_grants/approve` authorization when the approval is recorded. `activate_role_grant` later checks that each approval's principal and membership remain active and that an exact delegation remains live, but the activation loop does not visibly re-evaluate the approver's current approval permission.
+The prototype now treats approval authority as live, not as a permanent snapshot. `activate_role_grant` re-evaluates each recorded approver's effective `tenant.role_grants/approve` permission before counting that approval. It holds the tenant authority-state row `FOR SHARE` while checking capabilities; grant/revocation epoch updates take a conflicting row lock in the same transaction, preventing a capability revocation from racing past activation.
 
-Consequently, an approval may remain usable after the approver's approval capability has been withdrawn, provided the membership and delegation remain active and the approval has not expired. Whether approvals are intended to survive capability withdrawal is not specified; the safe default is to revalidate at activation.
+The adversarial contract records two approvals, revokes one approver's effective approval grant, and verifies activation is denied without appending an activation audit event. The PostgreSQL 16/pgsodium CI run `50667661928` completed successfully: all 19 substantive job steps passed, including the role-grant lifecycle contracts and two-principal tenant-isolation smoke.
 
-**Required closure:** add an adversarial test that records two approvals, revokes one approver's effective approval capability, and proves activation fails. Define the policy explicitly. If approval authority is intended to be a point-in-time snapshot instead, require an explicit, reviewed policy decision and bounded approval lifetime.
+**Closure boundary:** this closes the identified logic gap in the isolated prototype only. Production schema, privilege topology, deployment, and migration validation remain open.
 
 ### F-02 — Delegation lifecycle is not yet a complete controlled workflow
 **Severity: High**
@@ -60,7 +60,7 @@ The lifecycle prototype defaults unclassified roles to privileged, which is cons
 
 ## Release gates
 
-1. Close F-01 and F-02 with adversarial and concurrency tests.
+1. Close F-02 with controlled delegation lifecycle APIs and adversarial/concurrency tests; F-01 is closed in the isolated prototype only.
 2. Define audit retention/export, bootstrap, break-glass, and recovery policy.
 3. Verify role ownership, membership edges, grants, RLS, SECURITY DEFINER search paths, and provider compatibility against the actual deployment target.
 4. Complete migration-upgrade/rollback and backup/restore exercises.
