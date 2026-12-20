@@ -15,6 +15,12 @@ GRANT SELECT ON snarg_identity.bindings TO snarg_identity_verifier_owner;
 GRANT USAGE ON SCHEMA snarg_identity TO snarg_membership_provisioner_owner;
 GRANT SELECT ON snarg_identity.bindings TO snarg_membership_provisioner_owner;
 
+-- Row-locking active tenant/principal records requires UPDATE privilege in
+-- PostgreSQL. Expose only non-authoritative timestamps to the definer role;
+-- status and identity columns remain immutable to this function owner.
+GRANT UPDATE (updated_at) ON snarg_control.tenants, snarg_control.principals
+    TO snarg_membership_provisioner_owner;
+
 -- PostgreSQL requires UPDATE privilege on a row-locked relation for SELECT
 -- ... FOR SHARE. Grant it only on the non-authoritative timestamp columns;
 -- the verifier owner cannot rewrite tenant epochs or catalogue versions.
