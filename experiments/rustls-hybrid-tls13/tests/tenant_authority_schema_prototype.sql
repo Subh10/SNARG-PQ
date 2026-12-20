@@ -55,6 +55,7 @@ CREATE TABLE snarg_control.principals (
     principal_type text NOT NULL CHECK (principal_type IN ('human', 'service', 'worker')),
     status text NOT NULL CHECK (status IN ('active', 'suspended', 'revoked')),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     UNIQUE (issuer, subject),
     UNIQUE (principal_id, issuer, subject)
 );
