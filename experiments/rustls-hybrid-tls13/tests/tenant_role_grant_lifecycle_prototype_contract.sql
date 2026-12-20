@@ -149,6 +149,9 @@ BEGIN
             'snarg_identity_verifier_owner', 'snarg_control', 'USAGE'),
         has_table_privilege(
             'snarg_identity_verifier_owner', 'snarg_control.role_grant_approvals', 'INSERT'),
+        has_column_privilege(
+            'snarg_identity_verifier_owner',
+            'snarg_control.role_grant_approvals', 'approval_id', 'SELECT'),
         has_sequence_privilege(
             'snarg_identity_verifier_owner',
             'snarg_control.role_grant_approvals_approval_id_seq', 'USAGE'),
