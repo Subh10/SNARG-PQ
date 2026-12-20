@@ -305,6 +305,79 @@ BEGIN
 END
 $test$;
 
+
+-- Lifecycle and immutable-identity contracts. These checks protect the
+-- authority model from silent identity reassignment or resurrection.
+DO $lifecycle$
+DECLARE
+    v_principal_id bigint;
+    v_membership_id bigint;
+BEGIN
+    BEGIN
+        UPDATE snarg_control.tenants SET status = 'active'
+        WHERE tenant_id = 'tenant-disabled';
+        RAISE EXCEPTION 'disabled tenant unexpectedly reactivated';
+    EXCEPTION WHEN SQLSTATE '55000' THEN
+        NULL;
+    END;
+
+    SELECT principal_id INTO v_principal_id
+    FROM snarg_control.principals WHERE subject = 'user-revoked';
+
+    BEGIN
+        UPDATE snarg_control.principals SET status = 'active'
+        WHERE principal_id = v_principal_id;
+        RAISE EXCEPTION 'revoked principal unexpectedly reactivated';
+    EXCEPTION WHEN SQLSTATE '55000' THEN
+        NULL;
+    END;
+
+    BEGIN
+        UPDATE snarg_control.principals SET subject = 'user-001-reassigned'
+        WHERE subject = 'user-001';
+        RAISE EXCEPTION 'principal subject unexpectedly mutated';
+    EXCEPTION WHEN SQLSTATE '55000' THEN
+        NULL;
+    END;
+
+    SELECT membership_id INTO v_membership_id
+    FROM snarg_control.memberships
+    WHERE tenant_id = 'tenant-alpha'
+      AND principal_id = v_principal_id;
+
+    BEGIN
+        UPDATE snarg_control.memberships SET status = 'active'
+        WHERE membership_id = (
+            SELECT membership_id FROM snarg_control.memberships
+            WHERE tenant_id = 'tenant-alpha'
+              AND principal_id = (
+                  SELECT principal_id FROM snarg_control.principals
+                  WHERE subject = 'user-membership-revoked'
+              )
+        );
+        RAISE EXCEPTION 'revoked membership unexpectedly reactivated';
+    EXCEPTION WHEN SQLSTATE '55000' THEN
+        NULL;
+    END;
+
+    BEGIN
+        UPDATE snarg_control.memberships SET tenant_id = 'tenant-beta'
+        WHERE membership_id = (
+            SELECT membership_id FROM snarg_control.memberships
+            WHERE tenant_id = 'tenant-alpha'
+              AND principal_id = (
+                  SELECT principal_id FROM snarg_control.principals
+                  WHERE subject = 'user-001'
+              )
+        );
+        RAISE EXCEPTION 'membership tenant identity unexpectedly mutated';
+    EXCEPTION WHEN SQLSTATE '55000' THEN
+        NULL;
+    END;
+END
+$lifecycle$;
+
+
 INSERT INTO snarg_control.authority_audit (
     tenant_id, actor_issuer, actor_subject, event_type, target_type,
     target_id, decision, reason_code, correlation_id
