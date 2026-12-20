@@ -302,7 +302,7 @@ def assert_membership_revocation_serialization(signing_key):
         with psycopg2.connect(**ADMIN) as verify_conn:
             with verify_conn.cursor() as verify_cur:
                 verify_cur.execute(
-                    """SELECT status FROM snarg_control.memberships AS m
+                    """SELECT m.status FROM snarg_control.memberships AS m
                          JOIN snarg_control.principals AS p USING (principal_id)
                         WHERE m.tenant_id='tenant-a'
                           AND p.issuer='ci-broker'
