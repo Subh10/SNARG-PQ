@@ -136,3 +136,35 @@ This section narrows the role-grant gap into a testable contract. It is a propos
 - An audit-write failure rolls back the corresponding grant/revoke mutation and epoch update.
 - Unauthorized runtime roles cannot read sensitive grant history or mutate any grant state outside explicitly approved read paths.
 - Cross-tenant grant reassignment and replay of a grant/revoke request are rejected.
+
+## 8. Provisional product-policy baseline
+
+The following defaults are accepted as the prototype's initial product-policy baseline. This is product direction for design and test work, **not independent security approval or production authorization**. Dual-control, delegated administration, emergency access, and audit requirements must still be threat-modeled and independently reviewed.
+
+| Policy area | Provisional default | Required enforcement |
+|---|---|---|
+| Re-grant after revocation | Create a new grant episode; never reactivate a revoked grant | Immutable grant and revocation history; no UPDATE path that changes a revoked episode |
+| Grant expiry | Expiry cannot be extended in place | A changed validity period requires a new grant episode and audit event |
+| Privileged roles | Require dual approval | Two distinct verified human approvers; requester cannot approve their own request; approval bound to the exact tenant, membership, role, validity window, and request digest |
+| Tenant-admin delegation | Only explicitly delegated role keys may be granted or revoked | Server-side delegation policy; no wildcard or implicit privilege inheritance |
+| Emergency revocation | Immediate revocation through a narrowly scoped, strongly authenticated control-plane path | Atomic audit event, reason code, correlation ID, tenant epoch advancement, alerting, and post-event review; emergency path cannot grant privileges |
+| Audit failure | Fail closed for authority mutations | Grant/revoke and mandatory audit record commit atomically or both roll back |
+
+### 8.1 Additional guardrails for dual approval
+
+- The two approvers must be distinct immutable principals, both authenticated through the approved human identity adapter.
+- Approval must be scoped to one exact grant request; changing the target, role, tenant, expiry, or delegation context invalidates prior approvals.
+- Approval records are single-use and expire after a short, explicitly configured interval.
+- The control plane must enforce separation of duties; database callers cannot manufacture approval rows or impersonate an approver.
+- Define a separately audited recovery procedure for loss of both approvers. Recovery must not silently downgrade the dual-control rule.
+
+### 8.2 Prototype implementation order
+
+1. Model grant requests and two-person approvals as separate immutable records.
+2. Add immutable grant episodes and append-only revocation events with verified actor references.
+3. Add narrow SECURITY DEFINER grant/revoke functions that derive the actor from the transaction-bound identity and enforce delegation/approval policy.
+4. Make authorization evaluate grant effective time, expiry, revocation, membership/principal/tenant status, and current role/permission status.
+5. Add adversarial tests for self-approval, same-principal dual approval, altered-request replay, expired approval, duplicate grant/revoke races, emergency revoke, and audit failure atomicity.
+6. Preserve the existing membership-role prototype path only as a clearly marked compatibility fixture until all consumers and runtime tests migrate to the grant-episode model.
+
+No production migration should be generated until this prototype passes PostgreSQL runtime tests and receives independent review.
