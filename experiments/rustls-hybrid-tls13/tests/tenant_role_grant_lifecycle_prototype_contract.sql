@@ -11,7 +11,8 @@ VALUES ('https://grant-contract.example', 'requester', 'human', 'active'),
        ('https://grant-contract.example', 'target', 'human', 'active');
 INSERT INTO snarg_control.roles (role_key, status, catalog_version)
 VALUES ('grant-contract.reader', 'active', 1),
-       ('grant-contract.approver', 'active', 1);
+       ('grant-contract.approver', 'active', 1),
+       ('grant-contract.admin', 'active', 1);
 INSERT INTO snarg_control.permissions (resource_key, action_key, status, catalog_version)
 VALUES ('tenant.role_grants', 'approve', 'active', 1);
 INSERT INTO snarg_control.role_permissions (role_id, permission_id)
@@ -42,6 +43,20 @@ SELECT m.tenant_id, m.membership_id, r.role_id, 'grant-contract-fixture'
  WHERE m.tenant_id = 'grant-contract-tenant'
    AND p.issuer = 'https://grant-contract.example'
    AND p.subject IN ('approver-one', 'approver-two');
+-- Each approver receives delegation only for the exact reader role in this tenant.
+INSERT INTO snarg_control.tenant_role_delegations
+    (tenant_id, grantor_membership_id, role_id, delegated_by_principal_id, policy_version)
+SELECT m.tenant_id, m.membership_id, r.role_id, requester.principal_id, 1
+  FROM snarg_control.memberships AS m
+  JOIN snarg_control.principals AS p ON p.principal_id = m.principal_id
+  JOIN snarg_control.roles AS r ON r.role_key = 'grant-contract.reader'
+  JOIN snarg_control.principals AS requester
+    ON requester.issuer = 'https://grant-contract.example'
+   AND requester.subject = 'requester'
+ WHERE m.tenant_id = 'grant-contract-tenant'
+   AND p.issuer = 'https://grant-contract.example'
+   AND p.subject IN ('approver-one', 'approver-two');
+
 INSERT INTO snarg_control.tenants (tenant_id, display_name, status)
 VALUES ('grant-contract-other-tenant', 'Other Grant Tenant', 'active');
 
@@ -84,6 +99,25 @@ BEGIN
      WHERE subject = 'approver-one';
     SELECT principal_id INTO v_approver_two FROM snarg_control.principals
      WHERE subject = 'approver-two';
+    -- Unclassified roles fail closed to privileged; delegation has no wildcard.
+    IF (SELECT classification FROM snarg_control.effective_role_classifications
+         WHERE role_id = v_role) <> 'privileged' THEN
+        RAISE EXCEPTION 'unclassified role did not default to privileged';
+    END IF;
+    IF EXISTS (
+        SELECT 1
+          FROM snarg_control.tenant_role_delegations
+         WHERE tenant_id = v_tenant
+           AND role_id = (SELECT role_id FROM snarg_control.roles
+                           WHERE role_key = 'grant-contract.admin')
+    ) THEN
+        RAISE EXCEPTION 'delegation unexpectedly covers a different role';
+    END IF;
+    IF (SELECT count(*) FROM snarg_control.tenant_role_delegations
+         WHERE tenant_id = v_tenant AND role_id = v_role) <> 2 THEN
+        RAISE EXCEPTION 'exact role delegations missing or unexpectedly broad';
+    END IF;
+
 
     v_rejected := false;
     BEGIN
