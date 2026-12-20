@@ -192,3 +192,20 @@ Current implementation boundary:
 - Dual approval is the provisional policy for privileged role grants, but no production approval workflow exists yet.
 
 Required concurrency tests include two simultaneous grants for the same membership/role, two simultaneous revocations of one grant, grant racing membership suspension/revocation, role/permission retirement racing grant creation, and audit failure during both grant and revoke. Assert exactly one effective grant/revocation event where appropriate, no stale authorization epoch, and no partial mutation after rollback.
+
+### 8.4 Fail-closed prerequisite for grant/revoke implementation
+
+The current prototype does not yet contain the data needed to enforce the accepted role-delegation and dual-approval policy. In particular, a global role row and a generic `tenant.memberships/provision` permission do not answer which tenant administrator may grant which role, whether the target role is privileged, or which two distinct principals approved the exact request. A function that accepts a role ID and checks only a broad administrator permission would therefore create an unsafe privilege-escalation path.
+
+Implementation must remain blocked until the isolated prototype adds and tests all of the following together:
+
+1. **Explicit delegation relation:** a tenant-scoped, immutable or versioned policy relation that maps the acting membership/role to the exact role keys it may grant and revoke. No wildcard delegation. A role is non-delegable unless an explicit policy row allows it.
+2. **Role sensitivity classification:** every role is treated as privileged by default. A lower-risk classification must be explicit, reviewed, and versioned; role names or permission contents are not a substitute for classification.
+3. **Immutable request/approval records:** bind tenant, target membership, role, validity window, requester, request digest, expiry, and two distinct verified human approvers. The requester cannot approve. Any changed request creates a new digest and invalidates prior approvals.
+4. **Verified actor provenance:** requester and approvers are resolved from the verifier-owned transaction binding; no caller-supplied issuer, subject, actor label, or `granted_by`/ `revoked_by` string is trusted.
+5. **Atomic mutation path:** the grant episode or revocation event, approval consumption, audit event, and tenant authorization-epoch advancement commit or roll back as one transaction. The function must use the shared lock order in section 8.3.
+6. **Authorization cutover:** the authorization predicate must evaluate only effective, unrevoked grant episodes after the grant/revoke contract tests pass. Until then, the legacy `membership_roles` table remains test-fixture-only and must not be exposed as a production authorization source.
+
+Required negative tests include an administrator attempting to grant an undelegated role, a non-privileged role being misclassified by omission, requester self-approval, two approval records for the same principal, approval for a modified request, expired approval, cross-tenant delegation reuse, and attempts by broker/provisioning runtime roles to call the mutation functions or write approval/grant tables directly.
+
+**Decision:** do not add grant/revoke SECURITY DEFINER functions in this change. The missing delegation and approval relations are security policy, not implementation detail. First add the explicit policy schema and adversarial contracts; only then implement transaction-bound grant/revoke functions against that schema. This keeps the prototype fail-closed rather than creating a broad role-administration capability by assumption.
