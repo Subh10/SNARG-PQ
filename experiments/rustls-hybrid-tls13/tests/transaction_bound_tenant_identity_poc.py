@@ -47,7 +47,8 @@ def provision(signing_key):
                           ('ci-broker','ci-unprivileged-tenant-a','human','active'),
                           ('ci-broker','ci-denied-target-tenant-a','human','active'),
                           ('ci-broker','ci-race-target-tenant-a','human','active'),
-                          ('ci-broker','ci-pool-target-tenant-a','human','active')"""
+                          ('ci-broker','ci-pool-target-tenant-a','human','active'),
+                          ('ci-broker','ci-concurrent-target-tenant-a','human','active')"""
             )
             cur.execute(
                 """INSERT INTO snarg_control.memberships(tenant_id,principal_id,status)
@@ -286,6 +287,81 @@ def assert_provisioning_revocation_serialization(signing_key):
     finally:
         holder.rollback()
         holder.close()
+
+
+
+def assert_concurrent_duplicate_provisioning(signing_key):
+    """Serialize competing provisioners; only one live episode and audit event may commit."""
+    first = connect("snarg_runtime_a")
+    second = connect("snarg_runtime_a")
+    try:
+        first_cur, _, _ = establish(first, signing_key, "tenant-a")
+        second_cur, _, _ = establish(second, signing_key, "tenant-a")
+
+        first_cur.execute("SET LOCAL ROLE snarg_provisioning_runtime")
+        first_cur.execute(
+            "SELECT snarg_control.provision_tenant_membership(%s,%s,%s)",
+            ("ci-broker", "ci-concurrent-target-tenant-a", "concurrent_first"),
+        )
+        first_membership_id = first_cur.fetchone()[0]
+        first_cur.execute("RESET ROLE")
+
+        # The second transaction has its own verifier-created identity binding.
+        # It must wait on the target-principal row lock, not race the live-episode
+        # check and create a second membership.
+        second_cur.execute("SET LOCAL lock_timeout = '250ms'")
+        second_cur.execute("SET LOCAL ROLE snarg_provisioning_runtime")
+        try:
+            second_cur.execute(
+                "SELECT snarg_control.provision_tenant_membership(%s,%s,%s)",
+                ("ci-broker", "ci-concurrent-target-tenant-a", "concurrent_second"),
+            )
+            raise AssertionError("concurrent duplicate provisioning unexpectedly succeeded")
+        except psycopg2.errors.LockNotAvailable:
+            second.rollback()
+
+        first.commit()
+
+        # Retry after the winner commits. The loser must see the live episode
+        # and fail with the documented uniqueness error, without another audit.
+        second_cur, _, _ = establish(second, signing_key, "tenant-a")
+        second_cur.execute("SET LOCAL ROLE snarg_provisioning_runtime")
+        try:
+            second_cur.execute(
+                "SELECT snarg_control.provision_tenant_membership(%s,%s,%s)",
+                ("ci-broker", "ci-concurrent-target-tenant-a", "concurrent_retry"),
+            )
+            raise AssertionError("retry created a duplicate live membership")
+        except psycopg2.errors.UniqueViolation:
+            second.rollback()
+
+        with psycopg2.connect(**ADMIN) as verify_conn:
+            with verify_conn.cursor() as verify_cur:
+                verify_cur.execute(
+                    """SELECT m.membership_id, count(a.target_id)
+                         FROM snarg_control.memberships m
+                         JOIN snarg_control.principals p ON p.principal_id=m.principal_id
+                         LEFT JOIN snarg_control.authority_audit a
+                           ON a.tenant_id=m.tenant_id
+                          AND a.target_id=m.membership_id::text
+                          AND a.event_type='tenant.membership.provisioned'
+                        WHERE m.tenant_id='tenant-a'
+                          AND p.issuer='ci-broker'
+                          AND p.subject='ci-concurrent-target-tenant-a'
+                          AND m.status='active'
+                        GROUP BY m.membership_id"""
+                )
+                rows = verify_cur.fetchall()
+                assert rows == [(first_membership_id, 1)], (
+                    "concurrent provisioning must leave exactly one live membership "
+                    f"and one matching audit event; observed={rows!r}"
+                )
+    finally:
+        first.rollback()
+        second.rollback()
+        first.close()
+        second.close()
+
 
 
 def assert_signed_rejected(signing_key, tenant, **claim_overrides):
@@ -599,6 +675,9 @@ def main():
     assert pooled_cur.fetchall() == [("tenant-b", "b-1")], "PgBouncer pooled tenant-B isolation failed"
     pooled.commit()
     pooled.close()
+
+    # Competing provisioners must serialize before the destructive revocation test.
+    assert_concurrent_duplicate_provisioning(signing_key)
 
     # Run the destructive permission-revocation regression last: it intentionally
     # revokes the fixture's provision permission after proving lock serialization.
