@@ -3,6 +3,54 @@
 BEGIN;
 
 
+-- F-03 regression: caller-asserted identity authorization must not be
+-- executable by PUBLIC or any runtime role, including inherited privileges.
+DO $caller_asserted_identity_acl$
+DECLARE
+    v_role text;
+BEGIN
+    IF has_function_privilege(
+        'public',
+        'snarg_control.authorize_operation(text,text,text,text,text,text)',
+        'EXECUTE'
+    ) THEN
+        RAISE EXCEPTION 'PUBLIC can execute caller-asserted identity authorization';
+    END IF;
+
+    FOREACH v_role IN ARRAY ARRAY[
+        'snarg_broker_runtime',
+        'snarg_provisioning_runtime',
+        'snarg_runtime_a',
+        'snarg_runtime_b'
+    ] LOOP
+        IF has_function_privilege(
+            v_role,
+            'snarg_control.authorize_operation(text,text,text,text,text,text)',
+            'EXECUTE'
+        ) THEN
+            RAISE EXCEPTION 'runtime role % can execute caller-asserted identity authorization', v_role;
+        END IF;
+    END LOOP;
+
+    IF (SELECT rolcanlogin OR rolsuper OR rolbypassrls
+          FROM pg_catalog.pg_roles
+         WHERE rolname = 'snarg_membership_provisioner_owner') THEN
+        RAISE EXCEPTION 'internal membership provisioner is not a constrained NOLOGIN role';
+    END IF;
+    IF pg_has_role(
+        'snarg_broker_runtime',
+        'snarg_membership_provisioner_owner',
+        'MEMBER'
+    ) OR pg_has_role(
+        'snarg_provisioning_runtime',
+        'snarg_membership_provisioner_owner',
+        'MEMBER'
+    ) THEN
+        RAISE EXCEPTION 'runtime role inherits the internal membership provisioner owner';
+    END IF;
+END
+$caller_asserted_identity_acl$;
+
 -- Application runtimes cannot read or mutate grant/approval history directly.
 -- The verifier owner may append approvals only; it cannot mint or revoke grants.
 DO $runtime_acl$
