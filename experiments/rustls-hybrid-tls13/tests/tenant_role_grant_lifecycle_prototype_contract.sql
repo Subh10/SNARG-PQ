@@ -221,6 +221,19 @@ SELECT q.request_id, q.tenant_id, q.membership_id, q.role_id,
   FROM snarg_control.role_grant_requests AS q
  WHERE q.reason_code IN ('future_fixture', 'expired_fixture');
 
+-- A legacy mutable assignment must not authorize without an effective
+-- grant episode. The initial deny assertion below is therefore a direct
+-- regression test against accidental membership_roles fallback.
+INSERT INTO snarg_control.membership_roles
+    (tenant_id, membership_id, role_id, granted_by)
+SELECT m.tenant_id, m.membership_id, r.role_id, 'legacy-fixture-only'
+  FROM snarg_control.memberships AS m
+  JOIN snarg_control.principals AS p ON p.principal_id = m.principal_id
+  JOIN snarg_control.roles AS r ON r.role_key = 'grant-contract.reader'
+ WHERE m.tenant_id = 'grant-contract-tenant'
+   AND p.issuer = 'https://grant-contract.example'
+   AND p.subject = 'target';
+
 DO $tests$
 DECLARE
     v_request bigint;
