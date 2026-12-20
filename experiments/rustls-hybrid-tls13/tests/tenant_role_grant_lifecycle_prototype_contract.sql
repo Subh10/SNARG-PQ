@@ -69,6 +69,8 @@ VALUES ('grant-contract.reader', 'active', 1),
        ('grant-contract.admin', 'active', 1);
 INSERT INTO snarg_control.permissions (resource_key, action_key, status, catalog_version)
 VALUES ('tenant.role_grants', 'approve', 'active', 1),
+       ('tenant.role_grants', 'activate', 'active', 1),
+       ('tenant.role_grants', 'revoke', 'active', 1),
        ('security.events', 'read', 'active', 1),
        ('security.future', 'read', 'active', 1),
        ('security.expired', 'read', 'active', 1);
@@ -77,7 +79,7 @@ SELECT r.role_id, p.permission_id
   FROM snarg_control.roles AS r
   CROSS JOIN snarg_control.permissions AS p
  WHERE (r.role_key = 'grant-contract.approver'
-        AND p.resource_key = 'tenant.role_grants' AND p.action_key = 'approve')
+        AND p.resource_key = 'tenant.role_grants' AND p.action_key IN ('approve', 'activate', 'revoke'))
     OR (r.role_key = 'grant-contract.reader'
         AND p.resource_key IN ('security.events', 'security.future', 'security.expired')
         AND p.action_key = 'read');
@@ -406,6 +408,23 @@ BEGIN
         RAISE EXCEPTION 'broker runtime can directly forge approval rows';
     END IF;
     IF NOT has_function_privilege('snarg_broker_runtime',
+            'snarg_control.activate_role_grant(bigint,bytea,text)', 'EXECUTE')
+       OR NOT has_function_privilege('snarg_broker_runtime',
+            'snarg_control.revoke_role_grant(bigint,text,text)', 'EXECUTE') THEN
+        RAISE EXCEPTION 'broker runtime cannot call atomic grant lifecycle APIs';
+    END IF;
+    IF has_table_privilege('snarg_identity_verifier_owner',
+            'snarg_control.role_grant_episodes', 'INSERT')
+       OR has_table_privilege('snarg_identity_verifier_owner',
+            'snarg_control.role_grant_revocations', 'INSERT') THEN
+        RAISE EXCEPTION 'assertion verifier can bypass dedicated grant mutator APIs';
+    END IF;
+    IF (SELECT rolcanlogin OR rolsuper OR rolbypassrls
+          FROM pg_catalog.pg_roles
+         WHERE rolname = 'snarg_role_grant_mutator_owner') THEN
+        RAISE EXCEPTION 'grant mutator owner is not a constrained NOLOGIN role';
+    END IF;
+    IF NOT has_function_privilege('snarg_broker_runtime',
             'snarg_control.record_role_grant_approval(bigint,bytea,timestamp with time zone)',
             'EXECUTE') THEN
         RAISE EXCEPTION 'broker runtime cannot call verified approval API';
@@ -435,10 +454,18 @@ BEGIN
       FROM snarg_control.tenant_authority_state
      WHERE tenant_id = v_tenant;
 
-    INSERT INTO snarg_control.role_grant_episodes
-        (request_id, tenant_id, membership_id, role_id, not_before, expires_at, request_digest)
-    VALUES (v_request, v_tenant, v_membership, v_role, v_not_before, v_expires_at, v_digest)
-    RETURNING grant_episode_id INTO v_grant;
+    -- The activation actor is derived from the verified transaction binding;
+    -- no actor or tenant argument is accepted by the mutation API.
+    DELETE FROM snarg_identity.bindings
+     WHERE backend_pid = pg_backend_pid()
+       AND transaction_id = pg_current_xact_id()::text;
+    INSERT INTO snarg_identity.bindings
+        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer)
+    VALUES (pg_backend_pid(), pg_current_xact_id()::text,
+            v_tenant, 'approver-one', 'human', 'https://grant-contract.example');
+
+    v_grant := snarg_control.activate_role_grant(
+        v_request, v_digest, 'grant-contract:activation-1');
 
     SELECT authorization_epoch INTO v_epoch_after
       FROM snarg_control.tenant_authority_state
@@ -469,9 +496,8 @@ BEGIN
       FROM snarg_control.tenant_authority_state
      WHERE tenant_id = v_tenant;
 
-    INSERT INTO snarg_control.role_grant_revocations
-        (grant_episode_id, revoker_principal_id, reason_code, correlation_id)
-    VALUES (v_grant, v_approver_one, 'emergency_revoke_test', 'grant-contract:revocation-1');
+    v_grant := snarg_control.revoke_role_grant(
+        v_grant, 'emergency_revoke_test', 'grant-contract:revocation-1');
 
     SELECT authorization_epoch INTO v_epoch_after
       FROM snarg_control.tenant_authority_state
@@ -488,9 +514,8 @@ BEGIN
 
     v_rejected := false;
     BEGIN
-        INSERT INTO snarg_control.role_grant_revocations
-            (grant_episode_id, revoker_principal_id, reason_code, correlation_id)
-        VALUES (v_grant, v_approver_two, 'duplicate_revoke_test', 'grant-contract:revocation-2');
+        PERFORM snarg_control.revoke_role_grant(
+            v_grant, 'duplicate_revoke_test', 'grant-contract:revocation-2');
     EXCEPTION WHEN unique_violation THEN
         v_rejected := true;
     END;
