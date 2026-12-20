@@ -1,5 +1,6 @@
 -- Experimental, disposable-database model for immutable role grant episodes.
--- This is NOT a production migration and is not wired into authorization yet.
+-- This is NOT a production migration. It installs the isolated effective-grant
+-- authorization predicate after the tenant schema and transaction-bound bridge.
 -- Apply after tenant_authority_schema_prototype.sql and transaction-bound bridge.
 
 BEGIN;
@@ -376,5 +377,116 @@ REVOKE ALL ON ALL TABLES IN SCHEMA snarg_control
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA snarg_control
     FROM PUBLIC, snarg_broker_runtime, snarg_provisioning_runtime,
          snarg_runtime_a, snarg_runtime_b;
+
+
+-- Effective authorization is sourced exclusively from immutable grant
+-- episodes. Legacy membership_roles is deliberately not consulted here.
+GRANT SELECT ON snarg_control.role_grant_episodes,
+    snarg_control.role_grant_revocations TO snarg_identity_verifier_owner;
+
+CREATE OR REPLACE FUNCTION snarg_control.authorize_operation(
+    p_issuer text,
+    p_subject text,
+    p_actor_type text,
+    p_tenant_id text,
+    p_resource_key text,
+    p_action_key text
+)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, snarg_control
+AS $effective_authorization$
+    SELECT EXISTS (
+        SELECT 1
+          FROM snarg_control.tenants AS t
+          JOIN snarg_control.memberships AS m
+            ON m.tenant_id = t.tenant_id
+          JOIN snarg_control.principals AS p
+            ON p.principal_id = m.principal_id
+          JOIN snarg_control.role_grant_episodes AS ge
+            ON ge.tenant_id = m.tenant_id
+           AND ge.membership_id = m.membership_id
+          JOIN snarg_control.roles AS r
+            ON r.role_id = ge.role_id
+          JOIN snarg_control.role_permissions AS rp
+            ON rp.role_id = r.role_id
+          JOIN snarg_control.permissions AS perm
+            ON perm.permission_id = rp.permission_id
+         WHERE t.tenant_id = p_tenant_id
+           AND t.status = 'active'
+           AND p.issuer = p_issuer
+           AND p.subject = p_subject
+           AND p.principal_type = p_actor_type
+           AND p_actor_type IN ('human', 'service', 'worker')
+           AND p.status = 'active'
+           AND m.status = 'active'
+           AND m.not_before <= statement_timestamp()
+           AND (m.expires_at IS NULL OR m.expires_at > statement_timestamp())
+           AND ge.not_before <= statement_timestamp()
+           AND (ge.expires_at IS NULL OR ge.expires_at > statement_timestamp())
+           AND NOT EXISTS (
+               SELECT 1
+                 FROM snarg_control.role_grant_revocations AS gr
+                WHERE gr.grant_episode_id = ge.grant_episode_id
+           )
+           AND r.status = 'active'
+           AND perm.status = 'active'
+           AND perm.resource_key = p_resource_key
+           AND perm.action_key = p_action_key
+    );
+$effective_authorization$;
+
+ALTER FUNCTION snarg_control.authorize_operation(text, text, text, text, text, text)
+    OWNER TO snarg_identity_verifier_owner;
+REVOKE ALL ON FUNCTION snarg_control.authorize_operation(text, text, text, text, text, text)
+    FROM PUBLIC, snarg_broker_runtime;
+GRANT EXECUTE ON FUNCTION snarg_control.authorize_operation(text, text, text, text, text, text)
+    TO snarg_membership_provisioner_owner;
+
+-- A grant or revocation changes the tenant's effective authority. The trigger
+-- is owned by the control-plane owner and updates the epoch in the same
+-- transaction as the append-only history row.
+CREATE FUNCTION snarg_control.bump_grant_authority_epoch()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, snarg_control
+AS $grant_epoch$
+DECLARE
+    v_tenant_id text;
+BEGIN
+    IF TG_TABLE_NAME = 'role_grant_episodes' THEN
+        v_tenant_id := NEW.tenant_id;
+    ELSE
+        SELECT ge.tenant_id INTO v_tenant_id
+          FROM snarg_control.role_grant_episodes AS ge
+         WHERE ge.grant_episode_id = NEW.grant_episode_id;
+    END IF;
+
+    UPDATE snarg_control.tenant_authority_state
+       SET authorization_epoch = authorization_epoch + 1,
+           updated_at = clock_timestamp()
+     WHERE tenant_id = v_tenant_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'tenant authorization epoch row is missing'
+            USING ERRCODE = '23503';
+    END IF;
+    RETURN NEW;
+END
+$grant_epoch$;
+
+ALTER FUNCTION snarg_control.bump_grant_authority_epoch()
+    OWNER TO snarg_control_owner;
+REVOKE ALL ON FUNCTION snarg_control.bump_grant_authority_epoch() FROM PUBLIC;
+
+CREATE TRIGGER role_grant_episode_bumps_tenant_epoch
+    AFTER INSERT ON snarg_control.role_grant_episodes
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_grant_authority_epoch();
+CREATE TRIGGER role_grant_revocation_bumps_tenant_epoch
+    AFTER INSERT ON snarg_control.role_grant_revocations
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_grant_authority_epoch();
 
 COMMIT;
