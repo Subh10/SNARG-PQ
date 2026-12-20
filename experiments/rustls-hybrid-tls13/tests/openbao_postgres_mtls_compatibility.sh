@@ -36,11 +36,10 @@ curl --silent --show-error --fail "$BAO_ADDR/v1/sys/health" >/dev/null
 
 bao_write() {
   local path="$1" payload="$2"
-  curl --silent --show-error --fail \
+  curl --silent --show-error --fail-with-body \
     --header "X-Vault-Token: $BAO_TOKEN" \
     --header "Content-Type: application/json" \
-    --request POST --data "$payload" "$BAO_ADDR/v1/$path" \
-    --fail-with-body
+    --request POST --data "$payload" "$BAO_ADDR/v1/$path"
 }
 
 bao_read() {
