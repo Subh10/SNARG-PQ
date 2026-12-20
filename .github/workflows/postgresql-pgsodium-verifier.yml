@@ -11,6 +11,8 @@ on:
       - "experiments/rustls-hybrid-tls13/tests/tenant_authority_schema_prototype_contract.sql"
       - "experiments/rustls-hybrid-tls13/tests/tenant_authority_transaction_bridge.sql"
       - "experiments/rustls-hybrid-tls13/tests/tenant_authority_transaction_bridge_contract.sql"
+      - "experiments/rustls-hybrid-tls13/tests/tenant_role_grant_lifecycle_prototype.sql"
+      - "experiments/rustls-hybrid-tls13/tests/tenant_role_grant_lifecycle_prototype_contract.sql"
       - "experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.sql"
       - "experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.py"
       - "docs/security/**"
