@@ -512,24 +512,48 @@ BEGIN
      WHERE tenant_id = 'bridge-tenant-a';
     UPDATE snarg_control.memberships
        SET status = 'suspended'
-     WHERE tenant_id = 'bridge-tenant-a';
+     WHERE tenant_id = 'bridge-tenant-a'
+       AND status = 'active'
+       AND principal_id = (
+           SELECT principal_id FROM snarg_control.principals
+            WHERE issuer = 'https://bridge-issuer.example'
+              AND subject = 'verified-subject-1'
+       );
     IF (SELECT authorization_epoch FROM snarg_control.tenant_authority_state
          WHERE tenant_id = 'bridge-tenant-a') <= v_epoch THEN
         RAISE EXCEPTION 'membership suspension did not advance tenant authorization epoch';
     END IF;
     UPDATE snarg_control.memberships
        SET status = 'active'
-     WHERE tenant_id = 'bridge-tenant-a';
+     WHERE tenant_id = 'bridge-tenant-a'
+       AND status = 'suspended'
+       AND principal_id = (
+           SELECT principal_id FROM snarg_control.principals
+            WHERE issuer = 'https://bridge-issuer.example'
+              AND subject = 'verified-subject-1'
+       );
 
     -- Revocation is terminal; suspension remains reversible.
     v_rejected := false;
     UPDATE snarg_control.memberships
        SET status = 'revoked'
-     WHERE tenant_id = 'bridge-tenant-a';
+     WHERE tenant_id = 'bridge-tenant-a'
+       AND status = 'active'
+       AND principal_id = (
+           SELECT principal_id FROM snarg_control.principals
+            WHERE issuer = 'https://bridge-issuer.example'
+              AND subject = 'verified-subject-1'
+       );
     BEGIN
         UPDATE snarg_control.memberships
            SET status = 'active'
-         WHERE tenant_id = 'bridge-tenant-a';
+         WHERE tenant_id = 'bridge-tenant-a'
+           AND status = 'revoked'
+           AND principal_id = (
+               SELECT principal_id FROM snarg_control.principals
+                WHERE issuer = 'https://bridge-issuer.example'
+                  AND subject = 'verified-subject-1'
+           );
     EXCEPTION WHEN SQLSTATE '55000' THEN
         v_rejected := true;
     END;
