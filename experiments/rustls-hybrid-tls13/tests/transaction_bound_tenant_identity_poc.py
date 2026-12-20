@@ -139,6 +139,62 @@ def provision(signing_key):
                       AND p.issuer='ci-broker' AND p.subject='ci-user-tenant-a'
                       AND r.role_key='ci.membership.admin'"""
             )
+            # The lifecycle authorization predicate intentionally ignores
+            # legacy membership_roles. Seed the end-to-end actor permissions
+            # as immutable, two-approved grant episodes instead.
+            cur.execute(
+                """INSERT INTO snarg_control.principals(issuer,subject,principal_type,status)
+                   VALUES ('ci-broker','ci-approver-one','human','active'),
+                          ('ci-broker','ci-approver-two','human','active')"""
+            )
+            cur.execute(
+                """INSERT INTO snarg_control.memberships(tenant_id,principal_id,status)
+                   SELECT 'tenant-a',principal_id,'active'
+                     FROM snarg_control.principals
+                    WHERE issuer='ci-broker'
+                      AND subject IN ('ci-approver-one','ci-approver-two')"""
+            )
+            cur.execute(
+                """INSERT INTO snarg_control.role_grant_requests
+                       (tenant_id,membership_id,role_id,requester_principal_id,
+                        request_digest,not_before,expires_at,reason_code)
+                   SELECT m.tenant_id,m.membership_id,r.role_id,requester.principal_id,
+                          decode(repeat('ab',32),'hex'),clock_timestamp(),NULL,
+                          'ci_bootstrap'
+                     FROM snarg_control.memberships m
+                     JOIN snarg_control.principals target
+                       ON target.principal_id=m.principal_id
+                     JOIN snarg_control.principals requester
+                       ON requester.issuer='ci-broker'
+                      AND requester.subject='ci-user-tenant-a'
+                     JOIN snarg_control.roles r
+                       ON (target.subject='ci-user-tenant-a'
+                           AND r.role_key='ci.membership.admin')
+                       OR (target.subject IN (
+                               'ci-revocation-target-tenant-a',
+                               'ci-principal-revocation-target-tenant-a')
+                           AND r.role_key='ci.revocation.probe')
+                    WHERE m.tenant_id='tenant-a'
+                      AND target.issuer='ci-broker'"""
+            )
+            cur.execute(
+                """INSERT INTO snarg_control.role_grant_approvals
+                       (request_id,request_digest,approver_principal_id,approval_expires_at)
+                   SELECT q.request_id,q.request_digest,a.principal_id,
+                          clock_timestamp()+interval '1 hour'
+                     FROM snarg_control.role_grant_requests q
+                     CROSS JOIN snarg_control.principals a
+                    WHERE q.reason_code='ci_bootstrap'
+                      AND a.issuer='ci-broker'
+                      AND a.subject IN ('ci-approver-one','ci-approver-two')"""
+            )
+            cur.execute(
+                """INSERT INTO snarg_control.role_grant_episodes
+                       (request_id,tenant_id,membership_id,role_id,not_before,expires_at,request_digest)
+                   SELECT request_id,tenant_id,membership_id,role_id,not_before,expires_at,request_digest
+                     FROM snarg_control.role_grant_requests
+                    WHERE reason_code='ci_bootstrap'"""
+            )
 
 
 def make_assertion(cur, challenge, tenant, *, issued_at=None, expires_at=None,
