@@ -383,6 +383,7 @@ REVOKE ALL ON ALL SEQUENCES IN SCHEMA snarg_control
 -- episodes. Legacy membership_roles is deliberately not consulted here.
 GRANT SELECT ON snarg_control.role_grant_episodes,
     snarg_control.role_grant_revocations TO snarg_identity_verifier_owner;
+GRANT SELECT ON snarg_control.role_grant_episodes TO snarg_control_owner;
 
 CREATE OR REPLACE FUNCTION snarg_control.authorize_operation(
     p_issuer text,
