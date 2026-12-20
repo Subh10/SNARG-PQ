@@ -491,18 +491,36 @@ CREATE TRIGGER role_grant_revocation_bumps_tenant_epoch
     FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_grant_authority_epoch();
 
 
--- Atomic grant activation and revocation APIs. Actor identity is derived only
--- from the verifier-owned binding for this backend and top-level transaction.
-GRANT SELECT ON snarg_control.role_grant_approvals,
-    snarg_control.authority_audit TO snarg_identity_verifier_owner;
+-- Atomic grant activation and revocation use a dedicated NOLOGIN owner;
+-- the assertion verifier remains unable to mint or revoke grants directly.
+DO $role$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles
+                    WHERE rolname = 'snarg_role_grant_mutator_owner') THEN
+        CREATE ROLE snarg_role_grant_mutator_owner
+            NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+    END IF;
+END
+$role$;
+GRANT USAGE ON SCHEMA snarg_control, snarg_identity
+    TO snarg_role_grant_mutator_owner;
+GRANT SELECT ON snarg_identity.bindings,
+    snarg_control.role_grant_requests, snarg_control.role_grant_approvals,
+    snarg_control.role_grant_episodes, snarg_control.role_grant_revocations,
+    snarg_control.principals, snarg_control.memberships,
+    snarg_control.tenant_role_delegations,
+    snarg_control.tenant_role_delegation_revocations
+    TO snarg_role_grant_mutator_owner;
 GRANT INSERT ON snarg_control.role_grant_episodes,
     snarg_control.role_grant_revocations,
-    snarg_control.authority_audit TO snarg_identity_verifier_owner;
+    snarg_control.authority_audit TO snarg_role_grant_mutator_owner;
 GRANT USAGE, SELECT ON SEQUENCE
     snarg_control.role_grant_episodes_grant_episode_id_seq,
     snarg_control.role_grant_revocations_revocation_id_seq,
     snarg_control.authority_audit_event_id_seq
-    TO snarg_identity_verifier_owner;
+    TO snarg_role_grant_mutator_owner;
+GRANT EXECUTE ON FUNCTION snarg_control.authorize_current_operation(text, text)
+    TO snarg_role_grant_mutator_owner;
 
 CREATE FUNCTION snarg_control.activate_role_grant(
     p_request_id bigint,
@@ -658,7 +676,7 @@ END
 $activate_grant$;
 
 ALTER FUNCTION snarg_control.activate_role_grant(bigint, bytea, text)
-    OWNER TO snarg_identity_verifier_owner;
+    OWNER TO snarg_role_grant_mutator_owner;
 REVOKE ALL ON FUNCTION snarg_control.activate_role_grant(bigint, bytea, text)
     FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION snarg_control.activate_role_grant(bigint, bytea, text)
@@ -755,7 +773,7 @@ END
 $revoke_grant$;
 
 ALTER FUNCTION snarg_control.revoke_role_grant(bigint, text, text)
-    OWNER TO snarg_identity_verifier_owner;
+    OWNER TO snarg_role_grant_mutator_owner;
 REVOKE ALL ON FUNCTION snarg_control.revoke_role_grant(bigint, text, text)
     FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION snarg_control.revoke_role_grant(bigint, text, text)
