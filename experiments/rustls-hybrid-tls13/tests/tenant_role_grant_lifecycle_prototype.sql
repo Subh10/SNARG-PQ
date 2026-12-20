@@ -264,6 +264,10 @@ REVOKE INSERT, UPDATE, DELETE ON snarg_control.role_grant_approvals
 -- runtime revocations; callers still cannot write the table directly.
 GRANT INSERT ON snarg_control.role_grant_approvals
     TO snarg_identity_verifier_owner;
+-- INSERT ... RETURNING approval_id also requires SELECT on that returned
+-- column. Keep the read grant column-scoped rather than exposing approval data.
+GRANT SELECT (approval_id) ON snarg_control.role_grant_approvals
+    TO snarg_identity_verifier_owner;
 GRANT USAGE, SELECT ON SEQUENCE snarg_control.role_grant_approvals_approval_id_seq
     TO snarg_identity_verifier_owner;
 
