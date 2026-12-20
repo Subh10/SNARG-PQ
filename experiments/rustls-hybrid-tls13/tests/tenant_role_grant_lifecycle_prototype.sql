@@ -854,6 +854,246 @@ GRANT EXECUTE ON FUNCTION snarg_control.revoke_role_grant(bigint, text, text)
     TO snarg_broker_runtime;
 
 
--- F-02: verified-identity delegation lifecycle APIs are defined below.
--- (Implementation body inserted in the next controlled patch.)
+-- F-02: verified-identity delegation lifecycle APIs.
+-- Tenant epoch is locked before delegation rows, matching activation's
+-- epoch-then-delegation lock order.
+CREATE FUNCTION snarg_control.create_role_delegation(
+    p_grantor_membership_id bigint,
+    p_role_id bigint,
+    p_valid_from timestamptz,
+    p_valid_until timestamptz,
+    p_reason_code text,
+    p_correlation_id text
+)
+RETURNS bigint
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, snarg_control, snarg_identity
+AS $create_delegation$
+DECLARE
+    v_binding snarg_identity.bindings%ROWTYPE;
+    v_actor_id bigint;
+    v_policy_version bigint;
+    v_delegation_id bigint;
+    v_effective_from timestamptz := COALESCE(p_valid_from, clock_timestamp());
+BEGIN
+    IF p_grantor_membership_id IS NULL OR p_role_id IS NULL
+       OR p_reason_code IS NULL OR length(p_reason_code) NOT BETWEEN 1 AND 128
+       OR p_correlation_id IS NULL OR length(p_correlation_id) NOT BETWEEN 1 AND 128
+       OR (p_valid_until IS NOT NULL AND p_valid_until <= v_effective_from) THEN
+        RAISE EXCEPTION 'invalid role delegation arguments' USING ERRCODE = '22023';
+    END IF;
+
+    SELECT * INTO v_binding
+      FROM snarg_identity.bindings
+     WHERE backend_pid = pg_backend_pid()
+       AND transaction_id = pg_current_xact_id()::text;
+    IF NOT FOUND OR v_binding.actor_type <> 'human' THEN
+        RAISE EXCEPTION 'verified human transaction identity required'
+            USING ERRCODE = '42501';
+    END IF;
+
+    SELECT p.principal_id INTO v_actor_id
+      FROM snarg_control.principals AS p
+     WHERE p.issuer = v_binding.issuer AND p.subject = v_binding.subject_id
+       AND p.principal_type = 'human' AND p.status = 'active';
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'verified delegator is not an active human principal'
+            USING ERRCODE = '42501';
+    END IF;
+
+    PERFORM 1 FROM snarg_control.tenant_authority_state
+     WHERE tenant_id = v_binding.tenant_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'tenant authority state is missing' USING ERRCODE = '23503';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM snarg_control.memberships AS m
+         WHERE m.tenant_id = v_binding.tenant_id
+           AND m.principal_id = v_actor_id AND m.status = 'active'
+           AND m.not_before <= clock_timestamp()
+           AND (m.expires_at IS NULL OR m.expires_at > clock_timestamp())
+    ) THEN
+        RAISE EXCEPTION 'delegator must be an active tenant member'
+            USING ERRCODE = '42501';
+    END IF;
+
+    IF NOT snarg_control.authorize_current_operation(
+        'tenant.role_grants', 'delegate'
+    ) THEN
+        RAISE EXCEPTION 'verified actor lacks delegation authority'
+            USING ERRCODE = '42501';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM snarg_control.memberships AS m
+         WHERE m.tenant_id = v_binding.tenant_id
+           AND m.membership_id = p_grantor_membership_id
+           AND m.status = 'active'
+           AND m.not_before <= clock_timestamp()
+           AND (m.expires_at IS NULL OR m.expires_at > clock_timestamp())
+    ) THEN
+        RAISE EXCEPTION 'delegation target must be an active member of verified tenant'
+            USING ERRCODE = '42501';
+    END IF;
+
+    SELECT c.policy_version INTO v_policy_version
+      FROM snarg_control.effective_role_classifications AS c
+      JOIN snarg_control.roles AS r ON r.role_id = c.role_id
+     WHERE c.role_id = p_role_id
+       AND c.classification = 'standard'
+       AND r.status = 'active';
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'only explicitly classified standard roles may be delegated'
+            USING ERRCODE = '42501';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM snarg_control.tenant_role_delegations AS d
+        LEFT JOIN snarg_control.tenant_role_delegation_revocations AS x
+          ON x.delegation_id = d.delegation_id
+        WHERE d.tenant_id = v_binding.tenant_id
+          AND d.grantor_membership_id = p_grantor_membership_id
+          AND d.role_id = p_role_id
+          AND d.valid_from < COALESCE(p_valid_until, 'infinity'::timestamptz)
+          AND (d.valid_until IS NULL OR d.valid_until > v_effective_from)
+          AND x.delegation_id IS NULL
+    ) THEN
+        RAISE EXCEPTION 'an overlapping active delegation already exists'
+            USING ERRCODE = '23505';
+    END IF;
+
+    INSERT INTO snarg_control.tenant_role_delegations
+        (tenant_id, grantor_membership_id, role_id, valid_from, valid_until,
+         delegated_by_principal_id, policy_version)
+    VALUES
+        (v_binding.tenant_id, p_grantor_membership_id, p_role_id,
+         v_effective_from, p_valid_until, v_actor_id, v_policy_version)
+    RETURNING delegation_id INTO v_delegation_id;
+
+    INSERT INTO snarg_control.authority_audit
+        (tenant_id, actor_issuer, actor_subject, event_type, target_type,
+         target_id, decision, reason_code, correlation_id, details)
+    VALUES
+        (v_binding.tenant_id, v_binding.issuer, v_binding.subject_id,
+         'role_delegation.created', 'role_delegation',
+         v_delegation_id::text, 'change', p_reason_code, p_correlation_id,
+         jsonb_build_object('grantor_membership_id', p_grantor_membership_id,
+                            'role_id', p_role_id, 'policy_version', v_policy_version));
+    RETURN v_delegation_id;
+END
+$create_delegation$;
+
+ALTER FUNCTION snarg_control.create_role_delegation(bigint,bigint,timestamptz,timestamptz,text,text)
+    OWNER TO snarg_role_grant_mutator_owner;
+REVOKE ALL ON FUNCTION snarg_control.create_role_delegation(bigint,bigint,timestamptz,timestamptz,text,text)
+    FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION snarg_control.create_role_delegation(bigint,bigint,timestamptz,timestamptz,text,text)
+    TO snarg_broker_runtime;
+
+CREATE FUNCTION snarg_control.revoke_role_delegation(
+    p_delegation_id bigint,
+    p_reason_code text,
+    p_correlation_id text
+)
+RETURNS bigint
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, snarg_control, snarg_identity
+AS $revoke_delegation$
+DECLARE
+    v_binding snarg_identity.bindings%ROWTYPE;
+    v_actor_id bigint;
+    v_delegation snarg_control.tenant_role_delegations%ROWTYPE;
+    v_revocation_id bigint;
+BEGIN
+    IF p_delegation_id IS NULL OR p_reason_code IS NULL
+       OR length(p_reason_code) NOT BETWEEN 1 AND 128
+       OR p_correlation_id IS NULL OR length(p_correlation_id) NOT BETWEEN 1 AND 128 THEN
+        RAISE EXCEPTION 'invalid role delegation revocation arguments'
+            USING ERRCODE = '22023';
+    END IF;
+
+    SELECT * INTO v_binding
+      FROM snarg_identity.bindings
+     WHERE backend_pid = pg_backend_pid()
+       AND transaction_id = pg_current_xact_id()::text;
+    IF NOT FOUND OR v_binding.actor_type <> 'human' THEN
+        RAISE EXCEPTION 'verified human transaction identity required'
+            USING ERRCODE = '42501';
+    END IF;
+
+    SELECT p.principal_id INTO v_actor_id
+      FROM snarg_control.principals AS p
+     WHERE p.issuer = v_binding.issuer AND p.subject = v_binding.subject_id
+       AND p.principal_type = 'human' AND p.status = 'active';
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'verified revoker is not an active human principal'
+            USING ERRCODE = '42501';
+    END IF;
+
+    PERFORM 1 FROM snarg_control.tenant_authority_state
+     WHERE tenant_id = v_binding.tenant_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'tenant authority state is missing' USING ERRCODE = '23503';
+    END IF;
+
+    SELECT * INTO v_delegation
+      FROM snarg_control.tenant_role_delegations
+     WHERE delegation_id = p_delegation_id
+       AND tenant_id = v_binding.tenant_id
+     FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'delegation is not in verified tenant scope'
+            USING ERRCODE = '42501';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM snarg_control.memberships AS m
+         WHERE m.tenant_id = v_binding.tenant_id
+           AND m.principal_id = v_actor_id AND m.status = 'active'
+           AND m.not_before <= clock_timestamp()
+           AND (m.expires_at IS NULL OR m.expires_at > clock_timestamp())
+    ) THEN
+        RAISE EXCEPTION 'revoker must be an active tenant member'
+            USING ERRCODE = '42501';
+    END IF;
+
+    IF v_delegation.delegated_by_principal_id <> v_actor_id
+       AND NOT snarg_control.authorize_current_operation(
+           'tenant.role_grants', 'revoke'
+       ) THEN
+        RAISE EXCEPTION 'verified actor cannot revoke this delegation'
+            USING ERRCODE = '42501';
+    END IF;
+
+    INSERT INTO snarg_control.tenant_role_delegation_revocations
+        (delegation_id, revoked_by_principal_id, reason_code)
+    VALUES
+        (v_delegation.delegation_id, v_actor_id, p_reason_code)
+    RETURNING delegation_revocation_id INTO v_revocation_id;
+
+    INSERT INTO snarg_control.authority_audit
+        (tenant_id, actor_issuer, actor_subject, event_type, target_type,
+         target_id, decision, reason_code, correlation_id, details)
+    VALUES
+        (v_binding.tenant_id, v_binding.issuer, v_binding.subject_id,
+         'role_delegation.revoked', 'role_delegation',
+         v_delegation.delegation_id::text, 'change', p_reason_code, p_correlation_id,
+         jsonb_build_object('delegation_revocation_id', v_revocation_id,
+                            'grantor_membership_id', v_delegation.grantor_membership_id,
+                            'role_id', v_delegation.role_id));
+    RETURN v_revocation_id;
+END
+$revoke_delegation$;
+
+ALTER FUNCTION snarg_control.revoke_role_delegation(bigint,text,text)
+    OWNER TO snarg_role_grant_mutator_owner;
+REVOKE ALL ON FUNCTION snarg_control.revoke_role_delegation(bigint,text,text)
+    FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION snarg_control.revoke_role_delegation(bigint,text,text)
+    TO snarg_broker_runtime;
 COMMIT;
