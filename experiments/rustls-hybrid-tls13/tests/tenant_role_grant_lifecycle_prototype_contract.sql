@@ -129,6 +129,33 @@ BEGIN
         (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer)
     VALUES (pg_backend_pid(), pg_current_xact_id()::text,
             v_tenant, 'approver-one', 'human', 'https://grant-contract.example');
+    -- Emit the effective SECURITY DEFINER privilege context before the
+    -- first successful-approval attempt. This distinguishes a rename/schema
+    -- issue from an owner, ACL, or sequence-privilege mismatch.
+    RAISE NOTICE 'approval privilege diagnostics: caller=%, session=%, function_owner=%, security_definer=%, schema_usage=%, table_insert=%, sequence_usage=%, sequence_select=%',
+        current_user,
+        session_user,
+        pg_get_userbyid((
+            SELECT p.proowner
+              FROM pg_catalog.pg_proc AS p
+             WHERE p.oid = 'snarg_control.record_role_grant_approval(bigint,bytea,timestamp with time zone)'::regprocedure
+        )),
+        (
+            SELECT p.prosecdef
+              FROM pg_catalog.pg_proc AS p
+             WHERE p.oid = 'snarg_control.record_role_grant_approval(bigint,bytea,timestamp with time zone)'::regprocedure
+        ),
+        has_schema_privilege(
+            'snarg_identity_verifier_owner', 'snarg_control', 'USAGE'),
+        has_table_privilege(
+            'snarg_identity_verifier_owner', 'snarg_control.role_grant_approvals', 'INSERT'),
+        has_sequence_privilege(
+            'snarg_identity_verifier_owner',
+            'snarg_control.role_grant_approvals_approval_id_seq', 'USAGE'),
+        has_sequence_privilege(
+            'snarg_identity_verifier_owner',
+            'snarg_control.role_grant_approvals_approval_id_seq', 'SELECT');
+
     PERFORM snarg_control.record_role_grant_approval(
         v_request, v_digest, clock_timestamp() + interval '5 minutes');
 
