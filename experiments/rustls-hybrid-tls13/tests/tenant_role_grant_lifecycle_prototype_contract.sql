@@ -103,7 +103,7 @@ INSERT INTO snarg_control.role_classifications
 SELECT role_id, 'standard', 1,
        (SELECT principal_id FROM snarg_control.principals
          WHERE issuer = 'https://grant-contract.example' AND subject = 'requester')
-  FROM snarg_control.roles WHERE role_key = 'grant-contract.standard';
+  FROM snarg_control.roles WHERE role_key IN ('grant-contract.standard', 'grant-contract.approver');
 
 -- Only the two delegated approvers receive the approval capability.
 INSERT INTO snarg_control.membership_roles (tenant_id, membership_id, role_id, granted_by)
@@ -305,7 +305,7 @@ BEGIN
       JOIN snarg_control.principals AS p ON p.principal_id = m.principal_id
      WHERE m.tenant_id = v_tenant AND p.subject = 'target';
     SELECT role_id INTO v_standard_role FROM snarg_control.roles
-     WHERE role_key = 'grant-contract.standard';
+     WHERE role_key = 'grant-contract.approver';
 
     -- An unverified transaction cannot create a delegation.
     DELETE FROM snarg_identity.bindings
@@ -343,8 +343,8 @@ BEGIN
         RAISE EXCEPTION 'ordinary member created a role delegation';
     END IF;
 
-    -- A delegated approver with explicit delegate authority can create a
-    -- bounded standard-role delegation. The actor is derived from binding.
+    -- An approver with explicit delegate authority and an effective grant
+    -- for the exact role can delegate only that role. Actor comes from binding.
     DELETE FROM snarg_identity.bindings
      WHERE backend_pid = pg_backend_pid()
        AND transaction_id = pg_current_xact_id()::text;
