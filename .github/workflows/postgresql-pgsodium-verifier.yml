@@ -130,14 +130,14 @@ jobs:
 
       - name: Apply isolated role grant lifecycle prototype
         run: |
-          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \\
-            --dbname=snarg_pgsodium_smoke \\
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
             --file=experiments/rustls-hybrid-tls13/tests/tenant_role_grant_lifecycle_prototype.sql
 
       - name: Run adversarial role grant lifecycle contracts
         run: |
-          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \\
-            --dbname=snarg_pgsodium_smoke \\
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
             --file=experiments/rustls-hybrid-tls13/tests/tenant_role_grant_lifecycle_prototype_contract.sql
 
       - name: Configure loopback-only CI authentication and PgBouncer transaction pooling
