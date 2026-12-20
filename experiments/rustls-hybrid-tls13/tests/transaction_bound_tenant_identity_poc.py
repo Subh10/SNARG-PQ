@@ -103,10 +103,6 @@ def provision(signing_key):
                       AND r.role_key='ci.revocation.probe'"""
             )
             cur.execute(
-                """INSERT INTO snarg_control.roles(role_key,status,catalog_version)
-                   VALUES ('ci.membership.admin','active',1)"""
-            )
-            cur.execute(
                 """INSERT INTO snarg_control.role_permissions(role_id,permission_id)
                    SELECT r.role_id,p.permission_id
                      FROM snarg_control.roles r
@@ -295,7 +291,7 @@ def assert_membership_revocation_serialization(signing_key):
             fresh_cur.execute("SET LOCAL ROLE snarg_broker_runtime")
             fresh_cur.execute(
                 "SELECT snarg_control.authorize_current_operation(%s,%s)",
-                ("security.events", "read"),
+                ("tenant.memberships", "provision"),
             )
             assert fresh_cur.fetchone()[0] is False, "fresh authorization remained allowed after membership revocation"
             fresh.commit()
