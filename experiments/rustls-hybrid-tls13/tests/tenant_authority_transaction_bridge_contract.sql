@@ -76,7 +76,9 @@ SELECT m.tenant_id, m.membership_id, r.role_id, 'ci-authority-fixture'
 
 INSERT INTO snarg_control.principals (issuer, subject, principal_type, status)
 VALUES ('https://bridge-issuer.example', 'provision-target-1', 'human', 'active'),
-       ('https://bridge-issuer.example', 'provision-target-2', 'human', 'active');
+       ('https://bridge-issuer.example', 'provision-target-2', 'human', 'active'),
+       ('https://bridge-issuer.example', 'provision-target-suspended', 'human', 'active'),
+       ('https://bridge-issuer.example', 'provision-target-revoked', 'human', 'active');
 
 DO $test$
 BEGIN
@@ -284,6 +286,84 @@ BEGIN
     END IF;
 END
 $successful_provision_check$;
+
+-- A suspended membership is a live episode and cannot be bypassed by
+-- creating another active episode for the same tenant/principal.
+INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
+SELECT 'bridge-tenant-a', principal_id, 'suspended'
+  FROM snarg_control.principals
+ WHERE issuer = 'https://bridge-issuer.example'
+   AND subject = 'provision-target-suspended';
+
+SET LOCAL ROLE snarg_provisioning_runtime;
+DO $suspended_episode$
+DECLARE
+    v_denied boolean := false;
+BEGIN
+    BEGIN
+        PERFORM snarg_control.provision_tenant_membership(
+            'https://bridge-issuer.example', 'provision-target-suspended', 'suspended_episode_test'
+        );
+    EXCEPTION WHEN unique_violation THEN
+        v_denied := true;
+    END;
+    IF NOT v_denied THEN
+        RAISE EXCEPTION 'suspended membership episode did not block re-provisioning';
+    END IF;
+END
+$suspended_episode$;
+RESET ROLE;
+
+-- A revoked episode remains immutable history; a fresh episode receives a
+-- distinct membership ID and a matching audit event.
+INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
+SELECT 'bridge-tenant-a', principal_id, 'revoked'
+  FROM snarg_control.principals
+ WHERE issuer = 'https://bridge-issuer.example'
+   AND subject = 'provision-target-revoked';
+
+SET LOCAL ROLE snarg_provisioning_runtime;
+DO $revoked_episode$
+BEGIN
+    PERFORM snarg_control.provision_tenant_membership(
+        'https://bridge-issuer.example', 'provision-target-revoked', 'reprovision_after_revocation'
+    );
+END
+$revoked_episode$;
+RESET ROLE;
+
+DO $revoked_episode_check$
+DECLARE
+    v_revoked_count integer;
+    v_active_count integer;
+BEGIN
+    SELECT count(*) INTO v_revoked_count
+      FROM snarg_control.memberships AS m
+      JOIN snarg_control.principals AS p USING (principal_id)
+     WHERE m.tenant_id = 'bridge-tenant-a'
+       AND p.issuer = 'https://bridge-issuer.example'
+       AND p.subject = 'provision-target-revoked'
+       AND m.status = 'revoked';
+
+    SELECT count(*) INTO v_active_count
+      FROM snarg_control.memberships AS m
+      JOIN snarg_control.principals AS p USING (principal_id)
+     WHERE m.tenant_id = 'bridge-tenant-a'
+       AND p.issuer = 'https://bridge-issuer.example'
+       AND p.subject = 'provision-target-revoked'
+       AND m.status = 'active';
+
+    IF v_revoked_count <> 1 OR v_active_count <> 1 THEN
+        RAISE EXCEPTION 'revoked membership history was not preserved alongside one new active episode';
+    END IF;
+    IF (SELECT count(*) FROM snarg_control.authority_audit
+         WHERE tenant_id = 'bridge-tenant-a'
+           AND event_type = 'tenant.membership.provisioned'
+           AND reason_code = 'reprovision_after_revocation') <> 1 THEN
+        RAISE EXCEPTION 're-provisioning audit event missing or duplicated';
+    END IF;
+END
+$revoked_episode_check$;
 
 -- A verified human without the exact provisioning capability is denied.
 DELETE FROM snarg_control.membership_roles
