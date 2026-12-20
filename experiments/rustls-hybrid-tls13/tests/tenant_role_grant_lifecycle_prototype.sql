@@ -223,11 +223,10 @@ BEGIN
     -- Tenant membership is necessary but not sufficient: approval is a
     -- delegated administrative capability, evaluated against the live role
     -- and permission catalogue for the verified transaction identity.
-    IF NOT snarg_control.authorize_operation(
-        v_binding.issuer,
-        v_binding.subject_id,
-        v_binding.actor_type,
-        v_binding.tenant_id,
+    -- Use the transaction-bound authorization path so tenant and
+    -- catalogue epochs remain locked through the approval insert. This
+    -- serializes approval against membership/principal/permission revocation.
+    IF NOT snarg_control.authorize_current_operation(
         'tenant.role_grants',
         'approve'
     ) THEN
