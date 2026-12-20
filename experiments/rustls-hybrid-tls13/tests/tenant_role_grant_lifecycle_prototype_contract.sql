@@ -473,6 +473,15 @@ BEGIN
     IF v_epoch_after <= v_epoch_before THEN
         RAISE EXCEPTION 'grant insertion did not advance tenant authorization epoch';
     END IF;
+    IF (SELECT count(*) FROM snarg_control.authority_audit
+         WHERE tenant_id = v_tenant
+           AND event_type = 'role_grant.activated'
+           AND target_id = v_grant::text
+           AND actor_issuer = 'https://grant-contract.example'
+           AND actor_subject = 'approver-one'
+           AND correlation_id = 'grant-contract:activation-1') <> 1 THEN
+        RAISE EXCEPTION 'grant activation did not append exactly one verified-actor audit event';
+    END IF;
     IF NOT snarg_control.authorize_operation(
         'https://grant-contract.example', 'target', 'human',
         v_tenant, 'security.events', 'read'
@@ -504,6 +513,15 @@ BEGIN
      WHERE tenant_id = v_tenant;
     IF v_epoch_after <= v_epoch_before THEN
         RAISE EXCEPTION 'grant revocation did not advance tenant authorization epoch';
+    END IF;
+    IF (SELECT count(*) FROM snarg_control.authority_audit
+         WHERE tenant_id = v_tenant
+           AND event_type = 'role_grant.revoked'
+           AND target_id = v_grant::text
+           AND actor_issuer = 'https://grant-contract.example'
+           AND actor_subject = 'approver-one'
+           AND correlation_id = 'grant-contract:revocation-1') <> 1 THEN
+        RAISE EXCEPTION 'grant revocation did not append exactly one verified-actor audit event';
     END IF;
     IF snarg_control.authorize_operation(
         'https://grant-contract.example', 'target', 'human',
