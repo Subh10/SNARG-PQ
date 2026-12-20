@@ -10,7 +10,17 @@ VALUES ('https://grant-contract.example', 'requester', 'human', 'active'),
        ('https://grant-contract.example', 'approver-two', 'human', 'active'),
        ('https://grant-contract.example', 'target', 'human', 'active');
 INSERT INTO snarg_control.roles (role_key, status, catalog_version)
-VALUES ('grant-contract.reader', 'active', 1);
+VALUES ('grant-contract.reader', 'active', 1),
+       ('grant-contract.approver', 'active', 1);
+INSERT INTO snarg_control.permissions (resource_key, action_key, status, catalog_version)
+VALUES ('tenant.role_grants', 'approve', 'active', 1);
+INSERT INTO snarg_control.role_permissions (role_id, permission_id)
+SELECT r.role_id, p.permission_id
+  FROM snarg_control.roles AS r
+  CROSS JOIN snarg_control.permissions AS p
+ WHERE r.role_key = 'grant-contract.approver'
+   AND p.resource_key = 'tenant.role_grants'
+   AND p.action_key = 'approve';
 
 INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
 SELECT 'grant-contract-tenant', principal_id, 'active'
@@ -22,6 +32,16 @@ SELECT 'grant-contract-tenant', principal_id, 'active'
   FROM snarg_control.principals
  WHERE issuer = 'https://grant-contract.example'
    AND subject IN ('requester', 'approver-one', 'approver-two');
+
+-- Only the two delegated approvers receive the approval capability.
+INSERT INTO snarg_control.membership_roles (tenant_id, membership_id, role_id, granted_by)
+SELECT m.tenant_id, m.membership_id, r.role_id, 'grant-contract-fixture'
+  FROM snarg_control.memberships AS m
+  JOIN snarg_control.principals AS p ON p.principal_id = m.principal_id
+  JOIN snarg_control.roles AS r ON r.role_key = 'grant-contract.approver'
+ WHERE m.tenant_id = 'grant-contract-tenant'
+   AND p.issuer = 'https://grant-contract.example'
+   AND p.subject IN ('approver-one', 'approver-two');
 INSERT INTO snarg_control.tenants (tenant_id, display_name, status)
 VALUES ('grant-contract-other-tenant', 'Other Grant Tenant', 'active');
 
@@ -81,6 +101,25 @@ BEGIN
     END;
     IF NOT v_rejected THEN
         RAISE EXCEPTION 'self-approval was accepted';
+    END IF;
+
+    -- An active human tenant member without the delegated permission is denied.
+    DELETE FROM snarg_identity.bindings
+     WHERE backend_pid = pg_backend_pid()
+       AND transaction_id = pg_current_xact_id()::text;
+    INSERT INTO snarg_identity.bindings
+        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer)
+    VALUES (pg_backend_pid(), pg_current_xact_id()::text,
+            v_tenant, 'target', 'human', 'https://grant-contract.example');
+    v_rejected := false;
+    BEGIN
+        PERFORM snarg_control.record_role_grant_approval(
+            v_request, v_digest, clock_timestamp() + interval '5 minutes');
+    EXCEPTION WHEN insufficient_privilege THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'ordinary active tenant member approved role grant';
     END IF;
 
     DELETE FROM snarg_identity.bindings
