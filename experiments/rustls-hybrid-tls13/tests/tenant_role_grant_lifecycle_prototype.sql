@@ -363,4 +363,18 @@ GRANT SELECT (approval_id) ON snarg_control.role_grant_approvals
 GRANT USAGE, SELECT ON SEQUENCE snarg_control.role_grant_approvals_approval_id_seq
     TO snarg_identity_verifier_owner;
 
+
+-- Runtime roles must never mutate role-grant lifecycle tables directly.
+-- Mutation APIs will be introduced only after verified-actor, atomic grant
+-- and revocation functions are implemented and covered by adversarial tests.
+-- Keep the verifier owner limited to approval insertion; it cannot create
+-- grant episodes or revocations. PUBLIC and all application runtimes receive
+-- no direct table or sequence access.
+REVOKE ALL ON ALL TABLES IN SCHEMA snarg_control
+    FROM PUBLIC, snarg_broker_runtime, snarg_provisioning_runtime,
+         snarg_runtime_a, snarg_runtime_b;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA snarg_control
+    FROM PUBLIC, snarg_broker_runtime, snarg_provisioning_runtime,
+         snarg_runtime_a, snarg_runtime_b;
+
 COMMIT;
