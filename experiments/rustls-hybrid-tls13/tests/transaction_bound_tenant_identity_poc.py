@@ -48,7 +48,8 @@ def provision(signing_key):
                           ('ci-broker','ci-denied-target-tenant-a','human','active'),
                           ('ci-broker','ci-race-target-tenant-a','human','active'),
                           ('ci-broker','ci-pool-target-tenant-a','human','active'),
-                          ('ci-broker','ci-concurrent-target-tenant-a','human','active')"""
+                          ('ci-broker','ci-concurrent-target-tenant-a','human','active'),
+                          ('ci-broker','ci-revocation-target-tenant-a','human','active')"""
             )
             cur.execute(
                 """INSERT INTO snarg_control.memberships(tenant_id,principal_id,status)
@@ -70,6 +71,36 @@ def provision(signing_key):
                    SELECT 'tenant-b',principal_id,'active'
                      FROM snarg_control.principals
                     WHERE issuer='ci-broker' AND subject='ci-pool-target-tenant-a'"""
+            )
+            cur.execute(
+                """INSERT INTO snarg_control.memberships(tenant_id,principal_id,status)
+                   SELECT 'tenant-a',principal_id,'active'
+                     FROM snarg_control.principals
+                    WHERE issuer='ci-broker' AND subject='ci-revocation-target-tenant-a'"""
+            )
+            cur.execute(
+                """INSERT INTO snarg_control.roles(role_key,status,catalog_version)
+                   VALUES ('ci.membership.admin','active',1),
+                          ('ci.revocation.probe','active',1)"""
+            )
+            cur.execute(
+                """INSERT INTO snarg_control.role_permissions(role_id,permission_id)
+                   SELECT r.role_id,p.permission_id
+                     FROM snarg_control.roles r
+                     CROSS JOIN snarg_control.permissions p
+                    WHERE r.role_key='ci.revocation.probe'
+                      AND p.resource_key='security.events'
+                      AND p.action_key='read'"""
+            )
+            cur.execute(
+                """INSERT INTO snarg_control.membership_roles(tenant_id,membership_id,role_id,granted_by)
+                   SELECT m.tenant_id,m.membership_id,r.role_id,'ci-fixture'
+                     FROM snarg_control.memberships m
+                     JOIN snarg_control.principals p ON p.principal_id=m.principal_id
+                     CROSS JOIN snarg_control.roles r
+                    WHERE m.tenant_id='tenant-a'
+                      AND p.issuer='ci-broker' AND p.subject='ci-revocation-target-tenant-a'
+                      AND r.role_key='ci.revocation.probe'"""
             )
             cur.execute(
                 """INSERT INTO snarg_control.roles(role_key,status,catalog_version)
@@ -202,6 +233,88 @@ def assert_provisioning_denied(signing_key):
         conn.rollback()
     conn.close()
 
+
+
+def assert_membership_revocation_serialization(signing_key):
+    """An in-flight allow decision must serialize before membership revocation; fresh checks then deny."""
+    holder = connect("snarg_runtime_a")
+    holder.autocommit = False
+    try:
+        holder_cur, _, _ = establish(
+            holder, signing_key, "tenant-a",
+            subject_id="ci-revocation-target-tenant-a",
+        )
+        holder_cur.execute("SET LOCAL ROLE snarg_broker_runtime")
+        holder_cur.execute(
+            "SELECT snarg_control.authorize_current_operation(%s,%s)",
+            ("security.events", "read"),
+        )
+        assert holder_cur.fetchone()[0] is True, "active membership should authorize before revocation"
+        holder_cur.execute("RESET ROLE")
+
+        revoker = psycopg2.connect(**ADMIN)
+        revoker.autocommit = False
+        revoker_cur = revoker.cursor()
+        try:
+            revoker_cur.execute("SET LOCAL lock_timeout = '250ms'")
+            try:
+                revoker_cur.execute(
+                    """UPDATE snarg_control.memberships AS m
+                          SET status = 'revoked'
+                         FROM snarg_control.principals AS p
+                        WHERE p.principal_id = m.principal_id
+                          AND m.tenant_id = 'tenant-a'
+                          AND p.issuer = 'ci-broker'
+                          AND p.subject = 'ci-revocation-target-tenant-a'"""
+                )
+                raise AssertionError("membership revocation bypassed the in-flight authorization lock")
+            except psycopg2.errors.LockNotAvailable:
+                revoker.rollback()
+
+            holder.commit()
+            revoker_cur.execute(
+                """UPDATE snarg_control.memberships AS m
+                      SET status = 'revoked'
+                     FROM snarg_control.principals AS p
+                    WHERE p.principal_id = m.principal_id
+                      AND m.tenant_id = 'tenant-a'
+                      AND p.issuer = 'ci-broker'
+                      AND p.subject = 'ci-revocation-target-tenant-a'"""
+            )
+            assert revoker_cur.rowcount == 1, "membership revocation did not apply after authorization committed"
+            revoker.commit()
+        finally:
+            revoker.close()
+
+        fresh = connect("snarg_runtime_a")
+        try:
+            fresh_cur, _, _ = establish(
+                fresh, signing_key, "tenant-a",
+                subject_id="ci-revocation-target-tenant-a",
+            )
+            fresh_cur.execute("SET LOCAL ROLE snarg_broker_runtime")
+            fresh_cur.execute(
+                "SELECT snarg_control.authorize_current_operation(%s,%s)",
+                ("security.events", "read"),
+            )
+            assert fresh_cur.fetchone()[0] is False, "fresh authorization remained allowed after membership revocation"
+            fresh.commit()
+        finally:
+            fresh.close()
+
+        with psycopg2.connect(**ADMIN) as verify_conn:
+            with verify_conn.cursor() as verify_cur:
+                verify_cur.execute(
+                    """SELECT status FROM snarg_control.memberships AS m
+                         JOIN snarg_control.principals AS p USING (principal_id)
+                        WHERE m.tenant_id='tenant-a'
+                          AND p.issuer='ci-broker'
+                          AND p.subject='ci-revocation-target-tenant-a'"""
+                )
+                assert verify_cur.fetchone()[0] == "revoked", "revoked membership state was not persisted"
+    finally:
+        holder.rollback()
+        holder.close()
 
 
 def assert_provisioning_revocation_serialization(signing_key):
@@ -676,7 +789,11 @@ def main():
     pooled.commit()
     pooled.close()
 
-    # Competing provisioners must serialize before the destructive revocation test.
+    # Concurrent authorization and membership revocation must serialize; a fresh
+    # transaction must deny once the membership's revoked state commits.
+    assert_membership_revocation_serialization(signing_key)
+
+    # Competing provisioners must serialize before the destructive permission test.
     assert_concurrent_duplicate_provisioning(signing_key)
 
     # Run the destructive permission-revocation regression last: it intentionally
