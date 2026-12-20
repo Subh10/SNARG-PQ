@@ -220,6 +220,21 @@ BEGIN
             USING ERRCODE = '42501';
     END IF;
 
+    -- Tenant membership is necessary but not sufficient: approval is a
+    -- delegated administrative capability, evaluated against the live role
+    -- and permission catalogue for the verified transaction identity.
+    IF NOT snarg_control.authorize_operation(
+        v_binding.issuer,
+        v_binding.subject_id,
+        v_binding.actor_type,
+        v_binding.tenant_id,
+        'tenant.role_grants',
+        'approve'
+    ) THEN
+        RAISE EXCEPTION 'verified approver lacks tenant role-grant approval authority'
+            USING ERRCODE = '42501';
+    END IF;
+
     IF p_approval_expires_at IS NULL
        OR p_approval_expires_at <= clock_timestamp()
        OR p_approval_expires_at > clock_timestamp() + interval '1 hour' THEN
