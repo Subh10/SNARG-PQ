@@ -68,14 +68,16 @@ VALUES ('grant-contract.reader', 'active', 1),
        ('grant-contract.approver', 'active', 1),
        ('grant-contract.admin', 'active', 1);
 INSERT INTO snarg_control.permissions (resource_key, action_key, status, catalog_version)
-VALUES ('tenant.role_grants', 'approve', 'active', 1);
+VALUES ('tenant.role_grants', 'approve', 'active', 1),
+       ('security.events', 'read', 'active', 1);
 INSERT INTO snarg_control.role_permissions (role_id, permission_id)
 SELECT r.role_id, p.permission_id
   FROM snarg_control.roles AS r
   CROSS JOIN snarg_control.permissions AS p
- WHERE r.role_key = 'grant-contract.approver'
-   AND p.resource_key = 'tenant.role_grants'
-   AND p.action_key = 'approve';
+ WHERE (r.role_key = 'grant-contract.approver'
+        AND p.resource_key = 'tenant.role_grants' AND p.action_key = 'approve')
+    OR (r.role_key = 'grant-contract.reader'
+        AND p.resource_key = 'security.events' AND p.action_key = 'read');
 
 INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
 SELECT 'grant-contract-tenant', principal_id, 'active'
@@ -97,6 +99,48 @@ SELECT m.tenant_id, m.membership_id, r.role_id, 'grant-contract-fixture'
  WHERE m.tenant_id = 'grant-contract-tenant'
    AND p.issuer = 'https://grant-contract.example'
    AND p.subject IN ('approver-one', 'approver-two');
+
+-- Bootstrap the two approvers with fixture-only, pre-approved effective
+-- grant episodes. This avoids a circular dependency in the test fixture:
+-- the approval API itself must already be authorized by effective grants.
+INSERT INTO snarg_control.role_grant_requests
+    (tenant_id, membership_id, role_id, requester_principal_id,
+     request_digest, not_before, expires_at, reason_code)
+SELECT m.tenant_id, m.membership_id, r.role_id, requester.principal_id,
+       CASE p.subject
+         WHEN 'approver-one' THEN decode(repeat('31', 32), 'hex')
+         ELSE decode(repeat('32', 32), 'hex')
+       END,
+       clock_timestamp() - interval '1 minute',
+       clock_timestamp() + interval '1 day',
+       'bootstrap_fixture'
+  FROM snarg_control.memberships AS m
+  JOIN snarg_control.principals AS p ON p.principal_id = m.principal_id
+  JOIN snarg_control.roles AS r ON r.role_key = 'grant-contract.approver'
+  JOIN snarg_control.principals AS requester
+    ON requester.issuer = 'https://grant-contract.example'
+   AND requester.subject = 'requester'
+ WHERE m.tenant_id = 'grant-contract-tenant'
+   AND p.issuer = 'https://grant-contract.example'
+   AND p.subject IN ('approver-one', 'approver-two');
+
+INSERT INTO snarg_control.role_grant_approvals
+    (request_id, request_digest, approver_principal_id, approval_expires_at)
+SELECT q.request_id, q.request_digest, approver.principal_id,
+       clock_timestamp() + interval '30 minutes'
+  FROM snarg_control.role_grant_requests AS q
+  CROSS JOIN snarg_control.principals AS approver
+ WHERE q.reason_code = 'bootstrap_fixture'
+   AND approver.issuer = 'https://grant-contract.example'
+   AND approver.subject IN ('approver-one', 'approver-two');
+
+INSERT INTO snarg_control.role_grant_episodes
+    (request_id, tenant_id, membership_id, role_id, not_before, expires_at, request_digest)
+SELECT q.request_id, q.tenant_id, q.membership_id, q.role_id,
+       q.not_before, q.expires_at, q.request_digest
+  FROM snarg_control.role_grant_requests AS q
+ WHERE q.reason_code = 'bootstrap_fixture';
+
 -- Each approver receives delegation only for the exact reader role in this tenant.
 INSERT INTO snarg_control.tenant_role_delegations
     (tenant_id, grantor_membership_id, role_id, delegated_by_principal_id, policy_version)
@@ -141,6 +185,8 @@ DECLARE
     v_approver_one bigint;
     v_approver_two bigint;
     v_grant bigint;
+    v_epoch_before bigint;
+    v_epoch_after bigint;
     v_rejected boolean;
 BEGIN
     SELECT request_id, tenant_id, membership_id, role_id, request_digest,
@@ -302,10 +348,34 @@ BEGIN
         RAISE EXCEPTION 'broker runtime cannot call verified approval API';
     END IF;
 
+    IF snarg_control.authorize_operation(
+        'https://grant-contract.example', 'target', 'human',
+        v_tenant, 'security.events', 'read'
+    ) THEN
+        RAISE EXCEPTION 'target was authorized before an effective grant existed';
+    END IF;
+
+    SELECT authorization_epoch INTO v_epoch_before
+      FROM snarg_control.tenant_authority_state
+     WHERE tenant_id = v_tenant;
+
     INSERT INTO snarg_control.role_grant_episodes
         (request_id, tenant_id, membership_id, role_id, not_before, expires_at, request_digest)
     VALUES (v_request, v_tenant, v_membership, v_role, v_not_before, v_expires_at, v_digest)
     RETURNING grant_episode_id INTO v_grant;
+
+    SELECT authorization_epoch INTO v_epoch_after
+      FROM snarg_control.tenant_authority_state
+     WHERE tenant_id = v_tenant;
+    IF v_epoch_after <= v_epoch_before THEN
+        RAISE EXCEPTION 'grant insertion did not advance tenant authorization epoch';
+    END IF;
+    IF NOT snarg_control.authorize_operation(
+        'https://grant-contract.example', 'target', 'human',
+        v_tenant, 'security.events', 'read'
+    ) THEN
+        RAISE EXCEPTION 'active unexpired grant episode did not authorize operation';
+    END IF;
 
     v_rejected := false;
     BEGIN
@@ -319,9 +389,26 @@ BEGIN
         RAISE EXCEPTION 'grant expiry was mutable in place';
     END IF;
 
+    SELECT authorization_epoch INTO v_epoch_before
+      FROM snarg_control.tenant_authority_state
+     WHERE tenant_id = v_tenant;
+
     INSERT INTO snarg_control.role_grant_revocations
         (grant_episode_id, revoker_principal_id, reason_code, correlation_id)
     VALUES (v_grant, v_approver_one, 'emergency_revoke_test', 'grant-contract:revocation-1');
+
+    SELECT authorization_epoch INTO v_epoch_after
+      FROM snarg_control.tenant_authority_state
+     WHERE tenant_id = v_tenant;
+    IF v_epoch_after <= v_epoch_before THEN
+        RAISE EXCEPTION 'grant revocation did not advance tenant authorization epoch';
+    END IF;
+    IF snarg_control.authorize_operation(
+        'https://grant-contract.example', 'target', 'human',
+        v_tenant, 'security.events', 'read'
+    ) THEN
+        RAISE EXCEPTION 'revoked grant episode continued to authorize operation';
+    END IF;
 
     v_rejected := false;
     BEGIN
