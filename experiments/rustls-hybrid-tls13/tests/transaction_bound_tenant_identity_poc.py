@@ -574,6 +574,12 @@ def main():
     # After COMMIT, the logical client may receive any backend. Its next
     # transaction must have no inherited tenant binding until a fresh proof.
     pooled_cur = pooled.cursor()
+    pooled_cur.execute("SELECT pg_backend_pid()")
+    reused_pid = pooled_cur.fetchone()[0]
+    assert reused_pid == pinned_pid, (
+        "single-backend PgBouncer pool did not reuse the backend across transactions: "
+        f"initial={pinned_pid}, next_transaction={reused_pid}"
+    )
     pooled_cur.execute("SELECT count(*) FROM snarg_identity.tenant_records")
     assert pooled_cur.fetchone()[0] == 0, "tenant identity leaked across pooled transactions"
     pooled.rollback()
