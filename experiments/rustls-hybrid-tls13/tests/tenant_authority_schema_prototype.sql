@@ -190,6 +190,21 @@ BEGIN
              SELECT m.tenant_id FROM snarg_control.memberships AS m
               WHERE m.principal_id = v_principal_id
          );
+    ELSIF TG_TABLE_NAME = 'membership_roles' THEN
+        -- An assignment can be moved between tenant-scoped memberships by an
+        -- UPDATE. Invalidate both sides of that move, not only NEW.tenant_id.
+        IF TG_OP = 'UPDATE' AND OLD.tenant_id IS DISTINCT FROM NEW.tenant_id THEN
+            UPDATE snarg_control.tenant_authority_state
+               SET authorization_epoch = authorization_epoch + 1,
+                   updated_at = clock_timestamp()
+             WHERE tenant_id IN (OLD.tenant_id, NEW.tenant_id);
+        ELSE
+            v_tenant_id := COALESCE(NEW.tenant_id, OLD.tenant_id);
+            UPDATE snarg_control.tenant_authority_state
+               SET authorization_epoch = authorization_epoch + 1,
+                   updated_at = clock_timestamp()
+             WHERE tenant_id = v_tenant_id;
+        END IF;
     ELSE
         v_tenant_id := COALESCE(NEW.tenant_id, OLD.tenant_id);
         UPDATE snarg_control.tenant_authority_state
