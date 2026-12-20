@@ -45,6 +45,7 @@ def provision(signing_key):
                    VALUES ('ci-broker','ci-user-tenant-a','human','active'),
                           ('ci-broker','ci-target-tenant-a','human','active'),
                           ('ci-broker','ci-unprivileged-tenant-a','human','active'),
+                          ('ci-broker','ci-denied-target-tenant-a','human','active'),
                           ('ci-broker','ci-race-target-tenant-a','human','active'),
                           ('ci-broker','ci-pool-target-tenant-a','human','active')"""
             )
@@ -191,7 +192,7 @@ def assert_provisioning_denied(signing_key):
     try:
         cur.execute(
             "SELECT snarg_control.provision_tenant_membership(%s,%s,%s)",
-            ("ci-broker", "ci-target-tenant-a", "unauthorized_test"),
+            ("ci-broker", "ci-denied-target-tenant-a", "unauthorized_test"),
         )
         raise AssertionError("verified actor without provisioning permission was accepted")
     except psycopg2.errors.InsufficientPrivilege:
