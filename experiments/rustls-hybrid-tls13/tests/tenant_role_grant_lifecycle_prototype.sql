@@ -521,6 +521,11 @@ GRANT USAGE, SELECT ON SEQUENCE
     TO snarg_role_grant_mutator_owner;
 GRANT EXECUTE ON FUNCTION snarg_control.authorize_current_operation(text, text)
     TO snarg_role_grant_mutator_owner;
+GRANT EXECUTE ON FUNCTION snarg_control.authorize_operation(text, text, text, text, text, text)
+    TO snarg_role_grant_mutator_owner;
+GRANT SELECT ON snarg_control.tenant_authority_state TO snarg_role_grant_mutator_owner;
+GRANT UPDATE (authorization_epoch) ON snarg_control.tenant_authority_state
+    TO snarg_role_grant_mutator_owner;
 
 CREATE FUNCTION snarg_control.activate_role_grant(
     p_request_id bigint,
@@ -596,9 +601,22 @@ BEGIN
             USING ERRCODE = '42501';
     END IF;
 
-    -- Stable lock order: request, approval/principal/membership rows ordered
-    -- by approver, then exact delegation rows. Delegation revocation APIs must
-    -- lock the delegation row FOR UPDATE before appending a revocation.
+    -- Serialize the live approver-capability checks with grant/revocation
+    -- epoch changes. Grant lifecycle triggers update this row in the same
+    -- transaction, so an approval capability cannot be revoked between the
+    -- revalidation below and grant activation.
+    PERFORM 1
+      FROM snarg_control.tenant_authority_state
+     WHERE tenant_id = v_request.tenant_id
+     FOR SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'tenant authority state is missing'
+            USING ERRCODE = '23503';
+    END IF;
+
+    -- Stable lock order: request, tenant authority epoch, approval/principal/
+    -- membership rows ordered by approver, then exact delegation rows.
+    -- Delegation revocation APIs must lock the delegation row FOR UPDATE.
     FOR v_approval IN
         SELECT a.approval_id, a.approver_principal_id,
                a.approved_at, a.approval_expires_at,
@@ -622,6 +640,20 @@ BEGIN
          ORDER BY a.approver_principal_id
          FOR SHARE OF a, p, m
     LOOP
+        -- Approval is not a permanent authorization snapshot: the approver
+        -- must still hold the live effective approval capability at activation.
+        IF NOT snarg_control.authorize_operation(
+            v_approval.issuer,
+            v_approval.subject,
+            'human',
+            v_request.tenant_id,
+            'tenant.role_grants',
+            'approve'
+        ) THEN
+            RAISE EXCEPTION 'recorded approver no longer has live approval authority'
+                USING ERRCODE = '42501';
+        END IF;
+
         SELECT d.delegation_id INTO v_delegation_id
           FROM snarg_control.tenant_role_delegations AS d
           LEFT JOIN snarg_control.tenant_role_delegation_revocations AS x
