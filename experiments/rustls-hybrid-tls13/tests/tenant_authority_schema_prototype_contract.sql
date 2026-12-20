@@ -408,4 +408,58 @@ BEGIN
 END
 $audit$;
 
+
+-- A revoked membership is retained as an immutable episode, while a fresh
+-- episode may be created for the same tenant/principal pair. A suspended
+-- episode remains live and must continue to block a second episode.
+DO $membership_episode_contract$
+DECLARE
+    v_principal_id bigint;
+    v_revoked_count integer;
+    v_active_count integer;
+    v_rejected boolean := false;
+BEGIN
+    SELECT principal_id INTO v_principal_id
+      FROM snarg_control.principals
+     WHERE issuer = 'https://issuer.example'
+       AND subject = 'user-membership-revoked';
+
+    INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
+    VALUES ('tenant-alpha', v_principal_id, 'active');
+
+    SELECT count(*) INTO v_revoked_count
+      FROM snarg_control.memberships
+     WHERE tenant_id = 'tenant-alpha'
+       AND principal_id = v_principal_id
+       AND status = 'revoked';
+    SELECT count(*) INTO v_active_count
+      FROM snarg_control.memberships
+     WHERE tenant_id = 'tenant-alpha'
+       AND principal_id = v_principal_id
+       AND status = 'active';
+
+    IF v_revoked_count <> 1 OR v_active_count <> 1 THEN
+        RAISE EXCEPTION
+            're-provisioning must preserve one revoked episode and create one active episode';
+    END IF;
+
+    SELECT principal_id INTO v_principal_id
+      FROM snarg_control.principals
+     WHERE issuer = 'https://issuer.example'
+       AND subject = 'user-membership-suspended';
+
+    BEGIN
+        INSERT INTO snarg_control.memberships (tenant_id, principal_id, status)
+        VALUES ('tenant-alpha', v_principal_id, 'active');
+    EXCEPTION WHEN unique_violation THEN
+        v_rejected := true;
+    END;
+
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION
+            'a suspended membership must block a second live membership episode';
+    END IF;
+END
+$membership_episode_contract$;
+
 ROLLBACK;
