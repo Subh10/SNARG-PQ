@@ -673,6 +673,251 @@ def assert_signed_rejected(signing_key, tenant, **claim_overrides):
     assert accepted is False, f"invalid signed claims were accepted: {claim_overrides}"
 
 
+
+def assert_concurrent_role_grant_lifecycle(signing_key):
+    """Race two independently verified sessions through activation and revocation APIs."""
+    # Disposable CI-only fixture: two operator principals receive effective
+    # immutable grants; both are delegated the exact target role.
+    with psycopg2.connect(**ADMIN) as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO snarg_control.principals(issuer,subject,principal_type,status)
+                VALUES ('ci-broker','ci-grant-operator-one','human','active'),
+                       ('ci-broker','ci-grant-operator-two','human','active'),
+                       ('ci-broker','ci-grant-race-target','human','active')
+            """)
+            cur.execute("""
+                INSERT INTO snarg_control.memberships(tenant_id,principal_id,status)
+                SELECT 'tenant-a',principal_id,'active'
+                  FROM snarg_control.principals
+                 WHERE issuer='ci-broker'
+                   AND subject IN ('ci-grant-operator-one','ci-grant-operator-two',
+                                   'ci-grant-race-target')
+            """)
+            cur.execute("""
+                INSERT INTO snarg_control.roles(role_key,status,catalog_version)
+                VALUES ('ci.role-grant-operator','active',1),
+                       ('ci.concurrent.reader','active',1)
+            """)
+            cur.execute("""
+                INSERT INTO snarg_control.permissions(resource_key,action_key,status,catalog_version)
+                VALUES ('tenant.role_grants','approve','active',1),
+                       ('tenant.role_grants','activate','active',1),
+                       ('tenant.role_grants','revoke','active',1),
+                       ('security.concurrent','read','active',1)
+                ON CONFLICT (resource_key,action_key) DO NOTHING
+            """)
+            cur.execute("""
+                INSERT INTO snarg_control.role_permissions(role_id,permission_id)
+                SELECT r.role_id,p.permission_id
+                  FROM snarg_control.roles r
+                  CROSS JOIN snarg_control.permissions p
+                 WHERE (r.role_key='ci.role-grant-operator'
+                        AND p.resource_key='tenant.role_grants'
+                        AND p.action_key IN ('approve','activate','revoke'))
+                    OR (r.role_key='ci.concurrent.reader'
+                        AND p.resource_key='security.concurrent'
+                        AND p.action_key='read')
+                ON CONFLICT DO NOTHING
+            """)
+            # Fixture-only bootstrap: seed the operators' effective grants.
+            cur.execute("""
+                INSERT INTO snarg_control.role_grant_requests
+                    (tenant_id,membership_id,role_id,requester_principal_id,
+                     request_digest,not_before,expires_at,reason_code)
+                SELECT m.tenant_id,m.membership_id,r.role_id,requester.principal_id,
+                       CASE p.subject WHEN 'ci-grant-operator-one'
+                            THEN decode(repeat('c1',32),'hex')
+                            ELSE decode(repeat('c2',32),'hex') END,
+                       clock_timestamp()-interval '1 minute',
+                       clock_timestamp()+interval '1 day','ci_grant_race_bootstrap'
+                  FROM snarg_control.memberships m
+                  JOIN snarg_control.principals p ON p.principal_id=m.principal_id
+                  JOIN snarg_control.roles r ON r.role_key='ci.role-grant-operator'
+                  JOIN snarg_control.principals requester
+                    ON requester.issuer='ci-broker'
+                   AND requester.subject='ci-user-tenant-a'
+                 WHERE m.tenant_id='tenant-a'
+                   AND p.issuer='ci-broker'
+                   AND p.subject IN ('ci-grant-operator-one','ci-grant-operator-two')
+            """)
+            cur.execute("""
+                INSERT INTO snarg_control.role_grant_approvals
+                    (request_id,request_digest,approver_principal_id,approval_expires_at)
+                SELECT q.request_id,q.request_digest,a.principal_id,
+                       clock_timestamp()+interval '1 hour'
+                  FROM snarg_control.role_grant_requests q
+                  CROSS JOIN snarg_control.principals a
+                 WHERE q.reason_code='ci_grant_race_bootstrap'
+                   AND a.issuer='ci-broker'
+                   AND a.subject IN ('ci-approver-one','ci-approver-two')
+            """)
+            cur.execute("""
+                INSERT INTO snarg_control.role_grant_episodes
+                    (request_id,tenant_id,membership_id,role_id,not_before,expires_at,request_digest)
+                SELECT request_id,tenant_id,membership_id,role_id,not_before,expires_at,request_digest
+                  FROM snarg_control.role_grant_requests
+                 WHERE reason_code='ci_grant_race_bootstrap'
+            """)
+            # Two exact, live delegations authorize the target role.
+            cur.execute("""
+                INSERT INTO snarg_control.tenant_role_delegations
+                    (tenant_id,grantor_membership_id,role_id,delegated_by_principal_id,policy_version)
+                SELECT m.tenant_id,m.membership_id,r.role_id,requester.principal_id,1
+                  FROM snarg_control.memberships m
+                  JOIN snarg_control.principals p ON p.principal_id=m.principal_id
+                  JOIN snarg_control.roles r ON r.role_key='ci.concurrent.reader'
+                  JOIN snarg_control.principals requester
+                    ON requester.issuer='ci-broker'
+                   AND requester.subject='ci-user-tenant-a'
+                 WHERE m.tenant_id='tenant-a'
+                   AND p.issuer='ci-broker'
+                   AND p.subject IN ('ci-grant-operator-one','ci-grant-operator-two')
+            """)
+            cur.execute("""
+                INSERT INTO snarg_control.role_grant_requests
+                    (tenant_id,membership_id,role_id,requester_principal_id,
+                     request_digest,not_before,expires_at,reason_code)
+                SELECT m.tenant_id,m.membership_id,r.role_id,requester.principal_id,
+                       decode(repeat('d1',32),'hex'),clock_timestamp(),
+                       clock_timestamp()+interval '1 day','ci_concurrent_activation'
+                  FROM snarg_control.memberships m
+                  JOIN snarg_control.principals target ON target.principal_id=m.principal_id
+                  JOIN snarg_control.roles r ON r.role_key='ci.concurrent.reader'
+                  JOIN snarg_control.principals requester
+                    ON requester.issuer='ci-broker'
+                   AND requester.subject='ci-user-tenant-a'
+                 WHERE m.tenant_id='tenant-a'
+                   AND target.issuer='ci-broker'
+                   AND target.subject='ci-grant-race-target'
+                RETURNING request_id
+            """)
+            request_id = cur.fetchone()[0]
+            cur.execute("""
+                INSERT INTO snarg_control.role_grant_approvals
+                    (request_id,request_digest,approver_principal_id,approval_expires_at)
+                SELECT %s,decode(repeat('d1',32),'hex'),p.principal_id,
+                       clock_timestamp()+interval '1 hour'
+                  FROM snarg_control.principals p
+                 WHERE p.issuer='ci-broker'
+                   AND p.subject IN ('ci-grant-operator-one','ci-grant-operator-two')
+            """, (request_id,))
+            cur.execute("""
+                SELECT authorization_epoch FROM snarg_control.tenant_authority_state
+                 WHERE tenant_id='tenant-a'
+            """)
+            epoch_before_activation = cur.fetchone()[0]
+
+    def race_api(subjects, statement, args, label):
+        barrier = __import__("threading").Barrier(2)
+        outcomes = []
+        outcome_lock = __import__("threading").Lock()
+
+        def worker(subject, suffix):
+            conn = connect("snarg_runtime_a")
+            try:
+                cur, _, _ = establish(conn, signing_key, "tenant-a", subject_id=subject)
+                cur.execute("SET LOCAL lock_timeout = '5s'")
+                cur.execute("SET LOCAL statement_timeout = '10s'")
+                cur.execute("SET LOCAL ROLE snarg_broker_runtime")
+                barrier.wait(timeout=10)
+                cur.execute(statement, args(suffix))
+                value = cur.fetchone()[0]
+                conn.commit()
+                result = ("success", value, suffix)
+            except psycopg2.errors.UniqueViolation as exc:
+                conn.rollback()
+                result = ("duplicate", exc.pgcode, suffix)
+            except Exception as exc:
+                conn.rollback()
+                result = ("error", repr(exc), suffix)
+            finally:
+                conn.close()
+            with outcome_lock:
+                outcomes.append(result)
+
+        import threading
+        threads = [
+            threading.Thread(target=worker, args=(subjects[0], "one")),
+            threading.Thread(target=worker, args=(subjects[1], "two")),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=20)
+        assert all(not thread.is_alive() for thread in threads), f"{label} race timed out"
+        successes = [item for item in outcomes if item[0] == "success"]
+        duplicates = [item for item in outcomes if item[0] == "duplicate"]
+        assert len(successes) == 1 and len(duplicates) == 1 and len(outcomes) == 2, (
+            f"{label} race must have one committed winner and one unique-conflict loser: {outcomes!r}"
+        )
+        return successes[0]
+
+    activation_winner = race_api(
+        ("ci-grant-operator-one", "ci-grant-operator-two"),
+        "SELECT snarg_control.activate_role_grant(%s,%s,%s)",
+        lambda suffix: (request_id, bytes.fromhex("d1" * 32),
+                        "ci-race-activate-" + suffix),
+        "activation",
+    )
+    grant_episode_id = activation_winner[1]
+
+    with psycopg2.connect(**ADMIN) as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT count(*) FROM snarg_control.role_grant_episodes
+                 WHERE request_id=%s
+            """, (request_id,))
+            assert cur.fetchone()[0] == 1, "activation race created more than one grant episode"
+            cur.execute("""
+                SELECT count(*) FROM snarg_control.authority_audit
+                 WHERE event_type='role_grant.activated'
+                   AND target_id=%s
+                   AND correlation_id IN ('ci-race-activate-one','ci-race-activate-two')
+            """, (str(grant_episode_id),))
+            assert cur.fetchone()[0] == 1, "activation race did not create exactly one audit event"
+            cur.execute("""
+                SELECT authorization_epoch FROM snarg_control.tenant_authority_state
+                 WHERE tenant_id='tenant-a'
+            """)
+            epoch_after_activation = cur.fetchone()[0]
+            assert epoch_after_activation == epoch_before_activation + 1, (
+                "activation race must increment the tenant epoch exactly once"
+            )
+
+    revocation_winner = race_api(
+        ("ci-grant-operator-one", "ci-grant-operator-two"),
+        "SELECT snarg_control.revoke_role_grant(%s,%s,%s)",
+        lambda suffix: (grant_episode_id, "ci_concurrent_race",
+                        "ci-race-revoke-" + suffix),
+        "revocation",
+    )
+
+    with psycopg2.connect(**ADMIN) as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT count(*) FROM snarg_control.role_grant_revocations
+                 WHERE grant_episode_id=%s
+            """, (grant_episode_id,))
+            assert cur.fetchone()[0] == 1, "revocation race created more than one revocation"
+            cur.execute("""
+                SELECT count(*) FROM snarg_control.authority_audit
+                 WHERE event_type='role_grant.revoked'
+                   AND target_id=%s
+                   AND correlation_id IN ('ci-race-revoke-one','ci-race-revoke-two')
+            """, (str(grant_episode_id),))
+            assert cur.fetchone()[0] == 1, "revocation race did not create exactly one audit event"
+            cur.execute("""
+                SELECT authorization_epoch FROM snarg_control.tenant_authority_state
+                 WHERE tenant_id='tenant-a'
+            """)
+            epoch_after_revocation = cur.fetchone()[0]
+            assert epoch_after_revocation == epoch_after_activation + 1, (
+                "revocation race must increment the tenant epoch exactly once"
+            )
+
+    print("PASS: two-session competing grant activation and revocation; one winner, one unique-conflict loser, one audit event and one epoch increment per race")
+
 def main():
     signing_key = SigningKey.generate()
     provision(signing_key)
@@ -970,6 +1215,9 @@ def main():
     # transaction must deny once the membership's revoked state commits.
     assert_principal_revocation_serialization(signing_key)
     assert_membership_revocation_serialization(signing_key)
+
+    # Race two independent verified sessions through atomic grant lifecycle APIs.
+    assert_concurrent_role_grant_lifecycle(signing_key)
 
     # Competing provisioners must serialize before the destructive permission test.
     assert_concurrent_duplicate_provisioning(signing_key)
