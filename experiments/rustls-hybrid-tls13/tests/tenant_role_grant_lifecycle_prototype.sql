@@ -874,6 +874,7 @@ AS $create_delegation$
 DECLARE
     v_binding snarg_identity.bindings%ROWTYPE;
     v_actor_id bigint;
+    v_actor_membership_id bigint;
     v_policy_version bigint;
     v_delegation_id bigint;
     v_effective_from timestamptz := COALESCE(p_valid_from, clock_timestamp());
@@ -909,13 +910,13 @@ BEGIN
         RAISE EXCEPTION 'tenant authority state is missing' USING ERRCODE = '23503';
     END IF;
 
-    IF NOT EXISTS (
-        SELECT 1 FROM snarg_control.memberships AS m
-         WHERE m.tenant_id = v_binding.tenant_id
-           AND m.principal_id = v_actor_id AND m.status = 'active'
-           AND m.not_before <= clock_timestamp()
-           AND (m.expires_at IS NULL OR m.expires_at > clock_timestamp())
-    ) THEN
+    SELECT m.membership_id INTO v_actor_membership_id
+      FROM snarg_control.memberships AS m
+     WHERE m.tenant_id = v_binding.tenant_id
+       AND m.principal_id = v_actor_id AND m.status = 'active'
+       AND m.not_before <= clock_timestamp()
+       AND (m.expires_at IS NULL OR m.expires_at > clock_timestamp());
+    IF NOT FOUND THEN
         RAISE EXCEPTION 'delegator must be an active tenant member'
             USING ERRCODE = '42501';
     END IF;
@@ -947,6 +948,25 @@ BEGIN
        AND r.status = 'active';
     IF NOT FOUND THEN
         RAISE EXCEPTION 'only explicitly classified standard roles may be delegated'
+            USING ERRCODE = '42501';
+    END IF;
+
+    -- Delegation is a narrowing operation: the delegator must already hold
+    -- the exact effective role being delegated, in addition to the explicit
+    -- delegate capability. This prevents privilege amplification.
+    IF NOT EXISTS (
+        SELECT 1 FROM snarg_control.role_grant_episodes AS ge
+         WHERE ge.tenant_id = v_binding.tenant_id
+           AND ge.membership_id = v_actor_membership_id
+           AND ge.role_id = p_role_id
+           AND ge.not_before <= clock_timestamp()
+           AND (ge.expires_at IS NULL OR ge.expires_at > clock_timestamp())
+           AND NOT EXISTS (
+               SELECT 1 FROM snarg_control.role_grant_revocations AS gr
+                WHERE gr.grant_episode_id = ge.grant_episode_id
+           )
+    ) THEN
+        RAISE EXCEPTION 'delegator must already hold the exact effective role'
             USING ERRCODE = '42501';
     END IF;
 
