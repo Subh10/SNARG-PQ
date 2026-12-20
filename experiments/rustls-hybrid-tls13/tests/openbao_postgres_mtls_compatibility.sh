@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Disposable OpenBao PKI -> PostgreSQL 16 certificate-authentication spike.
+# OpenBao runs in dev mode only inside CI; never use this configuration in production.
+# All generated keys and certificates live under /tmp and are destroyed with the runner.
+
+BAO_ADDR="http://127.0.0.1:8200"
+BAO_TOKEN="snarg-ci-dev-root-token"
+BAO_IMAGE="ghcr.io/openbao/openbao:2.7.4"
+WORK="/tmp/snarg-openbao-mtls"
+mkdir -p "$WORK"
+chmod 0700 "$WORK"
+
+cleanup() {
+  docker rm -f snarg-openbao-mtls >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+if ss -ltnH 'sport = :8200' | grep -q .; then
+  echo "Port 8200 is occupied; refusing to test an unknown OpenBao instance."
+  exit 1
+fi
+
+docker run --detach --name snarg-openbao-mtls --network host \
+  --cap-add IPC_LOCK \
+  --env BAO_DEV_ROOT_TOKEN_ID="$BAO_TOKEN" \
+  --env BAO_DEV_LISTEN_ADDRESS=127.0.0.1:8200 \
+  "$BAO_IMAGE"
+
+for attempt in $(seq 1 45); do
+  if curl --silent --fail "$BAO_ADDR/v1/sys/health" >/dev/null; then break; fi
+  sleep 1
+done
+curl --silent --show-error --fail "$BAO_ADDR/v1/sys/health" >/dev/null
+
+bao_write() {
+  local path="$1" payload="$2"
+  curl --silent --show-error --fail \
+    --header "X-Vault-Token: $BAO_TOKEN" \
+    --header "Content-Type: application/json" \
+    --request POST --data "$payload" "$BAO_ADDR/v1/$path"
+}
+
+bao_read() {
+  curl --silent --show-error --fail \
+    --header "X-Vault-Token: $BAO_TOKEN" "$BAO_ADDR/v1/$1"
+}
+
+bao_write "sys/mounts/pki" '{"type":"pki","config":{"max_lease_ttl":"24h"}}' >/dev/null
+bao_write "pki/root/generate/internal" \
+  '{"common_name":"SNARG-PQ CI Test Root","ttl":"24h","key_type":"rsa","key_bits":2048}' \
+  > "$WORK/root.json"
+jq -er '.data.certificate' "$WORK/root.json" > "$WORK/root-ca.pem"
+
+bao_write "pki/roles/snarg-ci" \
+  '{"allowed_domains":["localhost","snarg_audit_exporter","other_identity"],"allow_bare_domains":true,"allow_localhost":true,"allow_ip_sans":true,"max_ttl":"1h","key_type":"rsa","key_bits":2048}' >/dev/null
+
+bao_write "pki/issue/snarg-ci" \
+  '{"common_name":"localhost","ip_sans":"127.0.0.1","ttl":"1h"}' > "$WORK/server.json"
+jq -er '.data.certificate' "$WORK/server.json" > "$WORK/server.crt"
+jq -er '.data.private_key' "$WORK/server.json" > "$WORK/server.key"
+
+bao_write "pki/issue/snarg-ci" \
+  '{"common_name":"snarg_audit_exporter","ttl":"1h"}' > "$WORK/exporter.json"
+jq -er '.data.certificate' "$WORK/exporter.json" > "$WORK/exporter.crt"
+jq -er '.data.private_key' "$WORK/exporter.json" > "$WORK/exporter.key"
+EXPORTER_SERIAL="$(jq -er '.data.serial_number' "$WORK/exporter.json")"
+
+bao_write "pki/issue/snarg-ci" \
+  '{"common_name":"other_identity","ttl":"1h"}' > "$WORK/wrong-identity.json"
+jq -er '.data.certificate' "$WORK/wrong-identity.json" > "$WORK/wrong-identity.crt"
+jq -er '.data.private_key' "$WORK/wrong-identity.json" > "$WORK/wrong-identity.key"
+
+# A distinct self-signed CA/certificate must not authenticate against the OpenBao CA.
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+  -subj "/CN=Untrusted CI CA" \
+  -keyout "$WORK/wrong-ca.key" -out "$WORK/wrong-ca.crt" >/dev/null 2>&1
+
+PGDATA="$(sudo -u postgres psql -Atqc 'SHOW data_directory')"
+sudo install -o postgres -g postgres -m 0644 "$WORK/server.crt" "$PGDATA/snarg-server.crt"
+sudo install -o postgres -g postgres -m 0600 "$WORK/server.key" "$PGDATA/snarg-server.key"
+sudo install -o postgres -g postgres -m 0644 "$WORK/root-ca.pem" "$PGDATA/snarg-client-ca.pem"
+
+sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 <<'SQL'
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='snarg_audit_exporter') THEN
+    CREATE ROLE snarg_audit_exporter LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+  END IF;
+END
+$$;
+GRANT CONNECT ON DATABASE snarg_pgsodium_smoke TO snarg_audit_exporter;
+SQL
+
+sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+  --command="ALTER SYSTEM SET ssl = 'on'" \
+  --command="ALTER SYSTEM SET ssl_cert_file = 'snarg-server.crt'" \
+  --command="ALTER SYSTEM SET ssl_key_file = 'snarg-server.key'" \
+  --command="ALTER SYSTEM SET ssl_ca_file = 'snarg-client-ca.pem'" \
+  --command="ALTER SYSTEM RESET ssl_crl_file"
+
+PG_HBA="$(sudo -u postgres psql -Atqc 'SHOW hba_file')"
+sudo sed -i '1ihostssl snarg_pgsodium_smoke snarg_audit_exporter 127.0.0.1/32 cert' "$PG_HBA"
+sudo pg_ctlcluster 16 main restart
+
+export PGHOST=127.0.0.1 PGPORT=5432 PGDATABASE=snarg_pgsodium_smoke PGUSER=snarg_audit_exporter
+export PGSSLMODE=verify-ca PGSSLROOTCERT="$WORK/root-ca.pem"
+export PGSSLCERT="$WORK/exporter.crt" PGSSLKEY="$WORK/exporter.key"
+chmod 0600 "$WORK"/*.key
+
+# Valid OpenBao-issued certificate maps CN exactly to the dedicated PostgreSQL login.
+psql --no-psqlrc --set ON_ERROR_STOP=1 -Atqc \
+  "SELECT current_user" | grep -Fx "snarg_audit_exporter"
+
+# Missing certificate must fail.
+if env -u PGSSLCERT -u PGSSLKEY psql --no-psqlrc -Atqc "SELECT 1" >/dev/null 2>&1; then
+  echo "FAIL: PostgreSQL accepted a client without a certificate"
+  exit 1
+fi
+
+# Trusted CA but wrong CN must fail certificate-to-role identity mapping.
+if PGSSLCERT="$WORK/wrong-identity.crt" PGSSLKEY="$WORK/wrong-identity.key" \
+   psql --no-psqlrc -Atqc "SELECT 1" >/dev/null 2>&1; then
+  echo "FAIL: PostgreSQL accepted a certificate with the wrong identity"
+  exit 1
+fi
+
+# Certificate from an untrusted CA must fail TLS chain verification.
+if PGSSLCERT="$WORK/wrong-ca.crt" PGSSLKEY="$WORK/wrong-ca.key" \
+   psql --no-psqlrc -Atqc "SELECT 1" >/dev/null 2>&1; then
+  echo "FAIL: PostgreSQL accepted a certificate from an untrusted CA"
+  exit 1
+fi
+
+# Revoke the issued exporter certificate, install the resulting CRL, reload,
+# and prove that a new connection is rejected. Existing sessions are not retroactively closed.
+bao_write "pki/revoke" "{\"serial_number\":\"$EXPORTER_SERIAL\"}" >/dev/null
+bao_read "pki/crl/pem" > "$WORK/client.crl"
+sudo install -o postgres -g postgres -m 0644 "$WORK/client.crl" "$PGDATA/snarg-client.crl"
+sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+  --command="ALTER SYSTEM SET ssl_crl_file = 'snarg-client.crl'"
+sudo pg_ctlcluster 16 main reload
+sleep 1
+if psql --no-psqlrc -Atqc "SELECT 1" >/dev/null 2>&1; then
+  echo "FAIL: PostgreSQL accepted a revoked client certificate after CRL reload"
+  exit 1
+fi
+
+echo "PASS: OpenBao 2.7.4 PKI issuance; PostgreSQL 16 valid mTLS certificate authentication; missing, wrong-identity, wrong-CA and revoked-certificate rejection."
