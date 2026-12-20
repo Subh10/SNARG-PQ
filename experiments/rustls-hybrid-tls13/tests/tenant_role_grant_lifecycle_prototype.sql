@@ -877,12 +877,17 @@ DECLARE
     v_actor_membership_id bigint;
     v_policy_version bigint;
     v_delegation_id bigint;
+    v_now timestamptz := clock_timestamp();
     v_effective_from timestamptz := COALESCE(p_valid_from, clock_timestamp());
 BEGIN
     IF p_grantor_membership_id IS NULL OR p_role_id IS NULL
        OR p_reason_code IS NULL OR length(p_reason_code) NOT BETWEEN 1 AND 128
        OR p_correlation_id IS NULL OR length(p_correlation_id) NOT BETWEEN 1 AND 128
-       OR (p_valid_until IS NOT NULL AND p_valid_until <= v_effective_from) THEN
+       OR p_valid_until IS NULL
+       OR p_valid_until <= v_effective_from
+       OR p_valid_until > v_effective_from + interval '1 year'
+       OR v_effective_from < v_now - interval '1 second'
+       OR v_effective_from > v_now + interval '30 days' THEN
         RAISE EXCEPTION 'invalid role delegation arguments' USING ERRCODE = '22023';
     END IF;
 
