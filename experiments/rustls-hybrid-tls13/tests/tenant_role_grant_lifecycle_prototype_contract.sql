@@ -37,17 +37,19 @@ BEGIN
          WHERE rolname = 'snarg_membership_provisioner_owner') THEN
         RAISE EXCEPTION 'internal membership provisioner is not a constrained NOLOGIN role';
     END IF;
-    IF pg_has_role(
+    FOREACH v_role IN ARRAY ARRAY[
         'snarg_broker_runtime',
-        'snarg_membership_provisioner_owner',
-        'MEMBER'
-    ) OR pg_has_role(
         'snarg_provisioning_runtime',
-        'snarg_membership_provisioner_owner',
-        'MEMBER'
-    ) THEN
-        RAISE EXCEPTION 'runtime role inherits the internal membership provisioner owner';
-    END IF;
+        'snarg_runtime_a',
+        'snarg_runtime_b'
+    ] LOOP
+        IF pg_has_role(v_role, 'snarg_membership_provisioner_owner', 'MEMBER')
+           OR pg_has_role(v_role, 'snarg_role_grant_mutator_owner', 'MEMBER')
+           OR pg_has_role(v_role, 'snarg_identity_verifier_owner', 'MEMBER')
+           OR pg_has_role(v_role, 'snarg_control_owner', 'MEMBER') THEN
+            RAISE EXCEPTION 'runtime role % inherits an internal authority owner', v_role;
+        END IF;
+    END LOOP;
 END
 $caller_asserted_identity_acl$;
 
