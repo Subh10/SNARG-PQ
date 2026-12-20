@@ -151,4 +151,101 @@ CREATE TRIGGER role_grant_revocations_append_only
     BEFORE UPDATE OR DELETE ON snarg_control.role_grant_revocations
     FOR EACH ROW EXECUTE FUNCTION snarg_control.reject_role_grant_history_mutation();
 
+
+-- Approval provenance boundary: the caller supplies no approver identity.
+-- The identity is resolved only from the verifier-owned transaction binding.
+GRANT USAGE ON SCHEMA snarg_identity TO snarg_identity_verifier_owner;
+GRANT SELECT ON snarg_identity.bindings TO snarg_identity_verifier_owner;
+GRANT SELECT ON snarg_control.role_grant_requests, snarg_control.principals,
+    snarg_control.memberships TO snarg_identity_verifier_owner;
+GRANT INSERT ON snarg_control.role_grant_approvals TO snarg_identity_verifier_owner;
+
+CREATE FUNCTION snarg_control.record_role_grant_approval(
+    p_request_id bigint,
+    p_request_digest bytea,
+    p_approval_expires_at timestamptz
+)
+RETURNS bigint
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, snarg_control, snarg_identity
+AS $approval$
+DECLARE
+    v_binding snarg_identity.bindings%ROWTYPE;
+    v_approver_id bigint;
+    v_request snarg_control.role_grant_requests%ROWTYPE;
+    v_approval_id bigint;
+BEGIN
+    SELECT * INTO v_binding
+      FROM snarg_identity.bindings
+     WHERE backend_pid = pg_backend_pid()
+       AND transaction_id = pg_current_xact_id()::text;
+
+    IF NOT FOUND OR v_binding.actor_type <> 'human' THEN
+        RAISE EXCEPTION 'verified human transaction identity required'
+            USING ERRCODE = '42501';
+    END IF;
+
+    SELECT * INTO v_request
+      FROM snarg_control.role_grant_requests
+     WHERE request_id = p_request_id
+       AND request_digest = p_request_digest
+     FOR SHARE;
+
+    IF NOT FOUND OR v_request.tenant_id <> v_binding.tenant_id THEN
+        RAISE EXCEPTION 'role grant request is not in verified tenant scope'
+            USING ERRCODE = '42501';
+    END IF;
+
+    SELECT p.principal_id INTO v_approver_id
+      FROM snarg_control.principals AS p
+      JOIN snarg_control.memberships AS m
+        ON m.principal_id = p.principal_id
+       AND m.tenant_id = v_binding.tenant_id
+       AND m.status = 'active'
+       AND m.not_before <= clock_timestamp()
+       AND (m.expires_at IS NULL OR m.expires_at > clock_timestamp())
+     WHERE p.issuer = v_binding.issuer
+       AND p.subject = v_binding.subject_id
+       AND p.principal_type = 'human'
+       AND p.status = 'active';
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'verified approver must be an active human tenant member'
+            USING ERRCODE = '42501';
+    END IF;
+
+    IF v_approver_id = v_request.requester_principal_id THEN
+        RAISE EXCEPTION 'requester cannot approve own role grant request'
+            USING ERRCODE = '42501';
+    END IF;
+
+    IF p_approval_expires_at IS NULL
+       OR p_approval_expires_at <= clock_timestamp()
+       OR p_approval_expires_at > clock_timestamp() + interval '1 hour' THEN
+        RAISE EXCEPTION 'approval expiry must be within the next hour'
+            USING ERRCODE = '22023';
+    END IF;
+
+    INSERT INTO snarg_control.role_grant_approvals
+        (request_id, request_digest, approver_principal_id, approval_expires_at)
+    VALUES
+        (p_request_id, p_request_digest, v_approver_id, p_approval_expires_at)
+    RETURNING approval_id INTO v_approval_id;
+
+    RETURN v_approval_id;
+END
+$approval$;
+
+ALTER FUNCTION snarg_control.record_role_grant_approval(bigint, bytea, timestamptz)
+    OWNER TO snarg_identity_verifier_owner;
+REVOKE ALL ON FUNCTION snarg_control.record_role_grant_approval(bigint, bytea, timestamptz)
+    FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION snarg_control.record_role_grant_approval(bigint, bytea, timestamptz)
+    TO snarg_broker_runtime;
+REVOKE INSERT, UPDATE, DELETE ON snarg_control.role_grant_approvals
+    FROM PUBLIC, snarg_broker_runtime, snarg_provisioning_runtime,
+         snarg_runtime_a, snarg_runtime_b;
+
 COMMIT;
