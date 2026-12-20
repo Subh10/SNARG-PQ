@@ -151,7 +151,8 @@ fi
 
 # Revoke the issued exporter certificate, install the resulting CRL, reload,
 # and prove that a new connection is rejected. Existing sessions are not retroactively closed.
-bao_write "pki/revoke" "{\\"serial_number\\":\\"$EXPORTER_SERIAL\\"}" >/dev/null
+revoke_payload="$(jq -cn --arg serial "$EXPORTER_SERIAL" '{serial_number: $serial}')"
+bao_write "pki/revoke" "$revoke_payload" >/dev/null
 bao_read "pki/crl/pem" > "$WORK/client.crl"
 sudo install -o postgres -g postgres -m 0644 "$WORK/client.crl" "$PGDATA/snarg-client.crl"
 sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
