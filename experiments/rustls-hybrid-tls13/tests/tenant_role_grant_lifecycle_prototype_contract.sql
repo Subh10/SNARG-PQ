@@ -507,6 +507,27 @@ BEGIN
         RAISE EXCEPTION 'active unexpired grant episode did not authorize operation';
     END IF;
 
+    -- A second activation of the same immutable request must not create a
+    -- second grant episode or a second activation audit event.
+    v_rejected := false;
+    BEGIN
+        PERFORM snarg_control.activate_role_grant(
+            v_request, v_digest, 'grant-contract:activation-duplicate');
+    EXCEPTION WHEN unique_violation THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'grant request accepted duplicate activation';
+    END IF;
+    IF (SELECT count(*) FROM snarg_control.role_grant_episodes
+         WHERE request_id = v_request) <> 1 THEN
+        RAISE EXCEPTION 'duplicate activation created more than one grant episode';
+    END IF;
+    IF EXISTS (SELECT 1 FROM snarg_control.authority_audit
+                WHERE correlation_id = 'grant-contract:activation-duplicate') THEN
+        RAISE EXCEPTION 'duplicate activation appended an audit event';
+    END IF;
+
     v_rejected := false;
     BEGIN
         UPDATE snarg_control.role_grant_episodes
