@@ -89,8 +89,8 @@ def provision(signing_key):
                      FROM snarg_control.roles r
                      CROSS JOIN snarg_control.permissions p
                     WHERE r.role_key='ci.revocation.probe'
-                      AND p.resource_key='security.events'
-                      AND p.action_key='read'"""
+                      AND p.resource_key='tenant.memberships'
+                      AND p.action_key='provision'"""
             )
             cur.execute(
                 """INSERT INTO snarg_control.membership_roles(tenant_id,membership_id,role_id,granted_by)
@@ -247,7 +247,7 @@ def assert_membership_revocation_serialization(signing_key):
         holder_cur.execute("SET LOCAL ROLE snarg_broker_runtime")
         holder_cur.execute(
             "SELECT snarg_control.authorize_current_operation(%s,%s)",
-            ("security.events", "read"),
+            ("tenant.memberships", "provision"),
         )
         assert holder_cur.fetchone()[0] is True, "active membership should authorize before revocation"
         holder_cur.execute("RESET ROLE")
