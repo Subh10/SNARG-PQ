@@ -236,6 +236,24 @@ SELECT m.tenant_id, m.membership_id, r.role_id, 'legacy-fixture-only'
    AND p.issuer = 'https://grant-contract.example'
    AND p.subject = 'target';
 
+-- Inject an audit-write failure for one revocation to prove the API's
+-- grant row, audit row, and epoch update share a single transaction.
+CREATE FUNCTION snarg_control.contract_reject_selected_audit()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $contract_audit_failure$
+BEGIN
+    IF NEW.correlation_id = 'grant-contract:rollback-revoke' THEN
+        RAISE EXCEPTION 'injected audit failure for rollback contract';
+    END IF;
+    RETURN NEW;
+END
+$contract_audit_failure$;
+
+CREATE TRIGGER contract_reject_selected_audit
+BEFORE INSERT ON snarg_control.authority_audit
+FOR EACH ROW EXECUTE FUNCTION snarg_control.contract_reject_selected_audit();
+
 DO $tests$
 DECLARE
     v_request bigint;
@@ -504,6 +522,39 @@ BEGIN
     SELECT authorization_epoch INTO v_epoch_before
       FROM snarg_control.tenant_authority_state
      WHERE tenant_id = v_tenant;
+
+    -- If the audit append fails after the revocation insert/epoch trigger,
+    -- the function call must roll back every effect and preserve authorization.
+    v_rejected := false;
+    BEGIN
+        PERFORM snarg_control.revoke_role_grant(
+            v_grant, 'rollback_probe', 'grant-contract:rollback-revoke');
+    EXCEPTION WHEN raise_exception THEN
+        v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+        RAISE EXCEPTION 'injected audit failure did not abort grant revocation';
+    END IF;
+    SELECT authorization_epoch INTO v_epoch_after
+      FROM snarg_control.tenant_authority_state
+     WHERE tenant_id = v_tenant;
+    IF v_epoch_after <> v_epoch_before THEN
+        RAISE EXCEPTION 'failed revocation changed authorization epoch';
+    END IF;
+    IF EXISTS (SELECT 1 FROM snarg_control.role_grant_revocations
+                WHERE grant_episode_id = v_grant) THEN
+        RAISE EXCEPTION 'failed revocation left a durable revocation row';
+    END IF;
+    IF EXISTS (SELECT 1 FROM snarg_control.authority_audit
+                WHERE correlation_id = 'grant-contract:rollback-revoke') THEN
+        RAISE EXCEPTION 'failed revocation left a durable audit row';
+    END IF;
+    IF NOT snarg_control.authorize_operation(
+        'https://grant-contract.example', 'target', 'human',
+        v_tenant, 'security.events', 'read'
+    ) THEN
+        RAISE EXCEPTION 'failed revocation incorrectly removed effective authorization';
+    END IF;
 
     PERFORM snarg_control.revoke_role_grant(
         v_grant, 'emergency_revoke_test', 'grant-contract:revocation-1');
