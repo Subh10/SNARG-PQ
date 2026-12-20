@@ -260,5 +260,11 @@ GRANT EXECUTE ON FUNCTION snarg_control.record_role_grant_approval(bigint, bytea
 REVOKE INSERT, UPDATE, DELETE ON snarg_control.role_grant_approvals
     FROM PUBLIC, snarg_broker_runtime, snarg_provisioning_runtime,
          snarg_runtime_a, snarg_runtime_b;
+-- Reassert the narrow SECURITY DEFINER owner's insert capability after all
+-- runtime revocations; callers still cannot write the table directly.
+GRANT INSERT ON snarg_control.role_grant_approvals
+    TO snarg_identity_verifier_owner;
+GRANT USAGE, SELECT ON SEQUENCE snarg_control.role_grant_approvals_approval_id_seq
+    TO snarg_identity_verifier_owner;
 
 COMMIT;
