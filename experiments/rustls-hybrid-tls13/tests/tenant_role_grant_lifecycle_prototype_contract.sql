@@ -2,6 +2,60 @@
 -- Requires the isolated tenant authority schema and role grant lifecycle prototype.
 BEGIN;
 
+
+-- Application runtimes cannot read or mutate grant/approval history directly.
+-- The verifier owner may append approvals only; it cannot mint or revoke grants.
+DO $runtime_acl$
+DECLARE
+    v_role text;
+    v_table text;
+    v_privilege text;
+BEGIN
+    FOREACH v_role IN ARRAY ARRAY[
+        'snarg_broker_runtime',
+        'snarg_provisioning_runtime',
+        'snarg_runtime_a',
+        'snarg_runtime_b'
+    ] LOOP
+        FOREACH v_table IN ARRAY ARRAY[
+            'snarg_control.role_grant_requests',
+            'snarg_control.role_grant_approvals',
+            'snarg_control.role_grant_episodes',
+            'snarg_control.role_grant_revocations',
+            'snarg_control.tenant_role_delegations',
+            'snarg_control.tenant_role_delegation_revocations'
+        ] LOOP
+            FOREACH v_privilege IN ARRAY ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE'] LOOP
+                IF has_table_privilege(v_role, v_table, v_privilege) THEN
+                    RAISE EXCEPTION 'runtime role % has % on %',
+                        v_role, v_privilege, v_table;
+                END IF;
+            END LOOP;
+        END LOOP;
+    END LOOP;
+
+    IF NOT has_table_privilege(
+        'snarg_identity_verifier_owner',
+        'snarg_control.role_grant_approvals',
+        'INSERT'
+    ) THEN
+        RAISE EXCEPTION 'verified approval definer lost its narrow INSERT grant';
+    END IF;
+    IF has_table_privilege(
+        'snarg_identity_verifier_owner',
+        'snarg_control.role_grant_episodes',
+        'INSERT'
+    ) OR has_table_privilege(
+        'snarg_identity_verifier_owner',
+        'snarg_control.role_grant_revocations',
+        'INSERT'
+    ) THEN
+        RAISE EXCEPTION 'approval verifier can directly mint or revoke role grants';
+    END IF;
+END
+$runtime_acl$;
+
+
 INSERT INTO snarg_control.tenants (tenant_id, display_name, status)
 VALUES ('grant-contract-tenant', 'Grant Contract Tenant', 'active');
 INSERT INTO snarg_control.principals (issuer, subject, principal_type, status)
