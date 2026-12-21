@@ -2121,6 +2121,8 @@ mod tests {
         // This gives us a deterministic barrier without a production test hook.
         let mut hold_intent = pool.begin().await.expect("begin intent barrier");
         set_tenant(&mut hold_intent, &tenant_id).await.expect("set intent barrier tenant");
+        let hold_intent_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *hold_intent).await.expect("read intent barrier backend pid");
         sqlx::query(
             "SELECT execution_id FROM aegis_authority.tool_execution_intents WHERE tenant_id=$1 AND execution_id=$2 FOR UPDATE"
         ).bind(&tenant_id).bind(created.execution_id)
@@ -2138,8 +2140,8 @@ mod tests {
         let dispatch_backend_pid = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
                 let pid: Option<i32> = sqlx::query_scalar(
-                    "SELECT pid FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%tool_execution_intents%' AND query LIKE '%FOR UPDATE%' LIMIT 1"
-                ).fetch_optional(&pool).await.expect("inspect dispatch intent lock wait");
+                    "SELECT pid FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%tool_execution_intents%' AND query LIKE '%FOR UPDATE%' AND $1 = ANY(pg_blocking_pids(pid)) LIMIT 1"
+                ).bind(hold_intent_pid).fetch_optional(&pool).await.expect("inspect dispatch intent lock wait");
                 if let Some(pid) = pid { break pid; }
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
