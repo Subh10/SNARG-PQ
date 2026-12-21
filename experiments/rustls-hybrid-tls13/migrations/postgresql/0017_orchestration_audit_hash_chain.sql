@@ -4,6 +4,9 @@
 -- owner/superuser rewriting the entire chain and its checkpoint.
 BEGIN;
 
+-- pgcrypto provides digest(bytea, text); stock PostgreSQL does not enable it by default.
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public;
+
 CREATE FUNCTION aegis_authority.orchestration_audit_event_digest(
     p_previous_hash bytea,
     p_event jsonb
