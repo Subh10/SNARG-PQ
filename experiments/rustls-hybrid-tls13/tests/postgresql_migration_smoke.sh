@@ -1506,7 +1506,7 @@ INSERT INTO aegis_authority.workload_trust_issuers (
  tenant_id, issuer_id, environment, trust_domain, issuer_name,
  certificate_fingerprint, status, not_before, not_after, created_by
 ) VALUES (
- 'tenant-a', 'issuer-a', 'test', 'tenant-a.test.workloads.example', 'Test issuer',
+ 'tenant-a', 'issuer-middle', 'test', 'tenant-a.test.workloads.example', 'Test issuer',
  decode(repeat('aa', 32), 'hex'), 'active',
  clock_timestamp() - interval '1 day', clock_timestamp() + interval '365 days',
  'human:security-admin'
@@ -1516,7 +1516,7 @@ INSERT INTO aegis_authority.workload_verifier_profiles (
  tenant_id, profile_id, profile_version, issuer_id, environment,
  trust_anchor_sha256, status, not_before, not_after, created_by
 ) VALUES (
- 'tenant-a', 'profile-prod-root-a', 1, 'issuer-a', 'test',
+ 'tenant-a', 'profile-prod-root-middle', 1, 'issuer-middle', 'test',
  decode(repeat('aa', 32), 'hex'), 'active',
  clock_timestamp() - interval '1 hour', clock_timestamp() + interval '30 days',
  'human:security-admin'
@@ -1526,7 +1526,7 @@ INSERT INTO aegis_authority.workload_verifier_profile_audit_events (
  tenant_id, event_id, profile_id, profile_version, event_type,
  actor_subject_id, correlation_id, reason_code
 ) VALUES (
- 'tenant-a', 'profile-event-final', 'profile-prod-root-a', 1, 'profile_activated',
+ 'tenant-a', 'profile-event-final', 'profile-prod-root-middle', 1, 'profile_activated',
  'human:security-admin', 'profile-corr-final', 'smoke_test'
 );
 
@@ -1534,7 +1534,7 @@ INSERT INTO aegis_authority.workload_identities (
  tenant_id, workload_id, principal_subject_id, environment, dns_san,
  status, created_by
 ) VALUES (
- 'tenant-a', 'workload-a', 'service:payments', 'test',
+ 'tenant-a', 'workload-middle', 'service:payments', 'test',
  'payments.test.workloads.example', 'active', 'human:security-admin'
 );
 
@@ -1545,7 +1545,7 @@ INSERT INTO aegis_authority.workload_certificates (
  registration_not_before, registration_not_after,
  status, activated_at, created_by
 ) VALUES (
- 'tenant-a', 'cert-a', 'workload-a', 'issuer-a', 'test',
+ 'tenant-a', 'cert-middle', 'workload-middle', 'issuer-middle', 'test',
  'payments.test.workloads.example', '01ab',
  decode(repeat('bb', 32), 'hex'),
  clock_timestamp() - interval '1 day', clock_timestamp() + interval '30 days',
@@ -1557,8 +1557,8 @@ INSERT INTO aegis_authority.workload_identity_audit_events (
  tenant_id, event_id, event_type, workload_id, certificate_id, issuer_id,
  actor_subject_id, correlation_id, reason_code
 ) VALUES (
- 'tenant-a', 'workload-event-final', 'certificate_activated', 'workload-a',
- 'cert-a', 'issuer-a', 'human:security-admin', 'workload-corr-final', 'smoke_test'
+ 'tenant-a', 'workload-event-final', 'certificate_activated', 'workload-middle',
+ 'cert-middle', 'issuer-middle', 'human:security-admin', 'workload-corr-final', 'smoke_test'
 );
 SQL
 
@@ -1568,7 +1568,7 @@ INSERT INTO aegis_authority.workload_verifier_profiles (
  tenant_id, profile_id, profile_version, issuer_id, environment,
  trust_anchor_sha256, status, not_before, not_after, created_by
 ) VALUES (
- 'tenant-a', 'profile-wrong-root', 1, 'issuer-a', 'test',
+ 'tenant-a', 'profile-wrong-root-middle', 1, 'issuer-middle', 'test',
  decode(repeat('cc', 32), 'hex'), 'active',
  clock_timestamp() - interval '1 hour', clock_timestamp() + interval '1 day',
  'human:attacker'
@@ -1585,7 +1585,7 @@ INSERT INTO aegis_authority.workload_verifier_profiles (
  tenant_id, profile_id, profile_version, issuer_id, environment,
  trust_anchor_sha256, status, not_before, not_after, created_by
 ) VALUES (
- 'tenant-a', 'profile-lifecycle-test', 1, 'issuer-a', 'test',
+ 'tenant-a', 'profile-lifecycle-middle', 1, 'issuer-middle', 'test',
  decode(repeat('aa', 32), 'hex'), 'active',
  clock_timestamp() - interval '1 hour', clock_timestamp() + interval '30 days',
  'human:security-admin'
@@ -1595,7 +1595,7 @@ SQL
 for mutation in "profile_version = 2" "issuer_id = 'issuer-other'" "trust_anchor_sha256 = decode(repeat('cc', 32), 'hex')" "not_after = not_after + interval '1 day'"; do  if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
     UPDATE aegis_authority.workload_verifier_profiles
     SET ${mutation}, row_version = row_version + 1, updated_at = clock_timestamp() + interval '1 second'
-    WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-test' AND profile_version = 1;
+    WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-middle' AND profile_version = 1;
   "; then
     echo "ERROR: immutable verifier profile field unexpectedly changed: ${mutation}" >&2
     exit 1
@@ -1608,13 +1608,13 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 UPDATE aegis_authority.workload_verifier_profiles
 SET status = 'disabled', row_version = row_version + 1,
     updated_at = clock_timestamp() + interval '1 second'
-WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-test' AND profile_version = 1;
+WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-middle' AND profile_version = 1;
 SQL
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  UPDATE aegis_authority.workload_verifier_profiles
  SET status = 'active', row_version = row_version + 1,
      updated_at = clock_timestamp() + interval '2 seconds'
- WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-test' AND profile_version = 1;
+ WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-middle' AND profile_version = 1;
 "; then
   echo "ERROR: disabled verifier profile unexpectedly reactivated" >&2
   exit 1
@@ -1623,7 +1623,7 @@ if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  UPDATE aegis_authority.workload_verifier_profiles
  SET status = 'revoked', row_version = row_version + 2,
      updated_at = clock_timestamp() + interval '3 seconds'
- WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-test' AND profile_version = 1;
+ WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-middle' AND profile_version = 1;
 "; then
   echo "ERROR: verifier profile accepted a non-unit row_version increment" >&2
   exit 1
@@ -1635,7 +1635,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT count(*) FROM aegis_authority.workload_verifier_profiles
- WHERE profile_id = 'profile-prod-root-a' AND profile_version = 1 AND status = 'active';
+ WHERE profile_id = 'profile-prod-root-middle' AND profile_version = 1 AND status = 'active';
 ROLLBACK;
 SQL
 
@@ -1644,7 +1644,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.workload_verifier_profiles
- WHERE profile_id = 'profile-prod-root-a';
+ WHERE profile_id = 'profile-prod-root-middle';
 ROLLBACK;
 SQL
 
@@ -1664,7 +1664,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT count(*) FROM aegis_authority.workload_certificates
- WHERE certificate_id = 'cert-a' AND status = 'active';
+ WHERE certificate_id = 'cert-middle' AND status = 'active';
 ROLLBACK;
 SQL
 
@@ -1673,7 +1673,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.workload_certificates
- WHERE certificate_id = 'cert-a';
+ WHERE certificate_id = 'cert-middle';
 ROLLBACK;
 SQL
 
@@ -1706,7 +1706,7 @@ if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
   certificate_not_before, certificate_not_after,
   registration_not_before, registration_not_after, status, created_by
  ) VALUES (
-  'tenant-b', 'cross-cert', 'workload-a', 'issuer-a', 'test',
+  'tenant-b', 'cross-cert', 'workload-middle', 'issuer-middle', 'test',
   'payments.test.workloads.example', '02ab', decode(repeat('dd', 32), 'hex'),
   clock_timestamp() - interval '1 day', clock_timestamp() + interval '1 day',
   clock_timestamp() - interval '1 day', clock_timestamp() + interval '23 hours',
@@ -1733,14 +1733,14 @@ UPDATE aegis_authority.workload_certificates
 SET status = 'revoked', revoked_at = clock_timestamp(),
     reason_code = 'smoke_revocation', row_version = row_version + 1,
     updated_at = clock_timestamp()
-WHERE tenant_id = 'tenant-a' AND certificate_id = 'cert-a';
+WHERE tenant_id = 'tenant-a' AND certificate_id = 'cert-middle';
 
 INSERT INTO aegis_authority.workload_identity_audit_events (
  tenant_id, event_id, event_type, workload_id, certificate_id, issuer_id,
  actor_subject_id, correlation_id, reason_code
 ) VALUES (
- 'tenant-a', 'workload-event-revoked', 'certificate_revoked', 'workload-a',
- 'cert-a', 'issuer-a', 'human:security-admin', 'workload-corr-revoke',
+ 'tenant-a', 'workload-event-revoked', 'certificate_revoked', 'workload-middle',
+ 'cert-middle', 'issuer-middle', 'human:security-admin', 'workload-corr-revoke-middle',
  'smoke_revocation'
 );
 SQL
@@ -1748,7 +1748,7 @@ SQL
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align --command="
  SELECT status = 'revoked' AND revoked_at IS NOT NULL
  FROM aegis_authority.workload_certificates
- WHERE tenant_id = 'tenant-a' AND certificate_id = 'cert-a';
+ WHERE tenant_id = 'tenant-a' AND certificate_id = 'cert-middle';
 " | grep -qx t
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 1
@@ -2717,7 +2717,7 @@ INSERT INTO aegis_authority.workload_trust_issuers (
  tenant_id, issuer_id, environment, trust_domain, issuer_name,
  certificate_fingerprint, status, not_before, not_after, created_by
 ) VALUES (
- 'tenant-a', 'issuer-a', 'test', 'tenant-a.test.workloads.example', 'Test issuer',
+ 'tenant-a', 'issuer-final', 'test', 'tenant-a.test.workloads.example', 'Test issuer',
  decode(repeat('aa', 32), 'hex'), 'active',
  clock_timestamp() - interval '1 day', clock_timestamp() + interval '365 days',
  'human:security-admin'
@@ -2727,7 +2727,7 @@ INSERT INTO aegis_authority.workload_verifier_profiles (
  tenant_id, profile_id, profile_version, issuer_id, environment,
  trust_anchor_sha256, status, not_before, not_after, created_by
 ) VALUES (
- 'tenant-a', 'profile-prod-root-a', 1, 'issuer-a', 'test',
+ 'tenant-a', 'profile-prod-root-final', 1, 'issuer-final', 'test',
  decode(repeat('aa', 32), 'hex'), 'active',
  clock_timestamp() - interval '1 hour', clock_timestamp() + interval '30 days',
  'human:security-admin'
@@ -2737,7 +2737,7 @@ INSERT INTO aegis_authority.workload_verifier_profile_audit_events (
  tenant_id, event_id, profile_id, profile_version, event_type,
  actor_subject_id, correlation_id, reason_code
 ) VALUES (
- 'tenant-a', 'profile-event-a', 'profile-prod-root-a', 1, 'profile_activated',
+ 'tenant-a', 'profile-event-a', 'profile-prod-root-final', 1, 'profile_activated',
  'human:security-admin', 'profile-corr-a', 'smoke_test'
 );
 
@@ -2745,7 +2745,7 @@ INSERT INTO aegis_authority.workload_identities (
  tenant_id, workload_id, principal_subject_id, environment, dns_san,
  status, created_by
 ) VALUES (
- 'tenant-a', 'workload-a', 'service:payments', 'test',
+ 'tenant-a', 'workload-final', 'service:payments', 'test',
  'payments.test.workloads.example', 'active', 'human:security-admin'
 );
 
@@ -2756,7 +2756,7 @@ INSERT INTO aegis_authority.workload_certificates (
  registration_not_before, registration_not_after,
  status, activated_at, created_by
 ) VALUES (
- 'tenant-a', 'cert-a', 'workload-a', 'issuer-a', 'test',
+ 'tenant-a', 'cert-final', 'workload-final', 'issuer-final', 'test',
  'payments.test.workloads.example', '01ab',
  decode(repeat('bb', 32), 'hex'),
  clock_timestamp() - interval '1 day', clock_timestamp() + interval '30 days',
@@ -2768,8 +2768,8 @@ INSERT INTO aegis_authority.workload_identity_audit_events (
  tenant_id, event_id, event_type, workload_id, certificate_id, issuer_id,
  actor_subject_id, correlation_id, reason_code
 ) VALUES (
- 'tenant-a', 'workload-event-a', 'certificate_activated', 'workload-a',
- 'cert-a', 'issuer-a', 'human:security-admin', 'workload-corr-a', 'smoke_test'
+ 'tenant-a', 'workload-event-a', 'certificate_activated', 'workload-final',
+ 'cert-final', 'issuer-final', 'human:security-admin', 'workload-corr-a', 'smoke_test'
 );
 SQL
 
@@ -2779,7 +2779,7 @@ INSERT INTO aegis_authority.workload_verifier_profiles (
  tenant_id, profile_id, profile_version, issuer_id, environment,
  trust_anchor_sha256, status, not_before, not_after, created_by
 ) VALUES (
- 'tenant-a', 'profile-wrong-root', 1, 'issuer-a', 'test',
+ 'tenant-a', 'profile-wrong-root-final', 1, 'issuer-final', 'test',
  decode(repeat('cc', 32), 'hex'), 'active',
  clock_timestamp() - interval '1 hour', clock_timestamp() + interval '1 day',
  'human:attacker'
@@ -2796,7 +2796,7 @@ INSERT INTO aegis_authority.workload_verifier_profiles (
  tenant_id, profile_id, profile_version, issuer_id, environment,
  trust_anchor_sha256, status, not_before, not_after, created_by
 ) VALUES (
- 'tenant-a', 'profile-lifecycle-test', 1, 'issuer-a', 'test',
+ 'tenant-a', 'profile-lifecycle-final', 1, 'issuer-final', 'test',
  decode(repeat('aa', 32), 'hex'), 'active',
  clock_timestamp() - interval '1 hour', clock_timestamp() + interval '30 days',
  'human:security-admin'
@@ -2808,7 +2808,7 @@ for mutation in "profile_version = 2" "issuer_id = 'issuer-other'" "trust_anchor
   if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
     UPDATE aegis_authority.workload_verifier_profiles
     SET ${mutation}, row_version = row_version + 1, updated_at = clock_timestamp() + interval '1 second'
-    WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-test' AND profile_version = 1;
+    WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-final' AND profile_version = 1;
   "; then
     echo "ERROR: immutable verifier profile field unexpectedly changed: ${mutation}" >&2
     exit 1
@@ -2821,13 +2821,13 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 UPDATE aegis_authority.workload_verifier_profiles
 SET status = 'disabled', row_version = row_version + 1,
     updated_at = clock_timestamp() + interval '1 second'
-WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-test' AND profile_version = 1;
+WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-final' AND profile_version = 1;
 SQL
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  UPDATE aegis_authority.workload_verifier_profiles
  SET status = 'active', row_version = row_version + 1,
      updated_at = clock_timestamp() + interval '2 seconds'
- WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-test' AND profile_version = 1;
+ WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-final' AND profile_version = 1;
 "; then
   echo "ERROR: disabled verifier profile unexpectedly reactivated" >&2
   exit 1
@@ -2836,7 +2836,7 @@ if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  UPDATE aegis_authority.workload_verifier_profiles
  SET status = 'revoked', row_version = row_version + 2,
      updated_at = clock_timestamp() + interval '3 seconds'
- WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-test' AND profile_version = 1;
+ WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-final' AND profile_version = 1;
 "; then
   echo "ERROR: verifier profile accepted a non-unit row_version increment" >&2
   exit 1
@@ -2848,7 +2848,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT count(*) FROM aegis_authority.workload_verifier_profiles
- WHERE profile_id = 'profile-prod-root-a' AND profile_version = 1 AND status = 'active';
+ WHERE profile_id = 'profile-prod-root-final' AND profile_version = 1 AND status = 'active';
 ROLLBACK;
 SQL
 
@@ -2857,7 +2857,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.workload_verifier_profiles
- WHERE profile_id = 'profile-prod-root-a';
+ WHERE profile_id = 'profile-prod-root-final';
 ROLLBACK;
 SQL
 
@@ -2877,7 +2877,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT count(*) FROM aegis_authority.workload_certificates
- WHERE certificate_id = 'cert-a' AND status = 'active';
+ WHERE certificate_id = 'cert-final' AND status = 'active';
 ROLLBACK;
 SQL
 
@@ -2886,7 +2886,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.workload_certificates
- WHERE certificate_id = 'cert-a';
+ WHERE certificate_id = 'cert-final';
 ROLLBACK;
 SQL
 
@@ -2919,7 +2919,7 @@ if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
   certificate_not_before, certificate_not_after,
   registration_not_before, registration_not_after, status, created_by
  ) VALUES (
-  'tenant-b', 'cross-cert', 'workload-a', 'issuer-a', 'test',
+  'tenant-b', 'cross-cert', 'workload-final', 'issuer-final', 'test',
   'payments.test.workloads.example', '02ab', decode(repeat('dd', 32), 'hex'),
   clock_timestamp() - interval '1 day', clock_timestamp() + interval '1 day',
   clock_timestamp() - interval '1 day', clock_timestamp() + interval '23 hours',
@@ -2946,14 +2946,14 @@ UPDATE aegis_authority.workload_certificates
 SET status = 'revoked', revoked_at = clock_timestamp(),
     reason_code = 'smoke_revocation', row_version = row_version + 1,
     updated_at = clock_timestamp()
-WHERE tenant_id = 'tenant-a' AND certificate_id = 'cert-a';
+WHERE tenant_id = 'tenant-a' AND certificate_id = 'cert-final';
 
 INSERT INTO aegis_authority.workload_identity_audit_events (
  tenant_id, event_id, event_type, workload_id, certificate_id, issuer_id,
  actor_subject_id, correlation_id, reason_code
 ) VALUES (
- 'tenant-a', 'workload-event-revoked', 'certificate_revoked', 'workload-a',
- 'cert-a', 'issuer-a', 'human:security-admin', 'workload-corr-revoke',
+ 'tenant-a', 'workload-event-revoked', 'certificate_revoked', 'workload-final',
+ 'cert-final', 'issuer-final', 'human:security-admin', 'workload-corr-revoke-final',
  'smoke_revocation'
 );
 SQL
@@ -2961,7 +2961,7 @@ SQL
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align --command="
  SELECT status = 'revoked' AND revoked_at IS NOT NULL
  FROM aegis_authority.workload_certificates
- WHERE tenant_id = 'tenant-a' AND certificate_id = 'cert-a';
+ WHERE tenant_id = 'tenant-a' AND certificate_id = 'cert-final';
 " | grep -qx t
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 1
