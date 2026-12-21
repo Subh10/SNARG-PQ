@@ -1108,3 +1108,93 @@ fi
 rm -f "$race_first" "$race_second"
 trap - EXIT
 echo "Concurrent connector outbox claim contention check passed."
+
+TENANT_AUTHORITY_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0015_tenant_authority_registry.sql"
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$TENANT_AUTHORITY_MIGRATION"
+
+# Tenant authority schema: immutable issuer+subject uniqueness, explicit role
+# permissions, forced tenant RLS, and append-only authority audit history.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO aegis_authority.tenants
+ (tenant_id, tenant_slug, display_name, status)
+VALUES ('tenant-auth-a', 'tenant-auth-a', 'Tenant Auth A', 'active');
+
+INSERT INTO aegis_authority.principals
+ (principal_id, principal_type, auth_namespace, immutable_subject, status)
+VALUES
+ ('00000000-0000-4000-8000-000000000101', 'human',
+  'https://issuer.example.test', 'subject-101', 'active');
+
+INSERT INTO aegis_authority.tenant_roles
+ (tenant_id, role_id, role_name, is_builtin)
+VALUES ('tenant-auth-a', 'reader', 'Reader', true);
+
+INSERT INTO aegis_authority.tenant_role_permissions
+ (tenant_id, role_id, permission_scope)
+VALUES ('tenant-auth-a', 'reader', 'inventory.application.read');
+
+INSERT INTO aegis_authority.tenant_memberships
+ (tenant_id, principal_id, role_id, status, activated_at)
+VALUES ('tenant-auth-a', '00000000-0000-4000-8000-000000000101',
+        'reader', 'active', clock_timestamp());
+
+INSERT INTO aegis_authority.tenant_authority_audit_events
+ (tenant_id, actor_principal_id, event_type, target_principal_id,
+  decision, reason_code, correlation_id)
+VALUES ('tenant-auth-a', '00000000-0000-4000-8000-000000000101',
+        'membership_activated', '00000000-0000-4000-8000-000000000101',
+        'allow', 'smoke_test', 'tenant-auth-corr-1');
+SQL
+
+# Duplicate immutable identity must be rejected even if the caller supplies a new ID.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO aegis_authority.principals
+ (principal_id, principal_type, auth_namespace, immutable_subject, status)
+VALUES ('00000000-0000-4000-8000-000000000102', 'human',
+        'https://issuer.example.test', 'subject-101', 'active');
+SQL
+then
+  echo "ERROR: duplicate issuer+subject principal unexpectedly succeeded" >&2
+  exit 1
+fi
+
+# A non-owner runtime role can see only the selected tenant's authority rows.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 1
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-auth-a';
+SELECT count(*) FROM aegis_authority.tenant_memberships
+ WHERE principal_id = '00000000-0000-4000-8000-000000000101';
+ROLLBACK;
+SQL
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-b';
+SELECT count(*) FROM aegis_authority.tenant_memberships
+ WHERE principal_id = '00000000-0000-4000-8000-000000000101';
+ROLLBACK;
+SQL
+
+# Authority audit history rejects row mutation.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ UPDATE aegis_authority.tenant_authority_audit_events
+ SET reason_code = 'tampered'
+ WHERE correlation_id = 'tenant-auth-corr-1';
+"; then
+  echo "ERROR: tenant authority audit UPDATE unexpectedly succeeded" >&2
+  exit 1
+fi
+
+# The permission view exposes only active tenant, principal and membership tuples.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 1
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-auth-a';
+SELECT count(*) FROM aegis_authority.active_principal_permissions
+ WHERE permission_scope = 'inventory.application.read';
+ROLLBACK;
+SQL
+
+echo "PostgreSQL migrations and tenant-authority smoke checks passed."
