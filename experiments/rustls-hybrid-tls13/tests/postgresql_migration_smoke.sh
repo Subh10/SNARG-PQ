@@ -1221,7 +1221,7 @@ SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.enqueue_approved_connector_dispatch(
  'tenant-a', 'outbox-exec-1', 'workflow-approval-a', '1.0.0',
- 'step-approve', 'ticket_draft', session_user, 'approval-decision-key-1-middle',
+ 'step-approve', 'ticket_draft', session_user, 'approval-decision-key-1',
  'outbox-dispatch-key-1', decode(repeat('56', 32), 'hex')
 );
 COMMIT;
@@ -1296,7 +1296,7 @@ SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.enqueue_approved_connector_dispatch(
  'tenant-a', 'outbox-exec-race', 'workflow-approval-a', '1.0.0',
- 'step-approve', 'ticket_draft', session_user, 'approval-decision-key-1-middle',
+ 'step-approve', 'ticket_draft', session_user, 'approval-decision-key-1',
  'outbox-dispatch-race-key', decode(repeat('57', 32), 'hex')
 );
 COMMIT;
@@ -2259,7 +2259,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.create_connector_approval_request(
- 'tenant-a', 'workflow-a-approval-a', '1.0.0', 'step-approve',
+ 'tenant-a', 'workflow-a-approval-a-middle', '1.0.0', 'step-approve',
  'human:requester-a', 'approval-request-key-1-middle'
 );
 COMMIT;
@@ -2270,7 +2270,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.create_connector_approval_request(
- 'tenant-a', 'workflow-a-approval-a', '1.0.0', 'step-approve',
+ 'tenant-a', 'workflow-a-approval-a-middle', '1.0.0', 'step-approve',
  'human:requester-a', 'approval-request-key-1-middle'
 );
 COMMIT;
@@ -2281,7 +2281,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_approval_decision(
- 'tenant-a', 'workflow-a-approval-a', '1.0.0', 'step-approve',
+ 'tenant-a', 'workflow-a-approval-a-middle', '1.0.0', 'step-approve',
  'human:requester-a', 'approved', 'self approval attempt', 'approval-decision-self'
 );
 COMMIT;
@@ -2296,7 +2296,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_approval_decision(
- 'tenant-a', 'workflow-a-approval-a', '1.0.0', 'step-approve',
+ 'tenant-a', 'workflow-a-approval-a-middle', '1.0.0', 'step-approve',
  'human:forged-reviewer', 'approved', 'forged actor test', 'approval-decision-forged'
 );
 COMMIT;
@@ -2311,7 +2311,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_approval_decision(
- 'tenant-a', 'workflow-a-approval-a', '1.0.0', 'step-approve',
+ 'tenant-a', 'workflow-a-approval-a-middle', '1.0.0', 'step-approve',
  session_user, 'approved', 'Reviewed and approved exact step.', 'approval-decision-key-1-middle'
 );
 COMMIT;
@@ -2322,7 +2322,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_approval_decision(
- 'tenant-a', 'workflow-a-approval-a', '1.0.0', 'step-approve',
+ 'tenant-a', 'workflow-a-approval-a-middle', '1.0.0', 'step-approve',
  session_user, 'approved', 'Reviewed and approved exact step.', 'approval-decision-key-1-middle'
 );
 COMMIT;
@@ -2334,7 +2334,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_approved_connector_dispatch_intent(
- 'tenant-a', 'approved-dispatch-exec-1-middle', 'workflow-a-approval-a', '1.0.0',
+ 'tenant-a', 'approved-dispatch-exec-1-middle', 'workflow-a-approval-a-middle', '1.0.0',
  'step-approve', 'ticket_draft', session_user, 'approval-decision-key-1-middle',
  'approved-dispatch-key-1-middle', decode(repeat('12', 32), 'hex')
 );
@@ -2347,7 +2347,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_approved_connector_dispatch_intent(
- 'tenant-a', 'forged-approved-dispatch', 'workflow-a-approval-a', '1.0.0',
+ 'tenant-a', 'forged-approved-dispatch', 'workflow-a-approval-a-middle', '1.0.0',
  'step-approve', 'ticket_draft', 'human:other-reviewer', 'approval-decision-key-1-middle',
  'forged-dispatch-key', decode(repeat('34', 32), 'hex')
 );
@@ -2364,7 +2364,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.connector_approval_requests
- WHERE workflow_id = 'workflow-a-approval-a';
+ WHERE workflow_id = 'workflow-a-approval-a-middle';
 ROLLBACK;
 SQL
 
@@ -2373,7 +2373,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT aegis_authority.record_connector_approval_decision(
- 'tenant-a', 'workflow-a-approval-a', '1.0.0', 'step-approve',
+ 'tenant-a', 'workflow-a-approval-a-middle', '1.0.0', 'step-approve',
  'human:reviewer-b', 'approved', 'cross tenant attempt', 'cross-tenant-approval'
 );
 COMMIT;
@@ -2431,7 +2431,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.enqueue_approved_connector_dispatch(
- 'tenant-a', 'outbox-exec-1', 'workflow-a-approval-a', '1.0.0',
+ 'tenant-a', 'outbox-exec-1', 'workflow-a-approval-a-middle', '1.0.0',
  'step-approve', 'ticket_draft', session_user, 'approval-decision-key-1-middle',
  'outbox-dispatch-key-1-middle', decode(repeat('56', 32), 'hex')
 );
@@ -2506,7 +2506,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.enqueue_approved_connector_dispatch(
- 'tenant-a', 'outbox-exec-race', 'workflow-a-approval-a', '1.0.0',
+ 'tenant-a', 'outbox-exec-race', 'workflow-a-approval-a-middle', '1.0.0',
  'step-approve', 'ticket_draft', session_user, 'approval-decision-key-1-middle',
  'outbox-dispatch-race-key', decode(repeat('57', 32), 'hex')
 );
