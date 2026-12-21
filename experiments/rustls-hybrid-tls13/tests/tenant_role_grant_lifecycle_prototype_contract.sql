@@ -610,7 +610,7 @@ BEGIN
          audience, operation_scope, membership_version, decision_id)
     VALUES (pg_backend_pid(), pg_current_xact_id()::text,
             'grant-contract-other-tenant', 'approver-two', 'human',
-            'https://grant-contract.example', 'snarg-pq-postgresql', 'security.events.read',
+            'https://grant-contract.example', 'snarg-pq-postgresql', 'tenant.role_grants.approve',
             COALESCE((SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = 'grant-contract-other-tenant'), 0),
             decode('60112233445566778899aabbccddeeff', 'hex'));
     v_rejected := false;
@@ -644,7 +644,7 @@ BEGIN
          audience, operation_scope, membership_version, decision_id)
     VALUES (pg_backend_pid(), pg_current_xact_id()::text,
             v_tenant, 'approver-two', 'human', 'https://grant-contract.example',
-            'snarg-pq-postgresql', 'security.events.read',
+            'snarg-pq-postgresql', 'tenant.role_grants.approve',
             COALESCE((SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = v_tenant), 0),
             decode('70112233445566778899aabbccddeeff', 'hex'));
     PERFORM snarg_control.record_role_grant_approval(
