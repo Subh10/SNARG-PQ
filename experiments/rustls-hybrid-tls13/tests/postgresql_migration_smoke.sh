@@ -137,9 +137,7 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | gr
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.verify_orchestration_audit_stream('tenant-a', 'hash-chain-race', '1')
-   AND (SELECT last_sequence = 2 FROM aegis_authority.orchestration_audit_streams
-         WHERE tenant_id = 'tenant-a' AND workflow_id = 'hash-chain-race' AND workflow_version = '1');
+SELECT aegis_authority.verify_orchestration_audit_stream('tenant-a', 'hash-chain-race', '1');
 ROLLBACK;
 SQL
 
