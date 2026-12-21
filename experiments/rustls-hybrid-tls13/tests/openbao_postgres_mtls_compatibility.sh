@@ -169,7 +169,7 @@ bao_write "pki/revoke" "$revoke_payload" >/dev/null
 bao_read "pki/crl/pem" > "$WORK/client.crl"
 sudo install -o postgres -g postgres -m 0644 "$WORK/client.crl" "$PGDATA/snarg-client.crl"
 sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
-  --command="ALTER SYSTEM SET ssl_crl_file = 'snarg-rollover-client.crl'"
+  --command="ALTER SYSTEM SET ssl_crl_file = 'snarg-client.crl'"
 sudo pg_ctlcluster 16 main reload
 sleep 1
 if psql --no-psqlrc -Atqc "SELECT 1" >/dev/null 2>&1; then
@@ -222,7 +222,7 @@ sudo install -o postgres -g postgres -m 0644 "$WORK/rollover-root-ca.pem" "$PGDA
 sudo install -o postgres -g postgres -m 0644 "$WORK/rollover-client.crl" "$PGDATA/snarg-rollover-client.crl"
 sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
   --command="ALTER SYSTEM SET ssl_ca_file = 'snarg-client-ca-next.pem'" \
-  --command="ALTER SYSTEM SET ssl_crl_file = 'snarg-client.crl'"
+  --command="ALTER SYSTEM SET ssl_crl_file = 'snarg-rollover-client.crl'"
 sudo pg_ctlcluster 16 main restart
 sleep 1
 if PGSSLCERT="$WORK/exporter-renewed.crt" PGSSLKEY="$WORK/exporter-renewed.key" \
