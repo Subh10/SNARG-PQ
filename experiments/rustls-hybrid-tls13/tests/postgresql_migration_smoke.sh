@@ -1739,7 +1739,7 @@ INSERT INTO aegis_authority.workload_identity_audit_events (
  tenant_id, event_id, event_type, workload_id, certificate_id, issuer_id,
  actor_subject_id, correlation_id, reason_code
 ) VALUES (
- 'tenant-a', 'workload-event-revoked', 'certificate_revoked', 'workload-middle',
+ 'tenant-a', 'workload-event-revoked-middle', 'certificate_revoked', 'workload-middle',
  'cert-middle', 'issuer-middle', 'human:security-admin', 'workload-corr-revoke-middle',
  'smoke_revocation'
 );
@@ -2952,7 +2952,7 @@ INSERT INTO aegis_authority.workload_identity_audit_events (
  tenant_id, event_id, event_type, workload_id, certificate_id, issuer_id,
  actor_subject_id, correlation_id, reason_code
 ) VALUES (
- 'tenant-a', 'workload-event-revoked', 'certificate_revoked', 'workload-final',
+ 'tenant-a', 'workload-event-revoked-final', 'certificate_revoked', 'workload-final',
  'cert-final', 'issuer-final', 'human:security-admin', 'workload-corr-revoke-final',
  'smoke_revocation'
 );
