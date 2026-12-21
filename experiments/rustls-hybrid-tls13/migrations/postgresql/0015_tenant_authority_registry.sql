@@ -131,26 +131,8 @@ ALTER TABLE aegis_authority.tenant_authority_audit_events FORCE ROW LEVEL SECURI
 CREATE POLICY tenant_authority_audit_scope ON aegis_authority.tenant_authority_audit_events
  USING (tenant_id IS NULL OR tenant_id = nullif(current_setting('aegis.tenant_id', true), ''));
 
--- The broker's authorization query must join all three live lifecycle states and
--- the exact requested operation scope; this view is not itself a signed assertion.
-CREATE VIEW aegis_authority.active_principal_permissions
-WITH (security_barrier = true)
-AS
-SELECT m.tenant_id, p.principal_id, p.principal_type,
-       p.auth_namespace, p.immutable_subject, r.role_id,
-       rp.permission_scope, t.row_version AS tenant_version,
-       p.row_version AS principal_version, m.row_version AS membership_version
-  FROM aegis_authority.tenant_memberships m
-  JOIN aegis_authority.tenants t ON t.tenant_id = m.tenant_id
-  JOIN aegis_authority.principals p ON p.principal_id = m.principal_id
-  JOIN aegis_authority.tenant_roles r
-    ON r.tenant_id = m.tenant_id AND r.role_id = m.role_id
-  JOIN aegis_authority.tenant_role_permissions rp
-    ON rp.tenant_id = r.tenant_id AND rp.role_id = r.role_id
- WHERE t.status = 'active'
-   AND p.status = 'active'
-   AND m.status = 'active';
-
+-- Broker authorization must query the underlying relations with an explicit
+-- tenant predicate and a non-owner role; no owner-context view is exposed.
 REVOKE ALL ON aegis_authority.tenants,
     aegis_authority.principals,
     aegis_authority.tenant_roles,
@@ -158,7 +140,6 @@ REVOKE ALL ON aegis_authority.tenants,
     aegis_authority.tenant_memberships,
     aegis_authority.tenant_authority_audit_events
 FROM PUBLIC;
-REVOKE ALL ON aegis_authority.active_principal_permissions FROM PUBLIC;
 REVOKE ALL ON FUNCTION aegis_authority.reject_tenant_authority_audit_mutation() FROM PUBLIC;
 
 COMMIT;
