@@ -1019,7 +1019,8 @@ def assert_concurrent_role_grant_lifecycle(signing_key):
             try:
                 cur, _, _ = establish(
                     conn, signing_key, "tenant-a",
-                    subject_id="ci-grant-operator-one")
+                    subject_id="ci-grant-operator-one",
+                    operation_scope="tenant.role_grants.activate")
                 cur.execute("SET LOCAL lock_timeout = '8s'")
                 cur.execute("SET LOCAL statement_timeout = '12s'")
                 cur.execute("SET LOCAL ROLE snarg_broker_runtime")
@@ -1048,7 +1049,8 @@ def assert_concurrent_role_grant_lifecycle(signing_key):
             try:
                 cur, _, _ = establish(
                     conn, signing_key, "tenant-a",
-                    subject_id="ci-user-tenant-a")
+                    subject_id="ci-user-tenant-a",
+                    operation_scope="tenant.role_grants.delegate")
                 cur.execute("SET LOCAL lock_timeout = '8s'")
                 cur.execute("SET LOCAL statement_timeout = '12s'")
                 cur.execute("SET LOCAL ROLE snarg_broker_runtime")
