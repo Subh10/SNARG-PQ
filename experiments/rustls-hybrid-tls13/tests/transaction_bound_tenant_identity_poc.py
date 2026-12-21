@@ -839,7 +839,7 @@ def assert_concurrent_role_grant_lifecycle(signing_key):
             """)
             epoch_before_activation = cur.fetchone()[0]
 
-    def race_api(subjects, statement, args, label):
+    def race_api(subjects, statement, args, label, operation_scope):
         barrier = __import__("threading").Barrier(2)
         outcomes = []
         outcome_lock = __import__("threading").Lock()
@@ -847,7 +847,10 @@ def assert_concurrent_role_grant_lifecycle(signing_key):
         def worker(subject, suffix):
             conn = connect("snarg_runtime_a")
             try:
-                cur, _, _ = establish(conn, signing_key, "tenant-a", subject_id=subject)
+                cur, _, _ = establish(
+                    conn, signing_key, "tenant-a", subject_id=subject,
+                    operation_scope=operation_scope,
+                )
                 cur.execute("SET LOCAL lock_timeout = '5s'")
                 cur.execute("SET LOCAL statement_timeout = '10s'")
                 cur.execute("SET LOCAL ROLE snarg_broker_runtime")
@@ -889,7 +892,7 @@ def assert_concurrent_role_grant_lifecycle(signing_key):
         "SELECT snarg_control.activate_role_grant(%s,%s,%s)",
         lambda suffix: (request_id, bytes.fromhex("d1" * 32),
                         "ci-race-activate-" + suffix),
-        "activation",
+        "activation", "tenant.role_grants.activate",
     )
     grant_episode_id = activation_winner[1]
 
@@ -921,7 +924,7 @@ def assert_concurrent_role_grant_lifecycle(signing_key):
         "SELECT snarg_control.revoke_role_grant(%s,%s,%s)",
         lambda suffix: (grant_episode_id, "ci_concurrent_race",
                         "ci-race-revoke-" + suffix),
-        "revocation",
+        "revocation", "tenant.role_grants.revoke",
     )
 
     with psycopg2.connect(**ADMIN) as conn:
