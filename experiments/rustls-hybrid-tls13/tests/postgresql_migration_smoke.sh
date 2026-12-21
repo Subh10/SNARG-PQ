@@ -60,29 +60,6 @@ then
   exit 1
 fi
 
-# A legal hold protects the exact workflow stream; release requires an actor and reason.
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-INSERT INTO aegis_authority.orchestration_audit_legal_holds (
-  hold_id, tenant_id, workflow_id, workflow_version, reason, placed_by
-) VALUES (
-  '20000000-0000-4000-8000-000000000001', 'tenant-a', 'workflow-a', '1.0.0',
-  'F-04 retention smoke legal hold', 'human:security-admin'
-);
-UPDATE aegis_authority.orchestration_audit_legal_holds
-   SET released_by = 'human:security-admin',
-       released_at = clock_timestamp(),
-       release_reason = 'F-04 retention smoke completed'
- WHERE hold_id = '20000000-0000-4000-8000-000000000001';
-SQL
-
-if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
- DELETE FROM aegis_authority.orchestration_audit_legal_holds
- WHERE hold_id = '20000000-0000-4000-8000-000000000001';
-"; then
-  echo "ERROR: released legal hold was deletable" >&2
-  exit 1
-fi
-
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  TRUNCATE aegis_authority.orchestration_audit_events;
 "; then
@@ -740,6 +717,30 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align --command="
 " | grep -qx t
 
 echo "Durable tenant-scoped orchestration audit persistence checks passed."
+
+# A legal hold protects the exact workflow stream; release requires an actor and reason.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO aegis_authority.orchestration_audit_legal_holds (
+  hold_id, tenant_id, workflow_id, workflow_version, reason, placed_by
+) VALUES (
+  '20000000-0000-4000-8000-000000000001', 'tenant-a', 'workflow-a', '1.0.0',
+  'F-04 retention smoke legal hold', 'human:security-admin'
+);
+UPDATE aegis_authority.orchestration_audit_legal_holds
+   SET released_by = 'human:security-admin',
+       released_at = clock_timestamp(),
+       release_reason = 'F-04 retention smoke completed'
+ WHERE hold_id = '20000000-0000-4000-8000-000000000001';
+SQL
+
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ DELETE FROM aegis_authority.orchestration_audit_legal_holds
+ WHERE hold_id = '20000000-0000-4000-8000-000000000001';
+"; then
+  echo "ERROR: released legal hold was deletable" >&2
+  exit 1
+fi
+
 
 
 # Durable connector dispatch: tenant isolation, idempotent replay, digest conflict,
