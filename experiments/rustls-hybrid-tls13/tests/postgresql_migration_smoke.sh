@@ -196,7 +196,8 @@ SELECT pg_sleep(2);
 COMMIT;
 SQL
 hash_first_pid=$!
-sleep 0.2psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL' &
+sleep 0.2
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL' &
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
