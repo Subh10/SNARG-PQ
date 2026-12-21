@@ -839,7 +839,10 @@ def assert_concurrent_role_grant_lifecycle(signing_key):
             """)
             epoch_before_activation = cur.fetchone()[0]
 
-    def race_api(subjects, statement, args, label, operation_scope):
+    def race_api(
+        subjects, statement, args, label, operation_scope,
+        stale_authority_message=None,
+    ):
         barrier = __import__("threading").Barrier(2)
         outcomes = []
         outcome_lock = __import__("threading").Lock()
@@ -862,6 +865,10 @@ def assert_concurrent_role_grant_lifecycle(signing_key):
             except psycopg2.errors.UniqueViolation as exc:
                 conn.rollback()
                 result = ("duplicate", exc.pgcode, suffix)
+            except psycopg2.errors.InsufficientPrivilege as exc:
+                conn.rollback()
+                message = str(exc).split("\\nCONTEXT:", 1)[0].strip()
+                result = ("stale_authority", message, suffix)
             except Exception as exc:
                 conn.rollback()
                 result = ("error", repr(exc), suffix)
@@ -881,10 +888,14 @@ def assert_concurrent_role_grant_lifecycle(signing_key):
             thread.join(timeout=20)
         assert all(not thread.is_alive() for thread in threads), f"{label} race timed out"
         successes = [item for item in outcomes if item[0] == "success"]
-        duplicates = [item for item in outcomes if item[0] == "duplicate"]
-        assert len(successes) == 1 and len(duplicates) == 1 and len(outcomes) == 2, (
-            f"{label} race must have one committed winner and one unique-conflict loser: {outcomes!r}"
+        losers = [item for item in outcomes if item[0] in ("duplicate", "stale_authority")]
+        assert len(successes) == 1 and len(losers) == 1 and len(outcomes) == 2, (
+            f"{label} race must have one committed winner and one rejected loser: {outcomes!r}"
         )
+        if losers[0][0] == "stale_authority":
+            assert stale_authority_message is not None and losers[0][1] == stale_authority_message, (
+                f"{label} race was rejected for an unexpected authorization reason: {losers[0]!r}"
+            )
         return successes[0]
 
     activation_winner = race_api(
@@ -893,6 +904,7 @@ def assert_concurrent_role_grant_lifecycle(signing_key):
         lambda suffix: (request_id, bytes.fromhex("d1" * 32),
                         "ci-race-activate-" + suffix),
         "activation", "tenant.role_grants.activate",
+        "verified actor lacks role-grant activation authority",
     )
     grant_episode_id = activation_winner[1]
 
@@ -925,6 +937,7 @@ def assert_concurrent_role_grant_lifecycle(signing_key):
         lambda suffix: (grant_episode_id, "ci_concurrent_race",
                         "ci-race-revoke-" + suffix),
         "revocation", "tenant.role_grants.revoke",
+        "verified actor lacks role-grant revocation authority",
     )
 
     with psycopg2.connect(**ADMIN) as conn:
