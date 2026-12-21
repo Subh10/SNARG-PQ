@@ -67,8 +67,31 @@ BEGIN
     END IF;
     INSERT INTO aegis_authority.connector_approval_requests(
       tenant_id, workflow_id, workflow_version, step_id, requested_by, request_idempotency_key
-    ) VALUES (p_tenant_id, p_workflow_id, p_workflow_version, p_step_id, p_requested_by, p_request_idempotency_key);
-    RETURN 'created';
+    ) VALUES (p_tenant_id, p_workflow_id, p_workflow_version, p_step_id, p_requested_by, p_request_idempotency_key)
+    ON CONFLICT DO NOTHING
+    RETURNING * INTO v_existing;
+    IF FOUND THEN
+      RETURN 'created';
+    END IF;
+
+    -- Resolve idempotency-key replays after a conflict. DO NOTHING also
+    -- handles concurrent identical requests without surfacing a unique error.
+    SELECT * INTO v_existing
+      FROM aegis_authority.connector_approval_requests
+     WHERE tenant_id = p_tenant_id
+       AND request_idempotency_key = p_request_idempotency_key
+     FOR UPDATE;
+    IF FOUND THEN
+      IF v_existing.workflow_id = p_workflow_id
+         AND v_existing.workflow_version = p_workflow_version
+         AND v_existing.step_id = p_step_id
+         AND v_existing.requested_by = p_requested_by THEN
+        RETURN 'replayed';
+      END IF;
+      RAISE EXCEPTION 'connector approval idempotency key reused with different request';
+    END IF;
+
+    RAISE EXCEPTION 'connector approval request already exists';
 END;
 $request$;
 
