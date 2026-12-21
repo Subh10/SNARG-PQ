@@ -498,7 +498,10 @@ def assert_provisioning_revocation_serialization(signing_key):
     holder = connect("snarg_runtime_a")
     holder.autocommit = False
     try:
-        holder_cur, _, _ = establish(holder, signing_key, "tenant-a")
+        holder_cur, _, _ = establish(
+            holder, signing_key, "tenant-a",
+            operation_scope="tenant.memberships.provision",
+        )
 
         # Exercise the public authorization decision itself, not only the
         # provisioning function's internal authorization/locking path.
