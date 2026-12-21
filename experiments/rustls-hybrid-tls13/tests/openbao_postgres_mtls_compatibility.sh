@@ -208,7 +208,13 @@ sudo install -o postgres -g postgres -m 0644 "$WORK/ca-overlap.pem" "$PGDATA/sna
 sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
   --command="ALTER SYSTEM SET ssl_ca_file = 'snarg-client-ca-overlap.pem'" \
   --command="ALTER SYSTEM SET ssl_crl_file = 'snarg-client-crl-overlap.pem'"
-sudo pg_ctlcluster 16 main restart
+if ! sudo pg_ctlcluster 16 main restart; then
+  echo "PostgreSQL failed to restart during CA overlap; dumping service diagnostics" >&2
+  sudo systemctl status postgresql@16-main.service --no-pager >&2 || true
+  sudo journalctl -u postgresql@16-main.service -n 100 --no-pager >&2 || true
+  sudo tail -n 100 /var/log/postgresql/postgresql-16-main.log >&2 || true
+  exit 1
+fi
 sleep 1
 PGSSLCERT="$WORK/exporter-renewed.crt" PGSSLKEY="$WORK/exporter-renewed.key" \
   psql --no-psqlrc --set ON_ERROR_STOP=1 -Atqc "SELECT current_user" |
@@ -223,7 +229,13 @@ sudo install -o postgres -g postgres -m 0644 "$WORK/rollover-client.crl" "$PGDAT
 sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
   --command="ALTER SYSTEM SET ssl_ca_file = 'snarg-client-ca-next.pem'" \
   --command="ALTER SYSTEM SET ssl_crl_file = 'snarg-rollover-client.crl'"
-sudo pg_ctlcluster 16 main restart
+if ! sudo pg_ctlcluster 16 main restart; then
+  echo "PostgreSQL failed to restart during CA cutover; dumping service diagnostics" >&2
+  sudo systemctl status postgresql@16-main.service --no-pager >&2 || true
+  sudo journalctl -u postgresql@16-main.service -n 100 --no-pager >&2 || true
+  sudo tail -n 100 /var/log/postgresql/postgresql-16-main.log >&2 || true
+  exit 1
+fi
 sleep 1
 if PGSSLCERT="$WORK/exporter-renewed.crt" PGSSLKEY="$WORK/exporter-renewed.key" \
    psql --no-psqlrc -Atqc "SELECT 1" >/dev/null 2>&1; then
