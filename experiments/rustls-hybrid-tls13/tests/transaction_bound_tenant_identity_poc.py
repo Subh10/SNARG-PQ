@@ -307,7 +307,7 @@ def assert_provisioning_denied(signing_key):
         cur, challenge, "tenant-a", subject_id="ci-unprivileged-tenant-a",
         operation_scope="tenant.memberships.provision"
     )
-    signature = signing_key.sign(assertion).signature
+    signature = signing_key.sign(b"SNARG-PQ/TENANT-ASSERTION/v1\x00" + assertion).signature
     cur.execute(
         "SELECT snarg_identity.verify_assertion(%s,%s)",
         (Binary(assertion), Binary(signature)),
@@ -685,7 +685,7 @@ def assert_signed_rejected(signing_key, tenant, **claim_overrides):
     cur.execute("SELECT * FROM snarg_identity.issue_challenge()")
     challenge = cur.fetchone()
     assertion = make_assertion(cur, challenge, tenant, **claim_overrides)
-    signature = signing_key.sign(assertion).signature
+    signature = signing_key.sign(b"SNARG-PQ/TENANT-ASSERTION/v1\x00" + assertion).signature
     cur.execute(
         "SELECT snarg_identity.verify_assertion(%s,%s)",
         (Binary(assertion), Binary(signature)),
@@ -1269,7 +1269,7 @@ def main():
     cur_a.execute("SELECT * FROM snarg_identity.issue_challenge()")
     challenge_b = cur_a.fetchone()
     assertion_b = make_assertion(cur_a, challenge_b, "tenant-b")
-    signature_b = signing_key.sign(assertion_b).signature
+    signature_b = signing_key.sign(b"SNARG-PQ/TENANT-ASSERTION/v1\x00" + assertion_b).signature
     cur_a.execute(
         "SELECT snarg_identity.verify_assertion(%s,%s)",
         (Binary(assertion_b), Binary(signature_b)),
@@ -1322,7 +1322,7 @@ def main():
     pooled_challenge = pooled_cur.fetchone()
     assert pooled_challenge[1] == pinned_pid, "PgBouncer changed backend before challenge issuance"
     pooled_assertion = make_assertion(pooled_cur, pooled_challenge, "tenant-a")
-    pooled_signature = signing_key.sign(pooled_assertion).signature
+    pooled_signature = signing_key.sign(b"SNARG-PQ/TENANT-ASSERTION/v1\x00" + pooled_assertion).signature
     pooled_cur.execute("SELECT pg_backend_pid()")
     assert pooled_cur.fetchone()[0] == pinned_pid, "PgBouncer changed backend during broker signing"
     pooled_cur.execute(
@@ -1403,7 +1403,7 @@ def main():
     pooled_cur.execute("SELECT * FROM snarg_identity.issue_challenge()")
     pooled_challenge_b = pooled_cur.fetchone()
     pooled_assertion_b = make_assertion(pooled_cur, pooled_challenge_b, "tenant-b")
-    pooled_signature_b = signing_key.sign(pooled_assertion_b).signature
+    pooled_signature_b = signing_key.sign(b"SNARG-PQ/TENANT-ASSERTION/v1\x00" + pooled_assertion_b).signature
     pooled_cur.execute(
         "SELECT snarg_identity.verify_assertion(%s,%s)",
         (Binary(pooled_assertion_b), Binary(pooled_signature_b)),
@@ -1440,7 +1440,7 @@ def main():
         expired_cur, expired_challenge, "tenant-a",
         issued_at=now - 120, expires_at=now - 1,
     )
-    expired_signature = signing_key.sign(expired_assertion).signature
+    expired_signature = signing_key.sign(b"SNARG-PQ/TENANT-ASSERTION/v1\x00" + expired_assertion).signature
     expired_cur.execute(
         "SELECT snarg_identity.verify_assertion(%s,%s)",
         (Binary(expired_assertion), Binary(expired_signature)),
@@ -1458,7 +1458,7 @@ def main():
     wrong_assertion = make_assertion(
         wrong_cur, wrong_challenge, "tenant-a", audience="another-service"
     )
-    wrong_signature = signing_key.sign(wrong_assertion).signature
+    wrong_signature = signing_key.sign(b"SNARG-PQ/TENANT-ASSERTION/v1\x00" + wrong_assertion).signature
     wrong_cur.execute(
         "SELECT snarg_identity.verify_assertion(%s,%s)",
         (Binary(wrong_assertion), Binary(wrong_signature)),
@@ -1496,7 +1496,7 @@ def main():
     malformed_cur.execute("SELECT * FROM snarg_identity.issue_challenge()")
     malformed_cur.fetchone()
     malformed_bytes = b"[]"
-    malformed_signature = signing_key.sign(malformed_bytes).signature
+    malformed_signature = signing_key.sign(b"SNARG-PQ/TENANT-ASSERTION/v1\x00" + malformed_bytes).signature
     malformed_cur.execute(
         "SELECT snarg_identity.verify_assertion(%s,%s)",
         (Binary(malformed_bytes), Binary(malformed_signature)),
@@ -1526,7 +1526,7 @@ def main():
     revoked_cur.execute("SELECT * FROM snarg_identity.issue_challenge()")
     revoked_challenge = revoked_cur.fetchone()
     revoked_assertion = make_assertion(revoked_cur, revoked_challenge, "tenant-a")
-    revoked_signature = signing_key.sign(revoked_assertion).signature
+    revoked_signature = signing_key.sign(b"SNARG-PQ/TENANT-ASSERTION/v1\x00" + revoked_assertion).signature
     with psycopg2.connect(**ADMIN) as admin_conn:
         with admin_conn.cursor() as admin_cur:
             admin_cur.execute(
