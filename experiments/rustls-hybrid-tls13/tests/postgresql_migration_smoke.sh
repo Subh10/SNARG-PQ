@@ -2559,16 +2559,16 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.append_orchestration_audit_event(
- '00000000-0000-4000-8000-000000000101', 'tenant-a', 'hash-chain-flow', '1',
- 'workflow_planned', NULL, session_user, 'hash-chain-key-1'
+ '00000000-0000-4000-8000-000000000201', 'tenant-a', 'hash-chain-flow-final', '1',
+ 'workflow_planned', NULL, session_user, 'hash-chain-final-key-1'
 );
 SELECT aegis_authority.append_orchestration_audit_event(
- '00000000-0000-4000-8000-000000000102', 'tenant-a', 'hash-chain-flow', '1',
- 'approval_requested', 'step-a', session_user, 'hash-chain-key-2'
+ '00000000-0000-4000-8000-000000000202', 'tenant-a', 'hash-chain-flow-final', '1',
+ 'approval_requested', 'step-a', session_user, 'hash-chain-final-key-2'
 );
 SELECT aegis_authority.append_orchestration_audit_event(
- '00000000-0000-4000-8000-000000000103', 'tenant-a', 'hash-chain-flow', '1',
- 'dry_run_completed', NULL, session_user, 'hash-chain-key-3'
+ '00000000-0000-4000-8000-000000000203', 'tenant-a', 'hash-chain-flow-final', '1',
+ 'dry_run_completed', NULL, session_user, 'hash-chain-final-key-3'
 );
 COMMIT;
 SQL
@@ -2576,7 +2576,7 @@ SQL
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx t
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.verify_orchestration_audit_stream('tenant-a', 'hash-chain-flow', '1');
+SELECT aegis_authority.verify_orchestration_audit_stream('tenant-a', 'hash-chain-flow-final', '1');
 ROLLBACK;
 SQL
 
@@ -2586,10 +2586,10 @@ BEGIN;
 ALTER TABLE aegis_authority.orchestration_audit_events DISABLE TRIGGER orchestration_audit_events_no_update_delete;
 UPDATE aegis_authority.orchestration_audit_events
    SET actor_id = 'tampered-actor'
- WHERE tenant_id = 'tenant-a' AND workflow_id = 'hash-chain-flow'
+ WHERE tenant_id = 'tenant-a' AND workflow_id = 'hash-chain-flow-final'
    AND workflow_version = '1' AND sequence = 2;ALTER TABLE aegis_authority.orchestration_audit_events ENABLE TRIGGER orchestration_audit_events_no_update_delete;
 SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.verify_orchestration_audit_stream('tenant-a', 'hash-chain-flow', '1');
+SELECT aegis_authority.verify_orchestration_audit_stream('tenant-a', 'hash-chain-flow-final', '1');
 ROLLBACK;
 SQL
 
@@ -2598,11 +2598,11 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | gr
 BEGIN;
 ALTER TABLE aegis_authority.orchestration_audit_events DISABLE TRIGGER orchestration_audit_events_no_update_delete;
 DELETE FROM aegis_authority.orchestration_audit_events
- WHERE tenant_id = 'tenant-a' AND workflow_id = 'hash-chain-flow'
+ WHERE tenant_id = 'tenant-a' AND workflow_id = 'hash-chain-flow-final'
    AND workflow_version = '1' AND sequence = 2;
 ALTER TABLE aegis_authority.orchestration_audit_events ENABLE TRIGGER orchestration_audit_events_no_update_delete;
 SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.verify_orchestration_audit_stream('tenant-a', 'hash-chain-flow', '1');
+SELECT aegis_authority.verify_orchestration_audit_stream('tenant-a', 'hash-chain-flow-final', '1');
 ROLLBACK;
 SQL
 
@@ -2612,8 +2612,8 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.append_orchestration_audit_event(
- '00000000-0000-4000-8000-000000000104', 'tenant-a', 'hash-chain-race', '1',
- 'workflow_planned', NULL, session_user, 'hash-chain-race-1'
+ '00000000-0000-4000-8000-000000000204', 'tenant-a', 'hash-chain-race-final', '1',
+ 'workflow_planned', NULL, session_user, 'hash-chain-race-final-1'
 );
 SELECT pg_sleep(2);
 COMMIT;
@@ -2625,8 +2625,8 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.append_orchestration_audit_event(
- '00000000-0000-4000-8000-000000000105', 'tenant-a', 'hash-chain-race', '1',
- 'dry_run_completed', NULL, session_user, 'hash-chain-race-2'
+ '00000000-0000-4000-8000-000000000205', 'tenant-a', 'hash-chain-race-final', '1',
+ 'dry_run_completed', NULL, session_user, 'hash-chain-race-final-2'
 );
 COMMIT;
 SQL
@@ -2637,7 +2637,7 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | gr
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.verify_orchestration_audit_stream('tenant-a', 'hash-chain-race', '1');
+SELECT aegis_authority.verify_orchestration_audit_stream('tenant-a', 'hash-chain-race-final', '1');
 ROLLBACK;
 SQL
 
