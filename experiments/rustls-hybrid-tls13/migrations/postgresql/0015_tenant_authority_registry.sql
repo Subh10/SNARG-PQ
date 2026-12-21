@@ -41,7 +41,7 @@ CREATE TABLE aegis_authority.tenant_role_permissions (
     tenant_id text NOT NULL,
     role_id text NOT NULL,
     permission_scope text NOT NULL CHECK (
-      permission_scope ~ '^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*){1,5}$'
+      permission_scope ~ '^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*){1,5}$'
       AND length(permission_scope) <= 200
     ),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
