@@ -243,12 +243,16 @@ def make_assertion(cur, challenge, tenant, *, issued_at=None, expires_at=None,
     return bytes(payload)
 
 
-def establish(conn, signing_key, tenant, *, subject_id=None):
+def establish(conn, signing_key, tenant, *, subject_id=None,
+             operation_scope="security.events.read"):
     conn.autocommit = False
     cur = conn.cursor()
     cur.execute("SELECT * FROM snarg_identity.issue_challenge()")
     challenge = cur.fetchone()
-    assertion = make_assertion(cur, challenge, tenant, subject_id=subject_id)
+    assertion = make_assertion(
+        cur, challenge, tenant, subject_id=subject_id,
+        operation_scope=operation_scope,
+    )
     signature = signing_key.sign(b"SNARG-PQ/TENANT-ASSERTION/v1\x00" + assertion).signature
 
     # A second backend must not be able to consume a challenge bound to this
