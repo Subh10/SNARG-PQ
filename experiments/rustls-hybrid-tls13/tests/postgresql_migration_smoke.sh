@@ -1192,7 +1192,9 @@ GRANT EXECUTE ON FUNCTION aegis_authority.retry_connector_dispatch_outbox(text, 
 GRANT SELECT ON aegis_authority.connector_dispatch_outbox TO aegis_tenant_test;
 SQL
 
-# The outbox is writable only through its SECURITY DEFINER contract functions.# Runtime workers must not be able to bypass approval, tenant checks, or lease fencing.psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 'f|f|f|f'
+# The outbox is writable only through its SECURITY DEFINER contract functions.
+# Runtime workers must not be able to bypass approval, tenant checks, or lease fencing.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 'f|f|f|f'
 SELECT
  has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_outbox', 'INSERT'),
  has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_outbox', 'UPDATE'),
@@ -2984,7 +2986,8 @@ then
   exit 1
 fi
 
-# Tenant-scoped composite foreign keys must reject a foreign-tenant binding.if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+# Tenant-scoped composite foreign keys must reject a foreign-tenant binding.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
   INSERT INTO aegis_authority.agent_invocation_bindings (
     tenant_id, agent_id, binding_id, principal_type, subject_id,
     environment, not_before, expires_at, created_by
@@ -3168,7 +3171,8 @@ then
   exit 1
 fi
 
-# A provider webhook event can be recorded only once within its tenant/provider scope.if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+# A provider webhook event can be recorded only once within its tenant/provider scope.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO aegis_authority.tool_provider_observations (
  observation_id, tenant_id, execution_id, provider, observation_type,
  provider_event_id, evidence_digest
@@ -3183,7 +3187,8 @@ then
   exit 1
 fi
 
-# Provider observations are append-only.if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+# Provider observations are append-only.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  UPDATE aegis_authority.tool_provider_observations
  SET provider_status = 'succeeded'
  WHERE provider_event_id = 'evt_test123';
