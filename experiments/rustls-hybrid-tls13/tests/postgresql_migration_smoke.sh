@@ -2009,13 +2009,13 @@ DECLARE
     second_sequence bigint;
 BEGIN
     first_sequence := aegis_authority.append_orchestration_audit_event(
-        '10000000-0000-4000-8000-000000000001', 'tenant-a', 'workflow-a', '1.0.0',
-        'workflow_planned', NULL, 'human:operator-final', 'audit-key-001'
+        '10000000-0000-4000-8000-000000000001-middle', 'tenant-a', 'workflow-a-middle', '1.0.0',
+        'workflow_planned', NULL, 'human:operator-final', 'audit-key-001-middle'
     );
     second_sequence := aegis_authority.append_orchestration_audit_event(
-        '10000000-0000-4000-8000-000000000002', 'tenant-a', 'workflow-a', '1.0.0',
+        '10000000-0000-4000-8000-000000000002-middle', 'tenant-a', 'workflow-a-middle', '1.0.0',
         'approval_requested', 'step-1',
-        'human:operator-final', 'audit-key-002'
+        'human:operator-final', 'audit-key-002-middle'
     );
     IF first_sequence <> 1 OR second_sequence <> 2 THEN
         RAISE EXCEPTION 'unexpected audit sequence values: %, %', first_sequence, second_sequence;
@@ -2031,7 +2031,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.orchestration_audit_events
- WHERE workflow_id = 'workflow-a';
+ WHERE workflow_id = 'workflow-a-middle';
 ROLLBACK;
 SQL
 
@@ -2040,9 +2040,9 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT aegis_authority.append_orchestration_audit_event(
- '10000000-0000-4000-8000-000000000003', 'tenant-a', 'workflow-a', '1.0.0',
+ '10000000-0000-4000-8000-000000000003-middle', 'tenant-a', 'workflow-a-middle', '1.0.0',
  'dry_run_completed', NULL,
- 'human:operator-b', 'audit-key-003'
+ 'human:operator-b', 'audit-key-003-middle'
 );
 COMMIT;
 SQL
@@ -2057,9 +2057,9 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.append_orchestration_audit_event(
- '10000000-0000-4000-8000-000000000004', 'tenant-a', 'workflow-a', '1.0.0',
+ '10000000-0000-4000-8000-000000000004-middle', 'tenant-a', 'workflow-a-middle', '1.0.0',
  'dry_run_completed', NULL,
- 'human:operator-final', 'audit-key-001'
+ 'human:operator-final', 'audit-key-001-middle'
 );
 COMMIT;
 SQL
@@ -2072,7 +2072,7 @@ fi
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  UPDATE aegis_authority.orchestration_audit_events
  SET actor_id = 'tampered'
- WHERE event_id = '10000000-0000-4000-8000-000000000001';
+ WHERE event_id = '10000000-0000-4000-8000-000000000001-middle';
 "; then
   echo "ERROR: orchestration audit UPDATE unexpectedly succeeded" >&2
   exit 1
@@ -2080,7 +2080,7 @@ fi
 
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  DELETE FROM aegis_authority.orchestration_audit_events
- WHERE event_id = '10000000-0000-4000-8000-000000000001';
+ WHERE event_id = '10000000-0000-4000-8000-000000000001-middle';
 "; then
   echo "ERROR: orchestration audit DELETE unexpectedly succeeded" >&2
   exit 1
@@ -2089,11 +2089,11 @@ fi
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align --command="
  SELECT
    (SELECT last_sequence FROM aegis_authority.orchestration_audit_streams
-     WHERE tenant_id='tenant-a' AND workflow_id='workflow-a' AND workflow_version='1.0.0') = 2
+     WHERE tenant_id='tenant-a' AND workflow_id='workflow-a-middle' AND workflow_version='1.0.0') = 2
    AND (SELECT count(*) FROM aegis_authority.orchestration_audit_events
-     WHERE tenant_id='tenant-a' AND workflow_id='workflow-a' AND workflow_version='1.0.0') = 2
+     WHERE tenant_id='tenant-a' AND workflow_id='workflow-a-middle' AND workflow_version='1.0.0') = 2
    AND (SELECT min(recorded_at) < max(recorded_at) FROM aegis_authority.orchestration_audit_events
-     WHERE tenant_id='tenant-a' AND workflow_id='workflow-a' AND workflow_version='1.0.0');
+     WHERE tenant_id='tenant-a' AND workflow_id='workflow-a-middle' AND workflow_version='1.0.0');
 " | grep -qx t
 
 echo "Durable tenant-scoped orchestration audit persistence checks passed."
@@ -2103,19 +2103,19 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO aegis_authority.orchestration_audit_legal_holds (
   hold_id, tenant_id, workflow_id, workflow_version, reason, placed_by
 ) VALUES (
-  '20000000-0000-4000-8000-000000000001', 'tenant-a', 'workflow-a', '1.0.0',
+  '20000000-0000-4000-8000-000000000001-middle', 'tenant-a', 'workflow-a-middle', '1.0.0',
   'F-04 retention smoke legal hold', 'human:security-admin'
 );
 UPDATE aegis_authority.orchestration_audit_legal_holds
    SET released_by = 'human:security-admin',
        released_at = clock_timestamp(),
        release_reason = 'F-04 retention smoke completed'
- WHERE hold_id = '20000000-0000-4000-8000-000000000001';
+ WHERE hold_id = '20000000-0000-4000-8000-000000000001-middle';
 SQL
 
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  DELETE FROM aegis_authority.orchestration_audit_legal_holds
- WHERE hold_id = '20000000-0000-4000-8000-000000000001';
+ WHERE hold_id = '20000000-0000-4000-8000-000000000001-middle';
 "; then
   echo "ERROR: released legal hold was deletable" >&2
   exit 1
@@ -2137,9 +2137,9 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_dispatch_intent(
- 'tenant-a', 'dispatch-exec-1', 'workflow-dispatch-a', '1.0.0', 'step-1',
- 'local_evidence_reader', session_user, 'approval-key-1',
- 'dispatch-key-1', decode(repeat('ab', 32), 'hex')
+ 'tenant-a', 'dispatch-exec-1-middle', 'workflow-dispatch-a-middle', '1.0.0', 'step-1',
+ 'local_evidence_reader', session_user, 'approval-key-1-middle',
+ 'dispatch-key-1-middle', decode(repeat('ab', 32), 'hex')
 );
 COMMIT;
 SQL
@@ -2149,9 +2149,9 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_dispatch_intent(
- 'tenant-a', 'dispatch-exec-retry', 'workflow-dispatch-a', '1.0.0', 'step-1',
- 'local_evidence_reader', session_user, 'approval-key-1',
- 'dispatch-key-1', decode(repeat('ab', 32), 'hex')
+ 'tenant-a', 'dispatch-exec-retry-middle', 'workflow-dispatch-a-middle', '1.0.0', 'step-1',
+ 'local_evidence_reader', session_user, 'approval-key-1-middle',
+ 'dispatch-key-1-middle', decode(repeat('ab', 32), 'hex')
 );
 COMMIT;
 SQL
@@ -2161,9 +2161,9 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_dispatch_intent(
- 'tenant-a', 'dispatch-exec-conflict', 'workflow-dispatch-a', '1.0.0', 'step-1',
- 'local_evidence_reader', session_user, 'approval-key-1',
- 'dispatch-key-1', decode(repeat('cd', 32), 'hex')
+ 'tenant-a', 'dispatch-exec-conflict', 'workflow-dispatch-a-middle', '1.0.0', 'step-1',
+ 'local_evidence_reader', session_user, 'approval-key-1-middle',
+ 'dispatch-key-1-middle', decode(repeat('cd', 32), 'hex')
 );
 COMMIT;
 SQL
@@ -2178,7 +2178,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.revoke_connector_dispatch_scope(
- 'tenant-a', 'workflow-dispatch-a', '1.0.0', 'step-1',
+ 'tenant-a', 'workflow-dispatch-a-middle', '1.0.0', 'step-1',
  'human:security-admin', 'approval revoked by security review', 'revoke-key-1'
 );
 COMMIT;
@@ -2188,7 +2188,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_dispatch_intent(
- 'tenant-a', 'dispatch-exec-after-revoke', 'workflow-dispatch-a', '1.0.0', 'step-1', 'local_evidence_reader', session_user, 'approval-key-1',
+ 'tenant-a', 'dispatch-exec-after-revoke', 'workflow-dispatch-a-middle', '1.0.0', 'step-1', 'local_evidence_reader', session_user, 'approval-key-1-middle',
  'dispatch-key-after-revoke', decode(repeat('ef', 32), 'hex')
 );
 COMMIT;
@@ -2204,7 +2204,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.connector_dispatch_intents
- WHERE execution_id = 'dispatch-exec-1';
+ WHERE execution_id = 'dispatch-exec-1-middle';
 ROLLBACK;
 SQL
 
@@ -2213,7 +2213,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.connector_dispatch_revocations
- WHERE workflow_id = 'workflow-dispatch-a';
+ WHERE workflow_id = 'workflow-dispatch-a-middle';
 ROLLBACK;
 SQL
 
@@ -2222,8 +2222,8 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT aegis_authority.record_connector_dispatch_intent(
- 'tenant-a', 'cross-tenant-exec', 'workflow-dispatch-a', '1.0.0', 'step-1',
- 'local_evidence_reader', session_user, 'approval-key-1',
+ 'tenant-a', 'cross-tenant-exec', 'workflow-dispatch-a-middle', '1.0.0', 'step-1',
+ 'local_evidence_reader', session_user, 'approval-key-1-middle',
  'cross-tenant-key', decode(repeat('ab', 32), 'hex')
 );
 COMMIT;
@@ -2259,7 +2259,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.create_connector_approval_request(
- 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
+ 'tenant-a', 'workflow-a-middlepproval-a', '1.0.0', 'step-approve',
  'human:requester-a', 'approval-request-key-1'
 );
 COMMIT;
@@ -2270,7 +2270,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.create_connector_approval_request(
- 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
+ 'tenant-a', 'workflow-a-middlepproval-a', '1.0.0', 'step-approve',
  'human:requester-a', 'approval-request-key-1'
 );
 COMMIT;
@@ -2281,7 +2281,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_approval_decision(
- 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
+ 'tenant-a', 'workflow-a-middlepproval-a', '1.0.0', 'step-approve',
  'human:requester-a', 'approved', 'self approval attempt', 'approval-decision-self'
 );
 COMMIT;
@@ -2296,7 +2296,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_approval_decision(
- 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
+ 'tenant-a', 'workflow-a-middlepproval-a', '1.0.0', 'step-approve',
  'human:forged-reviewer', 'approved', 'forged actor test', 'approval-decision-forged'
 );
 COMMIT;
@@ -2311,7 +2311,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_approval_decision(
- 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
+ 'tenant-a', 'workflow-a-middlepproval-a', '1.0.0', 'step-approve',
  session_user, 'approved', 'Reviewed and approved exact step.', 'approval-decision-key-1'
 );
 COMMIT;
@@ -2322,7 +2322,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_approval_decision(
- 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
+ 'tenant-a', 'workflow-a-middlepproval-a', '1.0.0', 'step-approve',
  session_user, 'approved', 'Reviewed and approved exact step.', 'approval-decision-key-1'
 );
 COMMIT;
@@ -2334,9 +2334,9 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_approved_connector_dispatch_intent(
- 'tenant-a', 'approved-dispatch-exec-1', 'workflow-approval-a', '1.0.0',
+ 'tenant-a', 'approved-dispatch-exec-1-middle', 'workflow-a-middlepproval-a', '1.0.0',
  'step-approve', 'ticket_draft', session_user, 'approval-decision-key-1',
- 'approved-dispatch-key-1', decode(repeat('12', 32), 'hex')
+ 'approved-dispatch-key-1-middle', decode(repeat('12', 32), 'hex')
 );
 COMMIT;
 SQL
@@ -2347,7 +2347,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_approved_connector_dispatch_intent(
- 'tenant-a', 'forged-approved-dispatch', 'workflow-approval-a', '1.0.0',
+ 'tenant-a', 'forged-approved-dispatch', 'workflow-a-middlepproval-a', '1.0.0',
  'step-approve', 'ticket_draft', 'human:other-reviewer', 'approval-decision-key-1',
  'forged-dispatch-key', decode(repeat('34', 32), 'hex')
 );
@@ -2364,7 +2364,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.connector_approval_requests
- WHERE workflow_id = 'workflow-approval-a';
+ WHERE workflow_id = 'workflow-a-middlepproval-a';
 ROLLBACK;
 SQL
 
@@ -2373,7 +2373,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT aegis_authority.record_connector_approval_decision(
- 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
+ 'tenant-a', 'workflow-a-middlepproval-a', '1.0.0', 'step-approve',
  'human:reviewer-b', 'approved', 'cross tenant attempt', 'cross-tenant-approval'
 );
 COMMIT;
@@ -2431,9 +2431,9 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.enqueue_approved_connector_dispatch(
- 'tenant-a', 'outbox-exec-1', 'workflow-approval-a', '1.0.0',
+ 'tenant-a', 'outbox-exec-1', 'workflow-a-middlepproval-a', '1.0.0',
  'step-approve', 'ticket_draft', session_user, 'approval-decision-key-1',
- 'outbox-dispatch-key-1', decode(repeat('56', 32), 'hex')
+ 'outbox-dispatch-key-1-middle', decode(repeat('56', 32), 'hex')
 );
 COMMIT;
 SQL
@@ -2506,7 +2506,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.enqueue_approved_connector_dispatch(
- 'tenant-a', 'outbox-exec-race', 'workflow-approval-a', '1.0.0',
+ 'tenant-a', 'outbox-exec-race', 'workflow-a-middlepproval-a', '1.0.0',
  'step-approve', 'ticket_draft', session_user, 'approval-decision-key-1',
  'outbox-dispatch-race-key', decode(repeat('57', 32), 'hex')
 );
@@ -3226,13 +3226,13 @@ DECLARE
     second_sequence bigint;
 BEGIN
     first_sequence := aegis_authority.append_orchestration_audit_event(
-        '10000000-0000-4000-8000-000000000001', 'tenant-a', 'workflow-a', '1.0.0',
-        'workflow_planned', NULL, 'human:operator-a', 'audit-key-001'
+        '10000000-0000-4000-8000-000000000001-final', 'tenant-a', 'workflow-a-final', '1.0.0',
+        'workflow_planned', NULL, 'human:operator-a', 'audit-key-001-final'
     );
     second_sequence := aegis_authority.append_orchestration_audit_event(
-        '10000000-0000-4000-8000-000000000002', 'tenant-a', 'workflow-a', '1.0.0',
+        '10000000-0000-4000-8000-000000000002-final', 'tenant-a', 'workflow-a-final', '1.0.0',
         'approval_requested', 'step-1',
-        'human:operator-a', 'audit-key-002'
+        'human:operator-a', 'audit-key-002-final'
     );
     IF first_sequence <> 1 OR second_sequence <> 2 THEN
         RAISE EXCEPTION 'unexpected audit sequence values: %, %', first_sequence, second_sequence;
@@ -3248,7 +3248,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.orchestration_audit_events
- WHERE workflow_id = 'workflow-a';
+ WHERE workflow_id = 'workflow-a-final';
 ROLLBACK;
 SQL
 
@@ -3257,9 +3257,9 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT aegis_authority.append_orchestration_audit_event(
- '10000000-0000-4000-8000-000000000003', 'tenant-a', 'workflow-a', '1.0.0',
+ '10000000-0000-4000-8000-000000000003-final', 'tenant-a', 'workflow-a-final', '1.0.0',
  'dry_run_completed', NULL,
- 'human:operator-b', 'audit-key-003'
+ 'human:operator-b', 'audit-key-003-final'
 );
 COMMIT;
 SQL
@@ -3274,9 +3274,9 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.append_orchestration_audit_event(
- '10000000-0000-4000-8000-000000000004', 'tenant-a', 'workflow-a', '1.0.0',
+ '10000000-0000-4000-8000-000000000004-final', 'tenant-a', 'workflow-a-final', '1.0.0',
  'dry_run_completed', NULL,
- 'human:operator-a', 'audit-key-001'
+ 'human:operator-a', 'audit-key-001-final'
 );
 COMMIT;
 SQL
@@ -3289,7 +3289,7 @@ fi
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  UPDATE aegis_authority.orchestration_audit_events
  SET actor_id = 'tampered'
- WHERE event_id = '10000000-0000-4000-8000-000000000001';
+ WHERE event_id = '10000000-0000-4000-8000-000000000001-final';
 "; then
   echo "ERROR: orchestration audit UPDATE unexpectedly succeeded" >&2
   exit 1
@@ -3297,7 +3297,7 @@ fi
 
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  DELETE FROM aegis_authority.orchestration_audit_events
- WHERE event_id = '10000000-0000-4000-8000-000000000001';
+ WHERE event_id = '10000000-0000-4000-8000-000000000001-final';
 "; then
   echo "ERROR: orchestration audit DELETE unexpectedly succeeded" >&2
   exit 1
@@ -3306,11 +3306,11 @@ fi
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align --command="
  SELECT
    (SELECT last_sequence FROM aegis_authority.orchestration_audit_streams
-     WHERE tenant_id='tenant-a' AND workflow_id='workflow-a' AND workflow_version='1.0.0') = 2
+     WHERE tenant_id='tenant-a' AND workflow_id='workflow-a-final' AND workflow_version='1.0.0') = 2
    AND (SELECT count(*) FROM aegis_authority.orchestration_audit_events
-     WHERE tenant_id='tenant-a' AND workflow_id='workflow-a' AND workflow_version='1.0.0') = 2
+     WHERE tenant_id='tenant-a' AND workflow_id='workflow-a-final' AND workflow_version='1.0.0') = 2
    AND (SELECT min(recorded_at) < max(recorded_at) FROM aegis_authority.orchestration_audit_events
-     WHERE tenant_id='tenant-a' AND workflow_id='workflow-a' AND workflow_version='1.0.0');
+     WHERE tenant_id='tenant-a' AND workflow_id='workflow-a-final' AND workflow_version='1.0.0');
 " | grep -qx t
 
 echo "Durable tenant-scoped orchestration audit persistence checks passed."
@@ -3320,19 +3320,19 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO aegis_authority.orchestration_audit_legal_holds (
   hold_id, tenant_id, workflow_id, workflow_version, reason, placed_by
 ) VALUES (
-  '20000000-0000-4000-8000-000000000001', 'tenant-a', 'workflow-a', '1.0.0',
+  '20000000-0000-4000-8000-000000000001-final', 'tenant-a', 'workflow-a-final', '1.0.0',
   'F-04 retention smoke legal hold', 'human:security-admin'
 );
 UPDATE aegis_authority.orchestration_audit_legal_holds
    SET released_by = 'human:security-admin',
        released_at = clock_timestamp(),
        release_reason = 'F-04 retention smoke completed'
- WHERE hold_id = '20000000-0000-4000-8000-000000000001';
+ WHERE hold_id = '20000000-0000-4000-8000-000000000001-final';
 SQL
 
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  DELETE FROM aegis_authority.orchestration_audit_legal_holds
- WHERE hold_id = '20000000-0000-4000-8000-000000000001';
+ WHERE hold_id = '20000000-0000-4000-8000-000000000001-final';
 "; then
   echo "ERROR: released legal hold was deletable" >&2
   exit 1
@@ -3354,9 +3354,9 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_dispatch_intent(
- 'tenant-a', 'dispatch-exec-1', 'workflow-dispatch-a', '1.0.0', 'step-1',
- 'local_evidence_reader', session_user, 'approval-key-1',
- 'dispatch-key-1', decode(repeat('ab', 32), 'hex')
+ 'tenant-a', 'dispatch-exec-1-final', 'workflow-dispatch-a-final', '1.0.0', 'step-1',
+ 'local_evidence_reader', session_user, 'approval-key-1-final',
+ 'dispatch-key-1-final', decode(repeat('ab', 32), 'hex')
 );
 COMMIT;
 SQL
@@ -3366,9 +3366,9 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_dispatch_intent(
- 'tenant-a', 'dispatch-exec-retry', 'workflow-dispatch-a', '1.0.0', 'step-1',
- 'local_evidence_reader', session_user, 'approval-key-1',
- 'dispatch-key-1', decode(repeat('ab', 32), 'hex')
+ 'tenant-a', 'dispatch-exec-retry-final', 'workflow-dispatch-a-final', '1.0.0', 'step-1',
+ 'local_evidence_reader', session_user, 'approval-key-1-final',
+ 'dispatch-key-1-final', decode(repeat('ab', 32), 'hex')
 );
 COMMIT;
 SQL
