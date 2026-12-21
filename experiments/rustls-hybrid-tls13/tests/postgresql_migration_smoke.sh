@@ -253,17 +253,17 @@ INSERT INTO aegis_authority.agents (
     tenant_id, agent_id, display_name, purpose, owner_subject_id,
     agent_type, environment, status, model_policy_id
 ) VALUES (
-    'tenant-a', 'agent-a', 'Inventory reader', 'Read approved SaaS inventory',
-    'human:owner-a', 'governance', 'test', 'active', 'model-policy:readonly'
+    'tenant-a', 'agent-middle', 'Inventory reader', 'Read approved SaaS inventory',
+    'human:owner-middle', 'governance', 'test', 'active', 'model-policy:readonly'
 );
 
 INSERT INTO aegis_authority.agent_invocation_bindings (
     tenant_id, agent_id, binding_id, principal_type, subject_id,
     environment, not_before, expires_at, created_by
 ) VALUES (
-    'tenant-a', 'agent-a', 'binding-a', 'human', 'human:operator-a',
+    'tenant-a', 'agent-middle', 'binding-middle', 'human', 'human:operator-middle',
     'test', clock_timestamp() - interval '1 minute',
-    clock_timestamp() + interval '1 hour', 'human:admin-a'
+    clock_timestamp() + interval '1 hour', 'human:admin-middle'
 );
 
 INSERT INTO aegis_authority.tool_grants (
@@ -271,18 +271,18 @@ INSERT INTO aegis_authority.tool_grants (
     schema_version, side_effect_class, resource_scope, constraints,
     not_before, expires_at, created_by
 ) VALUES (
-    'tenant-a', 'agent-a', 'grant-a', 1, 'saas.inventory', 'list',
+    'tenant-a', 'agent-middle', 'grant-middle', 1, 'saas.inventory', 'list',
     1, 'read', '{"resource_type":"application","ids":["app:crm"]}'::jsonb,
     '{}'::jsonb, clock_timestamp() - interval '1 minute',
-    clock_timestamp() + interval '1 hour', 'human:admin-a'
+    clock_timestamp() + interval '1 hour', 'human:admin-middle'
 );
 
 INSERT INTO aegis_authority.agent_audit_events (
     event_id, tenant_id, agent_id, event_type, actor_principal_type,
     actor_subject_id, correlation_id, decision, reason_code
 ) VALUES (
-    'event-a', 'tenant-a', 'agent-a', 'authorization_decision', 'human',
-    'human:operator-a', 'corr-a', 'allow', 'test_smoke'
+    'event-middle', 'tenant-a', 'agent-middle', 'authorization_decision', 'human',
+    'human:operator-middle', 'corr-middle', 'allow', 'test_smoke'
 );
 SQL
 
@@ -313,8 +313,8 @@ INSERT INTO aegis_authority.workload_verifier_profile_audit_events (
  tenant_id, event_id, profile_id, profile_version, event_type,
  actor_subject_id, correlation_id, reason_code
 ) VALUES (
- 'tenant-a', 'profile-event-a', 'profile-prod-root-a', 1, 'profile_activated',
- 'human:security-admin', 'profile-corr-a', 'smoke_test'
+ 'tenant-a', 'profile-event-middle', 'profile-prod-root-a', 1, 'profile_activated',
+ 'human:security-admin', 'profile-corr-middle', 'smoke_test'
 );
 
 INSERT INTO aegis_authority.workload_identities (
@@ -344,8 +344,8 @@ INSERT INTO aegis_authority.workload_identity_audit_events (
  tenant_id, event_id, event_type, workload_id, certificate_id, issuer_id,
  actor_subject_id, correlation_id, reason_code
 ) VALUES (
- 'tenant-a', 'workload-event-a', 'certificate_activated', 'workload-a',
- 'cert-a', 'issuer-a', 'human:security-admin', 'workload-corr-a', 'smoke_test'
+ 'tenant-a', 'workload-event-middle', 'certificate_activated', 'workload-a',
+ 'cert-a', 'issuer-a', 'human:security-admin', 'workload-corr-middle', 'smoke_test'
 );
 SQL
 
@@ -439,7 +439,7 @@ SQL
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  UPDATE aegis_authority.workload_verifier_profile_audit_events
  SET reason_code = 'tampered'
- WHERE event_id = 'profile-event-a';
+ WHERE event_id = 'profile-event-middle';
 "; then
   echo "ERROR: verifier profile audit UPDATE unexpectedly succeeded" >&2
   exit 1
@@ -508,7 +508,7 @@ fi
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  UPDATE aegis_authority.workload_identity_audit_events
  SET reason_code = 'tampered'
- WHERE event_id = 'workload-event-a';
+ WHERE event_id = 'workload-event-middle';
 "; then
   echo "ERROR: workload identity audit UPDATE unexpectedly succeeded" >&2
   exit 1
@@ -542,7 +542,7 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | gr
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT count(*) FROM aegis_authority.agents WHERE agent_id = 'agent-a';
+SELECT count(*) FROM aegis_authority.agents WHERE agent_id = 'agent-middle';
 ROLLBACK;
 SQL
 
@@ -568,7 +568,7 @@ if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
     tenant_id, agent_id, binding_id, principal_type, subject_id,
     environment, not_before, expires_at, created_by
   ) VALUES (
-    'tenant-b', 'agent-a', 'binding-cross-tenant', 'human', 'human:operator-b',
+    'tenant-b', 'agent-middle', 'binding-cross-tenant', 'human', 'human:operator-b',
     'test', clock_timestamp(), clock_timestamp() + interval '1 hour', 'human:admin-b'
   );
 "; then
@@ -580,14 +580,14 @@ fi
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
   UPDATE aegis_authority.agent_audit_events
   SET reason_code = 'tampered'
-  WHERE event_id = 'event-a';
+  WHERE event_id = 'event-middle';
 "; then
   echo "ERROR: audit UPDATE unexpectedly succeeded" >&2
   exit 1
 fi
 
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
-  DELETE FROM aegis_authority.agent_audit_events WHERE event_id = 'event-a';
+  DELETE FROM aegis_authority.agent_audit_events WHERE event_id = 'event-middle';
 "; then
   echo "ERROR: audit DELETE unexpectedly succeeded" >&2
   exit 1
@@ -595,9 +595,9 @@ fi
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align --command="
   SELECT
-    (SELECT count(*) FROM aegis_authority.agents WHERE tenant_id='tenant-a' AND agent_id='agent-a') = 1    AND (SELECT count(*) FROM aegis_authority.agent_invocation_bindings WHERE binding_id='binding-a') = 1
-    AND (SELECT count(*) FROM aegis_authority.tool_grants WHERE grant_id='grant-a') = 1
-    AND (SELECT count(*) FROM aegis_authority.agent_audit_events WHERE event_id='event-a' AND reason_code='test_smoke') = 1;" | grep -qx t
+    (SELECT count(*) FROM aegis_authority.agents WHERE tenant_id='tenant-a' AND agent_id='agent-middle') = 1    AND (SELECT count(*) FROM aegis_authority.agent_invocation_bindings WHERE binding_id='binding-middle') = 1
+    AND (SELECT count(*) FROM aegis_authority.tool_grants WHERE grant_id='grant-middle') = 1
+    AND (SELECT count(*) FROM aegis_authority.agent_audit_events WHERE event_id='event-middle' AND reason_code='test_smoke') = 1;" | grep -qx t
 
 # Durable intent: persist an exact semantic digest and scoped idempotency key.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
@@ -606,8 +606,8 @@ INSERT INTO aegis_authority.tool_execution_intents (
  principal_type, principal_subject_id, operation_id, idempotency_key,
  request_digest, intent, status, lease_owner, lease_expires_at, fencing_token
 ) VALUES (
- 'tenant-a', '00000000-0000-4000-8000-000000000001', 'agent-a', 'grant-a', 1,
- 'human', 'human:operator-a', 'list', 'smoke-idempotency-key-0001',
+ 'tenant-a', '00000000-0000-4000-8000-000000000001', 'agent-middle', 'grant-middle', 1,
+ 'human', 'human:operator-middle', 'list', 'smoke-idempotency-key-0001',
  decode(repeat('ab', 32), 'hex'), '{"resource":"app:crm"}'::jsonb,
  'leased', 'worker-a', clock_timestamp() + interval '30 seconds', 1
 );
@@ -642,8 +642,8 @@ BEGIN
    principal_type, principal_subject_id, operation_id, idempotency_key,
    request_digest, intent, status
   ) VALUES (
-   'tenant-a', '00000000-0000-4000-8000-000000000003', 'agent-a', 'grant-a', 1,
-   'human', 'human:operator-a', 'list', 'smoke-idempotency-key-0001',
+   'tenant-a', '00000000-0000-4000-8000-000000000003', 'agent-middle', 'grant-middle', 1,
+   'human', 'human:operator-middle', 'list', 'smoke-idempotency-key-0001',
    decode(repeat('cd', 32), 'hex'), '{"resource":"app:crm"}'::jsonb, 'pending'
   );
   RAISE EXCEPTION 'duplicate idempotency key unexpectedly succeeded';
@@ -721,8 +721,8 @@ INSERT INTO aegis_authority.tool_execution_intents (
  principal_type, principal_subject_id, operation_id, idempotency_key,
  request_digest, intent, status
 ) VALUES (
- 'tenant-a', '00000000-0000-4000-8000-000000000005', 'agent-a', 'grant-a', 1,
- 'human', 'human:operator-a', 'list', 'smoke-idempotency-key-0002',
+ 'tenant-a', '00000000-0000-4000-8000-000000000005', 'agent-middle', 'grant-middle', 1,
+ 'human', 'human:operator-middle', 'list', 'smoke-idempotency-key-0002',
  decode(repeat('cd', 32), 'hex'), '{"resource":"app:crm"}'::jsonb, 'pending'
 );
 SQL
@@ -798,12 +798,12 @@ DECLARE    first_sequence bigint;
     second_sequence bigint;BEGIN
     first_sequence := aegis_authority.append_orchestration_audit_event(
         '10000000-0000-4000-8000-000000000001', 'tenant-a', 'workflow-a', '1.0.0',
-        'workflow_planned', NULL, 'human:operator-a', 'audit-key-001'
+        'workflow_planned', NULL, 'human:operator-middle', 'audit-key-001'
     );
     second_sequence := aegis_authority.append_orchestration_audit_event(
         '10000000-0000-4000-8000-000000000002', 'tenant-a', 'workflow-a', '1.0.0',
         'approval_requested', 'step-1',
-        'human:operator-a', 'audit-key-002'
+        'human:operator-middle', 'audit-key-002'
     );
     IF first_sequence <> 1 OR second_sequence <> 2 THEN
         RAISE EXCEPTION 'unexpected audit sequence values: %, %', first_sequence, second_sequence;
@@ -847,7 +847,7 @@ SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.append_orchestration_audit_event(
  '10000000-0000-4000-8000-000000000004', 'tenant-a', 'workflow-a', '1.0.0',
  'dry_run_completed', NULL,
- 'human:operator-a', 'audit-key-001'
+ 'human:operator-middle', 'audit-key-001'
 );
 COMMIT;
 SQL
@@ -1466,17 +1466,17 @@ INSERT INTO aegis_authority.agents (
     tenant_id, agent_id, display_name, purpose, owner_subject_id,
     agent_type, environment, status, model_policy_id
 ) VALUES (
-    'tenant-a', 'agent-a', 'Inventory reader', 'Read approved SaaS inventory',
-    'human:owner-a', 'governance', 'test', 'active', 'model-policy:readonly'
+    'tenant-a', 'agent-final', 'Inventory reader', 'Read approved SaaS inventory',
+    'human:owner-final', 'governance', 'test', 'active', 'model-policy:readonly'
 );
 
 INSERT INTO aegis_authority.agent_invocation_bindings (
     tenant_id, agent_id, binding_id, principal_type, subject_id,
     environment, not_before, expires_at, created_by
 ) VALUES (
-    'tenant-a', 'agent-a', 'binding-a', 'human', 'human:operator-a',
+    'tenant-a', 'agent-final', 'binding-final', 'human', 'human:operator-final',
     'test', clock_timestamp() - interval '1 minute',
-    clock_timestamp() + interval '1 hour', 'human:admin-a'
+    clock_timestamp() + interval '1 hour', 'human:admin-final'
 );
 
 INSERT INTO aegis_authority.tool_grants (
@@ -1484,18 +1484,18 @@ INSERT INTO aegis_authority.tool_grants (
     schema_version, side_effect_class, resource_scope, constraints,
     not_before, expires_at, created_by
 ) VALUES (
-    'tenant-a', 'agent-a', 'grant-a', 1, 'saas.inventory', 'list',
+    'tenant-a', 'agent-final', 'grant-final', 1, 'saas.inventory', 'list',
     1, 'read', '{"resource_type":"application","ids":["app:crm"]}'::jsonb,
     '{}'::jsonb, clock_timestamp() - interval '1 minute',
-    clock_timestamp() + interval '1 hour', 'human:admin-a'
+    clock_timestamp() + interval '1 hour', 'human:admin-final'
 );
 
 INSERT INTO aegis_authority.agent_audit_events (
     event_id, tenant_id, agent_id, event_type, actor_principal_type,
     actor_subject_id, correlation_id, decision, reason_code
 ) VALUES (
-    'event-a', 'tenant-a', 'agent-a', 'authorization_decision', 'human',
-    'human:operator-a', 'corr-a', 'allow', 'test_smoke'
+    'event-final', 'tenant-a', 'agent-final', 'authorization_decision', 'human',
+    'human:operator-final', 'corr-final', 'allow', 'test_smoke'
 );
 SQL
 
@@ -1526,8 +1526,8 @@ INSERT INTO aegis_authority.workload_verifier_profile_audit_events (
  tenant_id, event_id, profile_id, profile_version, event_type,
  actor_subject_id, correlation_id, reason_code
 ) VALUES (
- 'tenant-a', 'profile-event-a', 'profile-prod-root-a', 1, 'profile_activated',
- 'human:security-admin', 'profile-corr-a', 'smoke_test'
+ 'tenant-a', 'profile-event-final', 'profile-prod-root-a', 1, 'profile_activated',
+ 'human:security-admin', 'profile-corr-final', 'smoke_test'
 );
 
 INSERT INTO aegis_authority.workload_identities (
@@ -1557,8 +1557,8 @@ INSERT INTO aegis_authority.workload_identity_audit_events (
  tenant_id, event_id, event_type, workload_id, certificate_id, issuer_id,
  actor_subject_id, correlation_id, reason_code
 ) VALUES (
- 'tenant-a', 'workload-event-a', 'certificate_activated', 'workload-a',
- 'cert-a', 'issuer-a', 'human:security-admin', 'workload-corr-a', 'smoke_test'
+ 'tenant-a', 'workload-event-final', 'certificate_activated', 'workload-a',
+ 'cert-a', 'issuer-a', 'human:security-admin', 'workload-corr-final', 'smoke_test'
 );
 SQL
 
@@ -1652,7 +1652,7 @@ SQL
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  UPDATE aegis_authority.workload_verifier_profile_audit_events
  SET reason_code = 'tampered'
- WHERE event_id = 'profile-event-a';
+ WHERE event_id = 'profile-event-final';
 "; then
   echo "ERROR: verifier profile audit UPDATE unexpectedly succeeded" >&2
   exit 1
@@ -1721,7 +1721,7 @@ fi
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  UPDATE aegis_authority.workload_identity_audit_events
  SET reason_code = 'tampered'
- WHERE event_id = 'workload-event-a';
+ WHERE event_id = 'workload-event-final';
 "; then
   echo "ERROR: workload identity audit UPDATE unexpectedly succeeded" >&2
   exit 1
@@ -1755,7 +1755,7 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | gr
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT count(*) FROM aegis_authority.agents WHERE agent_id = 'agent-a';
+SELECT count(*) FROM aegis_authority.agents WHERE agent_id = 'agent-final';
 ROLLBACK;
 SQL
 
@@ -1781,7 +1781,7 @@ if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
     tenant_id, agent_id, binding_id, principal_type, subject_id,
     environment, not_before, expires_at, created_by
   ) VALUES (
-    'tenant-b', 'agent-a', 'binding-cross-tenant', 'human', 'human:operator-b',
+    'tenant-b', 'agent-final', 'binding-cross-tenant', 'human', 'human:operator-b',
     'test', clock_timestamp(), clock_timestamp() + interval '1 hour', 'human:admin-b'
   );
 "; then
@@ -1791,14 +1791,14 @@ fi
 # The audit trigger must reject both mutation classes.
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
   UPDATE aegis_authority.agent_audit_events
-  SET reason_code = 'tampered'  WHERE event_id = 'event-a';
+  SET reason_code = 'tampered'  WHERE event_id = 'event-final';
 "; then
   echo "ERROR: audit UPDATE unexpectedly succeeded" >&2
   exit 1
 fi
 
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
-  DELETE FROM aegis_authority.agent_audit_events WHERE event_id = 'event-a';
+  DELETE FROM aegis_authority.agent_audit_events WHERE event_id = 'event-final';
 "; then
   echo "ERROR: audit DELETE unexpectedly succeeded" >&2
   exit 1
@@ -1806,10 +1806,10 @@ fi
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align --command="
   SELECT
-    (SELECT count(*) FROM aegis_authority.agents WHERE tenant_id='tenant-a' AND agent_id='agent-a') = 1
-    AND (SELECT count(*) FROM aegis_authority.agent_invocation_bindings WHERE binding_id='binding-a') = 1
-    AND (SELECT count(*) FROM aegis_authority.tool_grants WHERE grant_id='grant-a') = 1
-    AND (SELECT count(*) FROM aegis_authority.agent_audit_events WHERE event_id='event-a' AND reason_code='test_smoke') = 1;
+    (SELECT count(*) FROM aegis_authority.agents WHERE tenant_id='tenant-a' AND agent_id='agent-final') = 1
+    AND (SELECT count(*) FROM aegis_authority.agent_invocation_bindings WHERE binding_id='binding-final') = 1
+    AND (SELECT count(*) FROM aegis_authority.tool_grants WHERE grant_id='grant-final') = 1
+    AND (SELECT count(*) FROM aegis_authority.agent_audit_events WHERE event_id='event-final' AND reason_code='test_smoke') = 1;
 " | grep -qx t
 
 # Durable intent: persist an exact semantic digest and scoped idempotency key.
@@ -1819,8 +1819,8 @@ INSERT INTO aegis_authority.tool_execution_intents (
  principal_type, principal_subject_id, operation_id, idempotency_key,
  request_digest, intent, status, lease_owner, lease_expires_at, fencing_token
 ) VALUES (
- 'tenant-a', '00000000-0000-4000-8000-000000000001', 'agent-a', 'grant-a', 1,
- 'human', 'human:operator-a', 'list', 'smoke-idempotency-key-0001',
+ 'tenant-a', '00000000-0000-4000-8000-000000000001', 'agent-final', 'grant-final', 1,
+ 'human', 'human:operator-final', 'list', 'smoke-idempotency-key-0001',
  decode(repeat('ab', 32), 'hex'), '{"resource":"app:crm"}'::jsonb,
  'leased', 'worker-a', clock_timestamp() + interval '30 seconds', 1
 );
@@ -1855,8 +1855,8 @@ BEGIN
    principal_type, principal_subject_id, operation_id, idempotency_key,
    request_digest, intent, status
   ) VALUES (
-   'tenant-a', '00000000-0000-4000-8000-000000000003', 'agent-a', 'grant-a', 1,
-   'human', 'human:operator-a', 'list', 'smoke-idempotency-key-0001',
+   'tenant-a', '00000000-0000-4000-8000-000000000003', 'agent-final', 'grant-final', 1,
+   'human', 'human:operator-final', 'list', 'smoke-idempotency-key-0001',
    decode(repeat('cd', 32), 'hex'), '{"resource":"app:crm"}'::jsonb, 'pending'
   );
   RAISE EXCEPTION 'duplicate idempotency key unexpectedly succeeded';
@@ -1934,8 +1934,8 @@ INSERT INTO aegis_authority.tool_execution_intents (
  principal_type, principal_subject_id, operation_id, idempotency_key,
  request_digest, intent, status
 ) VALUES (
- 'tenant-a', '00000000-0000-4000-8000-000000000005', 'agent-a', 'grant-a', 1,
- 'human', 'human:operator-a', 'list', 'smoke-idempotency-key-0002',
+ 'tenant-a', '00000000-0000-4000-8000-000000000005', 'agent-final', 'grant-final', 1,
+ 'human', 'human:operator-final', 'list', 'smoke-idempotency-key-0002',
  decode(repeat('cd', 32), 'hex'), '{"resource":"app:crm"}'::jsonb, 'pending'
 );
 SQL
@@ -2010,12 +2010,12 @@ DECLARE
 BEGIN
     first_sequence := aegis_authority.append_orchestration_audit_event(
         '10000000-0000-4000-8000-000000000001', 'tenant-a', 'workflow-a', '1.0.0',
-        'workflow_planned', NULL, 'human:operator-a', 'audit-key-001'
+        'workflow_planned', NULL, 'human:operator-final', 'audit-key-001'
     );
     second_sequence := aegis_authority.append_orchestration_audit_event(
         '10000000-0000-4000-8000-000000000002', 'tenant-a', 'workflow-a', '1.0.0',
         'approval_requested', 'step-1',
-        'human:operator-a', 'audit-key-002'
+        'human:operator-final', 'audit-key-002'
     );
     IF first_sequence <> 1 OR second_sequence <> 2 THEN
         RAISE EXCEPTION 'unexpected audit sequence values: %, %', first_sequence, second_sequence;
@@ -2059,7 +2059,7 @@ SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.append_orchestration_audit_event(
  '10000000-0000-4000-8000-000000000004', 'tenant-a', 'workflow-a', '1.0.0',
  'dry_run_completed', NULL,
- 'human:operator-a', 'audit-key-001'
+ 'human:operator-final', 'audit-key-001'
 );
 COMMIT;
 SQL
