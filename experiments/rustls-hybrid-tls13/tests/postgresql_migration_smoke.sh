@@ -2010,12 +2010,12 @@ DECLARE
 BEGIN
     first_sequence := aegis_authority.append_orchestration_audit_event(
         '10000000-0000-4000-8000-000000000011', 'tenant-a', 'workflow-a-middle', '1.0.0',
-        'workflow_planned', NULL, 'human:operator-final', 'audit-key-001-middle'
+        'workflow_planned', NULL, 'human:operator-middle', 'audit-key-001-middle'
     );
     second_sequence := aegis_authority.append_orchestration_audit_event(
         '10000000-0000-4000-8000-000000000012', 'tenant-a', 'workflow-a-middle', '1.0.0',
         'approval_requested', 'step-1',
-        'human:operator-final', 'audit-key-002-middle'
+        'human:operator-middle', 'audit-key-002-middle'
     );
     IF first_sequence <> 1 OR second_sequence <> 2 THEN
         RAISE EXCEPTION 'unexpected audit sequence values: %, %', first_sequence, second_sequence;
@@ -2059,7 +2059,7 @@ SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.append_orchestration_audit_event(
  '10000000-0000-4000-8000-000000000014', 'tenant-a', 'workflow-a-middle', '1.0.0',
  'dry_run_completed', NULL,
- 'human:operator-final', 'audit-key-001-middle'
+ 'human:operator-middle', 'audit-key-001-middle'
 );
 COMMIT;
 SQL
@@ -2179,7 +2179,7 @@ SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.revoke_connector_dispatch_scope(
  'tenant-a', 'workflow-dispatch-a-middle', '1.0.0', 'step-1',
- 'human:security-admin', 'approval revoked by security review', 'revoke-key-1'
+ 'human:security-admin', 'approval revoked by security review', 'revoke-key-1-middle'
 );
 COMMIT;
 SQL
