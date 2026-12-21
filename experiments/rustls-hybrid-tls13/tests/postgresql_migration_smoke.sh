@@ -2009,11 +2009,11 @@ DECLARE
     second_sequence bigint;
 BEGIN
     first_sequence := aegis_authority.append_orchestration_audit_event(
-        '10000000-0000-4000-8000-000000000001-middle', 'tenant-a', 'workflow-a-middle', '1.0.0',
+        '10000000-0000-4000-8000-000000000011', 'tenant-a', 'workflow-a-middle', '1.0.0',
         'workflow_planned', NULL, 'human:operator-final', 'audit-key-001-middle'
     );
     second_sequence := aegis_authority.append_orchestration_audit_event(
-        '10000000-0000-4000-8000-000000000002-middle', 'tenant-a', 'workflow-a-middle', '1.0.0',
+        '10000000-0000-4000-8000-000000000012', 'tenant-a', 'workflow-a-middle', '1.0.0',
         'approval_requested', 'step-1',
         'human:operator-final', 'audit-key-002-middle'
     );
@@ -2040,7 +2040,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT aegis_authority.append_orchestration_audit_event(
- '10000000-0000-4000-8000-000000000003-middle', 'tenant-a', 'workflow-a-middle', '1.0.0',
+ '10000000-0000-4000-8000-000000000013', 'tenant-a', 'workflow-a-middle', '1.0.0',
  'dry_run_completed', NULL,
  'human:operator-b', 'audit-key-003-middle'
 );
@@ -2057,7 +2057,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.append_orchestration_audit_event(
- '10000000-0000-4000-8000-000000000004-middle', 'tenant-a', 'workflow-a-middle', '1.0.0',
+ '10000000-0000-4000-8000-000000000014', 'tenant-a', 'workflow-a-middle', '1.0.0',
  'dry_run_completed', NULL,
  'human:operator-final', 'audit-key-001-middle'
 );
@@ -2072,7 +2072,7 @@ fi
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  UPDATE aegis_authority.orchestration_audit_events
  SET actor_id = 'tampered'
- WHERE event_id = '10000000-0000-4000-8000-000000000001-middle';
+ WHERE event_id = '10000000-0000-4000-8000-000000000011';
 "; then
   echo "ERROR: orchestration audit UPDATE unexpectedly succeeded" >&2
   exit 1
@@ -2080,7 +2080,7 @@ fi
 
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  DELETE FROM aegis_authority.orchestration_audit_events
- WHERE event_id = '10000000-0000-4000-8000-000000000001-middle';
+ WHERE event_id = '10000000-0000-4000-8000-000000000011';
 "; then
   echo "ERROR: orchestration audit DELETE unexpectedly succeeded" >&2
   exit 1
@@ -2103,19 +2103,19 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO aegis_authority.orchestration_audit_legal_holds (
   hold_id, tenant_id, workflow_id, workflow_version, reason, placed_by
 ) VALUES (
-  '20000000-0000-4000-8000-000000000001-middle', 'tenant-a', 'workflow-a-middle', '1.0.0',
+  '20000000-0000-4000-8000-000000000011', 'tenant-a', 'workflow-a-middle', '1.0.0',
   'F-04 retention smoke legal hold', 'human:security-admin'
 );
 UPDATE aegis_authority.orchestration_audit_legal_holds
    SET released_by = 'human:security-admin',
        released_at = clock_timestamp(),
        release_reason = 'F-04 retention smoke completed'
- WHERE hold_id = '20000000-0000-4000-8000-000000000001-middle';
+ WHERE hold_id = '20000000-0000-4000-8000-000000000011';
 SQL
 
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  DELETE FROM aegis_authority.orchestration_audit_legal_holds
- WHERE hold_id = '20000000-0000-4000-8000-000000000001-middle';
+ WHERE hold_id = '20000000-0000-4000-8000-000000000011';
 "; then
   echo "ERROR: released legal hold was deletable" >&2
   exit 1
@@ -3226,11 +3226,11 @@ DECLARE
     second_sequence bigint;
 BEGIN
     first_sequence := aegis_authority.append_orchestration_audit_event(
-        '10000000-0000-4000-8000-000000000001-final', 'tenant-a', 'workflow-a-final', '1.0.0',
+        '10000000-0000-4000-8000-000000000021', 'tenant-a', 'workflow-a-final', '1.0.0',
         'workflow_planned', NULL, 'human:operator-a', 'audit-key-001-final'
     );
     second_sequence := aegis_authority.append_orchestration_audit_event(
-        '10000000-0000-4000-8000-000000000002-final', 'tenant-a', 'workflow-a-final', '1.0.0',
+        '10000000-0000-4000-8000-000000000022', 'tenant-a', 'workflow-a-final', '1.0.0',
         'approval_requested', 'step-1',
         'human:operator-a', 'audit-key-002-final'
     );
@@ -3257,7 +3257,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT aegis_authority.append_orchestration_audit_event(
- '10000000-0000-4000-8000-000000000003-final', 'tenant-a', 'workflow-a-final', '1.0.0',
+ '10000000-0000-4000-8000-000000000023', 'tenant-a', 'workflow-a-final', '1.0.0',
  'dry_run_completed', NULL,
  'human:operator-b', 'audit-key-003-final'
 );
@@ -3274,7 +3274,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.append_orchestration_audit_event(
- '10000000-0000-4000-8000-000000000004-final', 'tenant-a', 'workflow-a-final', '1.0.0',
+ '10000000-0000-4000-8000-000000000024', 'tenant-a', 'workflow-a-final', '1.0.0',
  'dry_run_completed', NULL,
  'human:operator-a', 'audit-key-001-final'
 );
@@ -3289,7 +3289,7 @@ fi
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  UPDATE aegis_authority.orchestration_audit_events
  SET actor_id = 'tampered'
- WHERE event_id = '10000000-0000-4000-8000-000000000001-final';
+ WHERE event_id = '10000000-0000-4000-8000-000000000021';
 "; then
   echo "ERROR: orchestration audit UPDATE unexpectedly succeeded" >&2
   exit 1
@@ -3297,7 +3297,7 @@ fi
 
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  DELETE FROM aegis_authority.orchestration_audit_events
- WHERE event_id = '10000000-0000-4000-8000-000000000001-final';
+ WHERE event_id = '10000000-0000-4000-8000-000000000021';
 "; then
   echo "ERROR: orchestration audit DELETE unexpectedly succeeded" >&2
   exit 1
@@ -3320,19 +3320,19 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO aegis_authority.orchestration_audit_legal_holds (
   hold_id, tenant_id, workflow_id, workflow_version, reason, placed_by
 ) VALUES (
-  '20000000-0000-4000-8000-000000000001-final', 'tenant-a', 'workflow-a-final', '1.0.0',
+  '20000000-0000-4000-8000-000000000021', 'tenant-a', 'workflow-a-final', '1.0.0',
   'F-04 retention smoke legal hold', 'human:security-admin'
 );
 UPDATE aegis_authority.orchestration_audit_legal_holds
    SET released_by = 'human:security-admin',
        released_at = clock_timestamp(),
        release_reason = 'F-04 retention smoke completed'
- WHERE hold_id = '20000000-0000-4000-8000-000000000001-final';
+ WHERE hold_id = '20000000-0000-4000-8000-000000000021';
 SQL
 
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  DELETE FROM aegis_authority.orchestration_audit_legal_holds
- WHERE hold_id = '20000000-0000-4000-8000-000000000001-final';
+ WHERE hold_id = '20000000-0000-4000-8000-000000000021';
 "; then
   echo "ERROR: released legal hold was deletable" >&2
   exit 1
