@@ -199,7 +199,7 @@ chmod 0600 "$WORK/exporter-rollover.key"
 # OpenSSL requires a CRL for each trusted CA while CRL checking is enabled.
 # Keep the old CA's revocation list and add the new CA's list during overlap.
 bao_read "pki-next/crl/pem" > "$WORK/rollover-client.crl"
-cat "$WORK/client.crl" "$WORK/rollover-client.crl" > "$WORK/crl-overlap.pem"
+{ cat "$WORK/client.crl"; printf '\n'; cat "$WORK/rollover-client.crl"; printf '\n'; } > "$WORK/crl-overlap.pem"
 sudo install -o postgres -g postgres -m 0644 "$WORK/crl-overlap.pem" "$PGDATA/snarg-client-crl-overlap.pem"
 
 # Overlap phase: PostgreSQL trusts both CAs and checks both corresponding CRLs.
