@@ -13,6 +13,8 @@ uuid = { version = "1", features = ["v4"] }
 rustls = { version = "=0.23.48", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }
 x509-parser = "=0.16.0"
 sha2 = "0.10"
+base64 = "0.22"
+subtle = "2.6"
 url = "2"
 # Maintained OIDC relying-party implementation; pinned pending security review.
 openidconnect = { version = "=4.1.0", default-features = false, features = ["reqwest", "rustls-tls"] }
