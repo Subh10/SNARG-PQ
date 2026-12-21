@@ -166,3 +166,26 @@ Tenant authorization epochs advance transactionally for membership, principal-st
 The smoke script runs `tests/tenant_authority_schema_contract.sql` after migration 0015. These checks cover epoch invalidation, same-tenant role binding, immutable OIDC identity, terminal revocation/closure, append-only audit and owner-role attributes. They are disposable-database contract tests, not live production authorization or revocation-race assurance.
 
 Migration 0015 does **not** convert legacy caller-settable `aegis.tenant_id` policies, grant broker access, implement OIDC validation, sign assertions, or wire the PostgreSQL verifier to the authority epoch. Do not use this schema for production access until those components and non-owner adversarial tests are complete.
+
+
+## Migration 0018 — OIDC login transaction storage
+
+`0018_oidc_login_transactions.sql` adds short-lived pre-authentication login
+transactions. It stores SHA-256 hashes of the OIDC state and browser-binding
+token, plus an application-encrypted payload containing the nonce and PKCE
+verifier. The AEAD key must be held outside PostgreSQL in a KMS or secret
+manager; plaintext nonce/verifier values must never be persisted.
+
+The callback path must call `consume_oidc_login_transaction` with the
+state-hash and browser-binding hash. Its conditional UPDATE atomically marks
+the transaction consumed and returns the encrypted payload to exactly one
+concurrent callback. A missing row means invalid state, wrong browser binding,
+expiry, or replay; callers must not distinguish these cases to the browser.
+
+The application must enforce a maximum ten-minute TTL, use authenticated
+encryption with associated data binding the schema/version and transaction
+purpose, and only decrypt after successful atomic consumption. Expired-row
+cleanup is operational housekeeping and must never be used as the replay
+control. This migration does not implement AEAD encryption, browser cookie
+issuance, authorization-code exchange, ID-token validation, or production
+session management.
