@@ -19,6 +19,34 @@ CREATE INDEX oidc_login_transactions_expiry_idx
     ON aegis_authority.oidc_login_transactions (expires_at)
     WHERE consumed_at IS NULL;
 
+-- Only these narrowly scoped SECURITY DEFINER functions may access the table.
+-- They use a fixed search_path and accept only fixed-size digests / encrypted bytes.
+CREATE FUNCTION aegis_authority.store_oidc_login_transaction(
+    p_state_hash bytea,
+    p_browser_binding_hash bytea,
+    p_encrypted_payload bytea,
+    p_ttl_seconds integer
+) RETURNS void
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, aegis_authority
+AS $fn$
+BEGIN
+    IF octet_length(p_state_hash) <> 32
+       OR octet_length(p_browser_binding_hash) <> 32
+       OR octet_length(p_encrypted_payload) NOT BETWEEN 1 AND 16384
+       OR p_ttl_seconds NOT BETWEEN 60 AND 600 THEN
+        RAISE EXCEPTION 'invalid OIDC login transaction parameters';
+    END IF;
+    INSERT INTO aegis_authority.oidc_login_transactions
+      (state_hash, browser_binding_hash, encrypted_payload, expires_at)
+    VALUES
+      (p_state_hash, p_browser_binding_hash, p_encrypted_payload,
+       clock_timestamp() + make_interval(secs => p_ttl_seconds));
+END;
+$fn$;
+
 -- Consume is a single conditional UPDATE. Concurrent callbacks for the same
 -- state serialize on the row; only one can receive the encrypted payload.
 CREATE FUNCTION aegis_authority.consume_oidc_login_transaction(
@@ -27,7 +55,7 @@ CREATE FUNCTION aegis_authority.consume_oidc_login_transaction(
 ) RETURNS TABLE(encrypted_payload bytea)
 LANGUAGE sql
 VOLATILE
-SECURITY INVOKER
+SECURITY DEFINER
 SET search_path = pg_catalog, aegis_authority
 AS $fn$
     UPDATE aegis_authority.oidc_login_transactions AS tx
@@ -40,6 +68,7 @@ AS $fn$
 $fn$;
 
 REVOKE ALL ON aegis_authority.oidc_login_transactions FROM PUBLIC;
+REVOKE ALL ON FUNCTION aegis_authority.store_oidc_login_transaction(bytea, bytea, bytea, integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION aegis_authority.consume_oidc_login_transaction(bytea, bytea) FROM PUBLIC;
 
 COMMIT;
