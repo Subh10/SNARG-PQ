@@ -42,6 +42,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Test feature-gated tenant assertion v1 Rust protocol
+        run: cargo test --locked -p snarg-pq-core --features tenant-assertion-v1 tenant_assertion_v1::tests
+
       - name: Install PostgreSQL 16 and pgsodium build dependencies
         run: |
           sudo apt-get update
