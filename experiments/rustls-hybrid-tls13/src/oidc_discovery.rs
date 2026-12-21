@@ -59,10 +59,20 @@ pub async fn discover_provider_metadata(
 }
 
 fn validate_metadata_endpoint(endpoint: &str) -> Result<(), OidcDiscoveryError> {
+    // Url::parse normalizes some malformed slash forms (for example,
+    // "https:///host") into a URL with a host. Validate the raw authority
+    // first so an empty authority cannot be normalized into an accepted one.
+    let authority = endpoint
+        .strip_prefix("https://")
+        .and_then(|remainder| remainder.split(['/', '?', '#']).next())
+        .filter(|authority| !authority.is_empty())
+        .ok_or(OidcDiscoveryError::InsecureOrInvalidMetadataEndpoint)?;
+
     let parsed = Url::parse(endpoint)
         .map_err(|_| OidcDiscoveryError::InsecureOrInvalidMetadataEndpoint)?;
     if parsed.scheme() != "https"
         || parsed.host_str().is_none()
+        || authority.starts_with(':')
         || !parsed.username().is_empty()
         || parsed.password().is_some()
         || parsed.fragment().is_some()
