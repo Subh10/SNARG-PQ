@@ -5,6 +5,10 @@ on:
     paths:
       - ".github/workflows/postgresql-pgsodium-verifier.yml"
       - "experiments/rustls-hybrid-tls13/tests/pgsodium_signature_smoke.sql"
+      - "crates/snarg-pq-core/src/tenant_assertion_v1.rs"
+      - "crates/snarg-pq-core/Cargo.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - "experiments/rustls-hybrid-tls13/tests/tenant_assertion_v1_signature_vector.sql"
       - "experiments/rustls-hybrid-tls13/tests/tenant_assertion_v1_binary_parser_contract.sql"
       - "experiments/rustls-hybrid-tls13/tests/tenant_authority_schema_prototype.sql"
