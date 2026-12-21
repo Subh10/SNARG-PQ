@@ -1891,7 +1891,7 @@ INSERT INTO aegis_authority.tool_provider_attempts (
 ) VALUES (
  'tenant-a', '00000000-0000-4000-8000-000000000101', 'stripe', 'test',
  'acct_test_scope_a', '2025-10-29.clover', '/v1/payment_intents',
- 'aegis-stripe-test-idempotency-0001', decode(repeat('ef', 32), 'hex'),
+ 'aegis-stripe-test-idempotency-0001-middle', decode(repeat('ef', 32), 'hex'),
  clock_timestamp(), clock_timestamp() + interval '23 hours',
  NULL, 'dispatching'
 );
@@ -1903,7 +1903,7 @@ INSERT INTO aegis_authority.tool_provider_observations (
 ) VALUES (
  '00000000-0000-4000-8000-000000000104',
  'tenant-a', '00000000-0000-4000-8000-000000000101', 'stripe', 'webhook',
- 'pi_test123', 'req_test123', 'evt_test123', 'processing',
+ 'pi_test123-middle', 'req_test123-middle', 'evt_test123-middle', 'processing',
  decode(repeat('12', 32), 'hex')
 );
 SQL
@@ -1949,7 +1949,7 @@ INSERT INTO aegis_authority.tool_provider_attempts (
 ) VALUES (
  'tenant-a', '00000000-0000-4000-8000-000000000105', 'stripe', 'test',
  'acct_test_scope_a', '2025-10-29.clover', '/v1/payment_intents',
- 'aegis-stripe-test-idempotency-0001', decode(repeat('34', 32), 'hex'),
+ 'aegis-stripe-test-idempotency-0001-middle', decode(repeat('34', 32), 'hex'),
  clock_timestamp() + interval '23 hours', 'prepared'
 );
 SQL
@@ -1966,7 +1966,7 @@ INSERT INTO aegis_authority.tool_provider_observations (
 ) VALUES (
  '00000000-0000-4000-8000-000000000106',
  'tenant-a', '00000000-0000-4000-8000-000000000101', 'stripe', 'webhook',
- 'evt_test123', decode(repeat('56', 32), 'hex')
+ 'evt_test123-middle', decode(repeat('56', 32), 'hex')
 );
 SQL
 then
@@ -1978,7 +1978,7 @@ fi
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  UPDATE aegis_authority.tool_provider_observations
  SET provider_status = 'succeeded'
- WHERE provider_event_id = 'evt_test123';
+ WHERE provider_event_id = 'evt_test123-middle';
 "; then
   echo "ERROR: provider observation UPDATE unexpectedly succeeded" >&2
   exit 1
@@ -1986,7 +1986,7 @@ fi
 
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  DELETE FROM aegis_authority.tool_provider_observations
- WHERE provider_event_id = 'evt_test123';"; then
+ WHERE provider_event_id = 'evt_test123-middle';"; then
   echo "ERROR: provider observation DELETE unexpectedly succeeded" >&2
   exit 1
 fi
@@ -3105,7 +3105,7 @@ INSERT INTO aegis_authority.tool_provider_attempts (
 ) VALUES (
  'tenant-a', '00000000-0000-4000-8000-000000000201', 'stripe', 'test',
  'acct_test_scope_a', '2025-10-29.clover', '/v1/payment_intents',
- 'aegis-stripe-test-idempotency-0001', decode(repeat('ef', 32), 'hex'),
+ 'aegis-stripe-test-idempotency-0001-final', decode(repeat('ef', 32), 'hex'),
  clock_timestamp(), clock_timestamp() + interval '23 hours',
  NULL, 'dispatching'
 );
@@ -3117,7 +3117,7 @@ INSERT INTO aegis_authority.tool_provider_observations (
 ) VALUES (
  '00000000-0000-4000-8000-000000000204',
  'tenant-a', '00000000-0000-4000-8000-000000000201', 'stripe', 'webhook',
- 'pi_test123', 'req_test123', 'evt_test123', 'processing',
+ 'pi_test123-final', 'req_test123-final', 'evt_test123-final', 'processing',
  decode(repeat('12', 32), 'hex')
 );
 SQL
@@ -3163,7 +3163,7 @@ INSERT INTO aegis_authority.tool_provider_attempts (
 ) VALUES (
  'tenant-a', '00000000-0000-4000-8000-000000000205', 'stripe', 'test',
  'acct_test_scope_a', '2025-10-29.clover', '/v1/payment_intents',
- 'aegis-stripe-test-idempotency-0001', decode(repeat('34', 32), 'hex'),
+ 'aegis-stripe-test-idempotency-0001-final', decode(repeat('34', 32), 'hex'),
  clock_timestamp() + interval '23 hours', 'prepared'
 );
 SQL
@@ -3180,7 +3180,7 @@ INSERT INTO aegis_authority.tool_provider_observations (
 ) VALUES (
  '00000000-0000-4000-8000-000000000206',
  'tenant-a', '00000000-0000-4000-8000-000000000201', 'stripe', 'webhook',
- 'evt_test123', decode(repeat('56', 32), 'hex')
+ 'evt_test123-final', decode(repeat('56', 32), 'hex')
 );
 SQL
 then
@@ -3192,7 +3192,7 @@ fi
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  UPDATE aegis_authority.tool_provider_observations
  SET provider_status = 'succeeded'
- WHERE provider_event_id = 'evt_test123';
+ WHERE provider_event_id = 'evt_test123-final';
 "; then
   echo "ERROR: provider observation UPDATE unexpectedly succeeded" >&2
   exit 1
@@ -3200,7 +3200,7 @@ fi
 
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  DELETE FROM aegis_authority.tool_provider_observations
- WHERE provider_event_id = 'evt_test123';
+ WHERE provider_event_id = 'evt_test123-final';
 "; then
   echo "ERROR: provider observation DELETE unexpectedly succeeded" >&2
   exit 1
