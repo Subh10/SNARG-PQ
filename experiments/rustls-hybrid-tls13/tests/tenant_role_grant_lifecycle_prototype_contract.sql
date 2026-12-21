@@ -377,9 +377,13 @@ BEGIN
     -- An ordinary member cannot create a delegation, even when target and
     -- role identifiers are valid.
     INSERT INTO snarg_identity.bindings
-        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer)
+        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer,
+         audience, operation_scope, membership_version, decision_id)
     VALUES (pg_backend_pid(), pg_current_xact_id()::text,
-            v_tenant, 'target', 'human', 'https://grant-contract.example');
+            v_tenant, 'target', 'human', 'https://grant-contract.example',
+            'snarg-pq-postgresql', 'security.events.read',
+            COALESCE((SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = v_tenant), 0),
+            decode('30112233445566778899aabbccddeeff', 'hex'));
     v_rejected := false;
     BEGIN
         PERFORM snarg_control.create_role_delegation(
@@ -399,9 +403,13 @@ BEGIN
      WHERE backend_pid = pg_backend_pid()
        AND transaction_id = pg_current_xact_id()::text;
     INSERT INTO snarg_identity.bindings
-        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer)
+        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer,
+         audience, operation_scope, membership_version, decision_id)
     VALUES (pg_backend_pid(), pg_current_xact_id()::text,
-            v_tenant, 'approver-one', 'human', 'https://grant-contract.example');
+            v_tenant, 'approver-one', 'human', 'https://grant-contract.example',
+            'snarg-pq-postgresql', 'security.events.read',
+            COALESCE((SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = v_tenant), 0),
+            decode('40112233445566778899aabbccddeeff', 'hex'));
     SELECT authorization_epoch INTO v_epoch_before
       FROM snarg_control.tenant_authority_state WHERE tenant_id = v_tenant;
     v_delegation := snarg_control.create_role_delegation(
@@ -510,9 +518,13 @@ BEGIN
          WHERE backend_pid = pg_backend_pid()
            AND transaction_id = pg_current_xact_id()::text;
         INSERT INTO snarg_identity.bindings
-            (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer)
+            (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer,
+         audience, operation_scope, membership_version, decision_id)
         VALUES (pg_backend_pid(), pg_current_xact_id()::text,
-                v_tenant, 'requester', 'human', 'https://grant-contract.example');
+                v_tenant, 'requester', 'human', 'https://grant-contract.example',
+                'snarg-pq-postgresql', 'security.events.read',
+                COALESCE((SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = v_tenant), 0),
+                decode('50112233445566778899aabbccddeeff', 'hex'));
         PERFORM snarg_control.record_role_grant_approval(
             v_request, v_digest, clock_timestamp() + interval '5 minutes');
     EXCEPTION WHEN insufficient_privilege THEN
@@ -527,9 +539,13 @@ BEGIN
      WHERE backend_pid = pg_backend_pid()
        AND transaction_id = pg_current_xact_id()::text;
     INSERT INTO snarg_identity.bindings
-        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer)
+        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer,
+         audience, operation_scope, membership_version, decision_id)
     VALUES (pg_backend_pid(), pg_current_xact_id()::text,
-            v_tenant, 'target', 'human', 'https://grant-contract.example');
+            v_tenant, 'target', 'human', 'https://grant-contract.example',
+            'snarg-pq-postgresql', 'security.events.read',
+            COALESCE((SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = v_tenant), 0),
+            decode('30112233445566778899aabbccddeeff', 'hex'));
     v_rejected := false;
     BEGIN
         PERFORM snarg_control.record_role_grant_approval(
@@ -545,9 +561,13 @@ BEGIN
      WHERE backend_pid = pg_backend_pid()
        AND transaction_id = pg_current_xact_id()::text;
     INSERT INTO snarg_identity.bindings
-        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer)
+        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer,
+         audience, operation_scope, membership_version, decision_id)
     VALUES (pg_backend_pid(), pg_current_xact_id()::text,
-            v_tenant, 'approver-one', 'human', 'https://grant-contract.example');
+            v_tenant, 'approver-one', 'human', 'https://grant-contract.example',
+            'snarg-pq-postgresql', 'security.events.read',
+            COALESCE((SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = v_tenant), 0),
+            decode('40112233445566778899aabbccddeeff', 'hex'));
     -- Emit the effective SECURITY DEFINER privilege context before the
     -- first successful-approval attempt. This distinguishes a rename/schema
     -- issue from an owner, ACL, or sequence-privilege mismatch.
@@ -586,10 +606,13 @@ BEGIN
      WHERE backend_pid = pg_backend_pid()
        AND transaction_id = pg_current_xact_id()::text;
     INSERT INTO snarg_identity.bindings
-        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer)
+        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer,
+         audience, operation_scope, membership_version, decision_id)
     VALUES (pg_backend_pid(), pg_current_xact_id()::text,
             'grant-contract-other-tenant', 'approver-two', 'human',
-            'https://grant-contract.example');
+            'https://grant-contract.example', 'snarg-pq-postgresql', 'security.events.read',
+            COALESCE((SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = 'grant-contract-other-tenant'), 0),
+            decode('60112233445566778899aabbccddeeff', 'hex'));
     v_rejected := false;
     BEGIN
         PERFORM snarg_control.record_role_grant_approval(
@@ -617,9 +640,13 @@ BEGIN
      WHERE backend_pid = pg_backend_pid()
        AND transaction_id = pg_current_xact_id()::text;
     INSERT INTO snarg_identity.bindings
-        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer)
+        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer,
+         audience, operation_scope, membership_version, decision_id)
     VALUES (pg_backend_pid(), pg_current_xact_id()::text,
-            v_tenant, 'approver-two', 'human', 'https://grant-contract.example');
+            v_tenant, 'approver-two', 'human', 'https://grant-contract.example',
+            'snarg-pq-postgresql', 'security.events.read',
+            COALESCE((SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = v_tenant), 0),
+            decode('70112233445566778899aabbccddeeff', 'hex'));
     PERFORM snarg_control.record_role_grant_approval(
         v_request, v_digest, clock_timestamp() + interval '5 minutes');
 
@@ -680,9 +707,13 @@ BEGIN
      WHERE backend_pid = pg_backend_pid()
        AND transaction_id = pg_current_xact_id()::text;
     INSERT INTO snarg_identity.bindings
-        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer)
+        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer,
+         audience, operation_scope, membership_version, decision_id)
     VALUES (pg_backend_pid(), pg_current_xact_id()::text,
-            v_tenant, 'approver-one', 'human', 'https://grant-contract.example');
+            v_tenant, 'approver-one', 'human', 'https://grant-contract.example',
+            'snarg-pq-postgresql', 'security.events.read',
+            COALESCE((SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = v_tenant), 0),
+            decode('40112233445566778899aabbccddeeff', 'hex'));
 
     v_grant := snarg_control.activate_role_grant(
         v_request, v_digest, 'grant-contract:activation-1');
