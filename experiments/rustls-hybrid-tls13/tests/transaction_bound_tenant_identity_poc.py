@@ -249,7 +249,7 @@ def establish(conn, signing_key, tenant, *, subject_id=None):
     cur.execute("SELECT * FROM snarg_identity.issue_challenge()")
     challenge = cur.fetchone()
     assertion = make_assertion(cur, challenge, tenant, subject_id=subject_id)
-    signature = signing_key.sign(assertion).signature
+    signature = signing_key.sign(b"SNARG-PQ/TENANT-ASSERTION/v1\x00" + assertion).signature
 
     # A second backend must not be able to consume a challenge bound to this
     # backend/transaction, even when it receives a valid signed assertion.
