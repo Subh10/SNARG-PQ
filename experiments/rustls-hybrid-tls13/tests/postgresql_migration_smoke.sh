@@ -2784,7 +2784,8 @@ INSERT INTO aegis_authority.workload_verifier_profiles (
 SQL
 then
   echo "ERROR: verifier profile accepted a trust anchor not registered to its issuer" >&2
-  exit 1fi
+  exit 1
+fi
 
 # Use a dedicated fixture so lifecycle tests do not alter the active profile used below.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
