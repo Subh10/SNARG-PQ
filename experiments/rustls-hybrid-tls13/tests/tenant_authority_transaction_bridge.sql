@@ -47,6 +47,8 @@ DECLARE
     v_issuer text;
     v_subject text;
     v_actor_type text;
+    v_operation_scope text;
+    v_membership_version numeric;
     v_tenant_id text;
     v_principal_id bigint;
     v_membership_id bigint;
@@ -56,8 +58,10 @@ DECLARE
     v_transaction_id text := pg_current_xact_id()::text;
     v_correlation_id text := pg_backend_pid()::text || ':' || pg_current_xact_id()::text;
 BEGIN
-    SELECT b.issuer, b.subject_id, b.actor_type, b.tenant_id
-      INTO v_issuer, v_subject, v_actor_type, v_tenant_id
+    SELECT b.issuer, b.subject_id, b.actor_type, b.operation_scope,
+           b.membership_version, b.tenant_id
+      INTO v_issuer, v_subject, v_actor_type, v_operation_scope,
+           v_membership_version, v_tenant_id
       FROM snarg_identity.bindings AS b
      WHERE b.backend_pid = pg_backend_pid()
        AND b.transaction_id = v_transaction_id;
@@ -92,10 +96,16 @@ BEGIN
         RETURN false;
     END IF;
 
-    v_allowed := snarg_control.authorize_operation(
-        v_issuer, v_subject, v_actor_type, v_tenant_id,
-        p_resource_key, p_action_key
-    );
+    -- The signed assertion is operation-scoped and bound to the authority
+    -- epoch observed by the broker. Reject scope confusion and stale grants.
+    v_allowed := v_operation_scope = p_resource_key || '.' || p_action_key
+        AND v_membership_version = v_authorization_epoch;
+    IF v_allowed THEN
+        v_allowed := snarg_control.authorize_operation(
+            v_issuer, v_subject, v_actor_type, v_tenant_id,
+            p_resource_key, p_action_key
+        );
+    END IF;
 
     INSERT INTO snarg_control.authorization_decisions (
         tenant_id, principal_id, membership_id, actor_type,
