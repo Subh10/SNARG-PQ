@@ -196,11 +196,18 @@ jq -er '.data.certificate' "$WORK/exporter-rollover.json" > "$WORK/exporter-roll
 jq -er '.data.private_key' "$WORK/exporter-rollover.json" > "$WORK/exporter-rollover.key"
 chmod 0600 "$WORK/exporter-rollover.key"
 
-# Overlap phase: PostgreSQL trusts both CAs and accepts both old and new identities.
+# OpenSSL requires a CRL for each trusted CA while CRL checking is enabled.
+# Keep the old CA's revocation list and add the new CA's list during overlap.
+bao_read "pki-next/crl/pem" > "$WORK/rollover-client.crl"
+cat "$WORK/client.crl" "$WORK/rollover-client.crl" > "$WORK/crl-overlap.pem"
+sudo install -o postgres -g postgres -m 0644 "$WORK/crl-overlap.pem" "$PGDATA/snarg-client-crl-overlap.pem"
+
+# Overlap phase: PostgreSQL trusts both CAs and checks both corresponding CRLs.
 cat "$WORK/root-ca.pem" "$WORK/rollover-root-ca.pem" > "$WORK/ca-overlap.pem"
 sudo install -o postgres -g postgres -m 0644 "$WORK/ca-overlap.pem" "$PGDATA/snarg-client-ca-overlap.pem"
 sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
-  --command="ALTER SYSTEM SET ssl_ca_file = 'snarg-client-ca-overlap.pem'"
+  --command="ALTER SYSTEM SET ssl_ca_file = 'snarg-client-ca-overlap.pem'" \
+  --command="ALTER SYSTEM SET ssl_crl_file = 'snarg-client-crl-overlap.pem'"
 sudo pg_ctlcluster 16 main restart
 sleep 1
 PGSSLCERT="$WORK/exporter-renewed.crt" PGSSLKEY="$WORK/exporter-renewed.key" \
@@ -213,7 +220,8 @@ PGSSLCERT="$WORK/exporter-rollover.crt" PGSSLKEY="$WORK/exporter-rollover.key" \
 # Cutover phase: trust only the new CA; old-CA certificate must fail, new-CA succeeds.
 sudo install -o postgres -g postgres -m 0644 "$WORK/rollover-root-ca.pem" "$PGDATA/snarg-client-ca-next.pem"
 sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
-  --command="ALTER SYSTEM SET ssl_ca_file = 'snarg-client-ca-next.pem'"
+  --command="ALTER SYSTEM SET ssl_ca_file = 'snarg-client-ca-next.pem'" \
+  --command="ALTER SYSTEM SET ssl_crl_file = 'snarg-client.crl'"
 sudo pg_ctlcluster 16 main restart
 sleep 1
 if PGSSLCERT="$WORK/exporter-renewed.crt" PGSSLKEY="$WORK/exporter-renewed.key" \
