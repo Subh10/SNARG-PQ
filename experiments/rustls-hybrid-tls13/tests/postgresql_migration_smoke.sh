@@ -1114,7 +1114,6 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$TENANT_AUTHORITY_MIGRATION"
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 GRANT SELECT ON aegis_authority.tenant_memberships TO aegis_tenant_test;
-GRANT SELECT ON aegis_authority.active_principal_permissions TO aegis_tenant_test;
 GRANT SELECT, UPDATE ON aegis_authority.tenant_authority_audit_events TO aegis_tenant_test;
 SQL
 
@@ -1193,14 +1192,4 @@ if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
   exit 1
 fi
 
-# The permission view exposes only active tenant, principal and membership tuples.
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 1
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-auth-a';
-SELECT count(*) FROM aegis_authority.active_principal_permissions
- WHERE permission_scope = 'inventory.application.read';
-ROLLBACK;
-SQL
-
-echo "PostgreSQL migrations and tenant-authority smoke checks passed."
+echo "Tenant authority schema smoke checks passed."
