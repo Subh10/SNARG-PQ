@@ -1507,7 +1507,7 @@ INSERT INTO aegis_authority.workload_trust_issuers (
  certificate_fingerprint, status, not_before, not_after, created_by
 ) VALUES (
  'tenant-a', 'issuer-middle', 'test', 'tenant-a.test.workloads.example', 'Test issuer',
- decode(repeat('aa', 32), 'hex'), 'active',
+ decode(repeat('ab', 32), 'hex'), 'active',
  clock_timestamp() - interval '1 day', clock_timestamp() + interval '365 days',
  'human:security-admin'
 );
@@ -1517,7 +1517,7 @@ INSERT INTO aegis_authority.workload_verifier_profiles (
  trust_anchor_sha256, status, not_before, not_after, created_by
 ) VALUES (
  'tenant-a', 'profile-prod-root-middle', 1, 'issuer-middle', 'test',
- decode(repeat('aa', 32), 'hex'), 'active',
+ decode(repeat('ab', 32), 'hex'), 'active',
  clock_timestamp() - interval '1 hour', clock_timestamp() + interval '30 days',
  'human:security-admin'
 );
@@ -1547,7 +1547,7 @@ INSERT INTO aegis_authority.workload_certificates (
 ) VALUES (
  'tenant-a', 'cert-middle', 'workload-middle', 'issuer-middle', 'test',
  'payments.test.workloads.example', '01ab',
- decode(repeat('bb', 32), 'hex'),
+ decode(repeat('bc', 32), 'hex'),
  clock_timestamp() - interval '1 day', clock_timestamp() + interval '30 days',
  clock_timestamp() - interval '12 hours', clock_timestamp() + interval '29 days',
  'active', clock_timestamp(), 'human:security-admin'
@@ -1586,7 +1586,7 @@ INSERT INTO aegis_authority.workload_verifier_profiles (
  trust_anchor_sha256, status, not_before, not_after, created_by
 ) VALUES (
  'tenant-a', 'profile-lifecycle-middle', 1, 'issuer-middle', 'test',
- decode(repeat('aa', 32), 'hex'), 'active',
+ decode(repeat('ab', 32), 'hex'), 'active',
  clock_timestamp() - interval '1 hour', clock_timestamp() + interval '30 days',
  'human:security-admin'
 );
@@ -2718,7 +2718,7 @@ INSERT INTO aegis_authority.workload_trust_issuers (
  certificate_fingerprint, status, not_before, not_after, created_by
 ) VALUES (
  'tenant-a', 'issuer-final', 'test', 'tenant-a.test.workloads.example', 'Test issuer',
- decode(repeat('aa', 32), 'hex'), 'active',
+ decode(repeat('ac', 32), 'hex'), 'active',
  clock_timestamp() - interval '1 day', clock_timestamp() + interval '365 days',
  'human:security-admin'
 );
@@ -2728,7 +2728,7 @@ INSERT INTO aegis_authority.workload_verifier_profiles (
  trust_anchor_sha256, status, not_before, not_after, created_by
 ) VALUES (
  'tenant-a', 'profile-prod-root-final', 1, 'issuer-final', 'test',
- decode(repeat('aa', 32), 'hex'), 'active',
+ decode(repeat('ac', 32), 'hex'), 'active',
  clock_timestamp() - interval '1 hour', clock_timestamp() + interval '30 days',
  'human:security-admin'
 );
@@ -2758,7 +2758,7 @@ INSERT INTO aegis_authority.workload_certificates (
 ) VALUES (
  'tenant-a', 'cert-final', 'workload-final', 'issuer-final', 'test',
  'payments.test.workloads.example', '01ab',
- decode(repeat('bb', 32), 'hex'),
+ decode(repeat('bd', 32), 'hex'),
  clock_timestamp() - interval '1 day', clock_timestamp() + interval '30 days',
  clock_timestamp() - interval '12 hours', clock_timestamp() + interval '29 days',
  'active', clock_timestamp(), 'human:security-admin'
@@ -2797,7 +2797,7 @@ INSERT INTO aegis_authority.workload_verifier_profiles (
  trust_anchor_sha256, status, not_before, not_after, created_by
 ) VALUES (
  'tenant-a', 'profile-lifecycle-final', 1, 'issuer-final', 'test',
- decode(repeat('aa', 32), 'hex'), 'active',
+ decode(repeat('ac', 32), 'hex'), 'active',
  clock_timestamp() - interval '1 hour', clock_timestamp() + interval '30 days',
  'human:security-admin'
 );
