@@ -824,6 +824,19 @@ BEGIN
       FROM snarg_control.tenant_authority_state
      WHERE tenant_id = v_tenant;
 
+    -- Revocation requires its own exact operation scope and a current epoch.
+    DELETE FROM snarg_identity.bindings
+     WHERE backend_pid = pg_backend_pid()
+       AND transaction_id = pg_current_xact_id()::text;
+    INSERT INTO snarg_identity.bindings
+        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer,
+         audience, operation_scope, membership_version, decision_id)
+    VALUES (pg_backend_pid(), pg_current_xact_id()::text,
+            v_tenant, 'approver-one', 'human', 'https://grant-contract.example',
+            'snarg-pq-postgresql', 'tenant.role_grants.revoke',
+            COALESCE((SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = v_tenant), 0),
+            decode('41112233445566778899aabbccddeeff', 'hex'));
+
     -- If the audit append fails after the revocation insert/epoch trigger,
     -- the function call must roll back every effect and preserve authorization.
     v_rejected := false;
@@ -857,6 +870,20 @@ BEGIN
         RAISE EXCEPTION 'failed revocation incorrectly removed effective authorization';
     END IF;
 
+    -- The rollback probe leaves the epoch unchanged; establish a fresh
+    -- verifier binding for the actual revocation operation.
+    DELETE FROM snarg_identity.bindings
+     WHERE backend_pid = pg_backend_pid()
+       AND transaction_id = pg_current_xact_id()::text;
+    INSERT INTO snarg_identity.bindings
+        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer,
+         audience, operation_scope, membership_version, decision_id)
+    VALUES (pg_backend_pid(), pg_current_xact_id()::text,
+            v_tenant, 'approver-one', 'human', 'https://grant-contract.example',
+            'snarg-pq-postgresql', 'tenant.role_grants.revoke',
+            COALESCE((SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = v_tenant), 0),
+            decode('42112233445566778899aabbccddeeff', 'hex'));
+
     PERFORM snarg_control.revoke_role_grant(
         v_grant, 'emergency_revoke_test', 'grant-contract:revocation-1');
 
@@ -884,6 +911,19 @@ BEGIN
 
     v_rejected := false;
     BEGIN
+        -- The first revocation advanced the tenant epoch. Refresh the binding
+        -- so the duplicate test exercises the uniqueness guard, not stale auth.
+        DELETE FROM snarg_identity.bindings
+         WHERE backend_pid = pg_backend_pid()
+           AND transaction_id = pg_current_xact_id()::text;
+        INSERT INTO snarg_identity.bindings
+            (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer,
+             audience, operation_scope, membership_version, decision_id)
+        VALUES (pg_backend_pid(), pg_current_xact_id()::text,
+                v_tenant, 'approver-one', 'human', 'https://grant-contract.example',
+                'snarg-pq-postgresql', 'tenant.role_grants.revoke',
+                COALESCE((SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = v_tenant), 0),
+                decode('43112233445566778899aabbccddeeff', 'hex'));
         PERFORM snarg_control.revoke_role_grant(
             v_grant, 'duplicate_revoke_test', 'grant-contract:revocation-2');
     EXCEPTION WHEN unique_violation THEN
