@@ -197,8 +197,7 @@ SELECT pg_sleep(2);
 COMMIT;
 SQL
 hash_first_pid=$!
-sleep 0.2
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL' &
+sleep 0.2psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL' &
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
@@ -397,8 +396,7 @@ done
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 UPDATE aegis_authority.workload_verifier_profiles
 SET status = 'disabled', row_version = row_version + 1,
-    updated_at = clock_timestamp() + interval '1 second'
-WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-test' AND profile_version = 1;
+    updated_at = clock_timestamp() + interval '1 second'WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-test' AND profile_version = 1;
 SQL
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  UPDATE aegis_authority.workload_verifier_profiles SET status = 'active', row_version = row_version + 1,
@@ -597,8 +595,7 @@ fi
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align --command="
   SELECT
-    (SELECT count(*) FROM aegis_authority.agents WHERE tenant_id='tenant-a' AND agent_id='agent-a') = 1
-    AND (SELECT count(*) FROM aegis_authority.agent_invocation_bindings WHERE binding_id='binding-a') = 1
+    (SELECT count(*) FROM aegis_authority.agents WHERE tenant_id='tenant-a' AND agent_id='agent-a') = 1    AND (SELECT count(*) FROM aegis_authority.agent_invocation_bindings WHERE binding_id='binding-a') = 1
     AND (SELECT count(*) FROM aegis_authority.tool_grants WHERE grant_id='grant-a') = 1
     AND (SELECT count(*) FROM aegis_authority.agent_audit_events WHERE event_id='event-a' AND reason_code='test_smoke') = 1;" | grep -qx t
 
@@ -797,8 +794,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 DO $$
-DECLARE
-    first_sequence bigint;
+DECLARE    first_sequence bigint;
     second_sequence bigint;BEGIN
     first_sequence := aegis_authority.append_orchestration_audit_event(
         '10000000-0000-4000-8000-000000000001', 'tenant-a', 'workflow-a', '1.0.0',
@@ -997,8 +993,7 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | gr
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
-SELECT count(*) FROM aegis_authority.connector_dispatch_intents
- WHERE execution_id = 'dispatch-exec-1';ROLLBACK;
+SELECT count(*) FROM aegis_authority.connector_dispatch_intents WHERE execution_id = 'dispatch-exec-1';ROLLBACK;
 SQL
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
@@ -1197,8 +1192,7 @@ GRANT EXECUTE ON FUNCTION aegis_authority.retry_connector_dispatch_outbox(text, 
 GRANT SELECT ON aegis_authority.connector_dispatch_outbox TO aegis_tenant_test;
 SQL
 
-# The outbox is writable only through its SECURITY DEFINER contract functions.# Runtime workers must not be able to bypass approval, tenant checks, or lease fencing.
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 'f|f|f|f'
+# The outbox is writable only through its SECURITY DEFINER contract functions.# Runtime workers must not be able to bypass approval, tenant checks, or lease fencing.psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 'f|f|f|f'
 SELECT
  has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_outbox', 'INSERT'),
  has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_outbox', 'UPDATE'),
@@ -1397,8 +1391,7 @@ DELETE FROM aegis_authority.orchestration_audit_events
    AND workflow_version = '1' AND sequence = 2;
 ALTER TABLE aegis_authority.orchestration_audit_events ENABLE TRIGGER orchestration_audit_events_no_update_delete;
 SET LOCAL aegis.tenant_id = 'tenant-a';SELECT aegis_authority.verify_orchestration_audit_stream('tenant-a', 'hash-chain-flow', '1');
-ROLLBACK;
-SQL
+ROLLBACK;SQL
 
 # Two concurrent appenders must serialize and produce a valid contiguous chain.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL' &
@@ -1597,8 +1590,7 @@ INSERT INTO aegis_authority.workload_verifier_profiles (
 );
 SQL
 # Immutable verifier identity, trust anchor, and validity window cannot be edited in place.
-for mutation in "profile_version = 2" "issuer_id = 'issuer-other'" "trust_anchor_sha256 = decode(repeat('cc', 32), 'hex')" "not_after = not_after + interval '1 day'"; do
-  if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+for mutation in "profile_version = 2" "issuer_id = 'issuer-other'" "trust_anchor_sha256 = decode(repeat('cc', 32), 'hex')" "not_after = not_after + interval '1 day'"; do  if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
     UPDATE aegis_authority.workload_verifier_profiles
     SET ${mutation}, row_version = row_version + 1, updated_at = clock_timestamp() + interval '1 second'
     WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-test' AND profile_version = 1;
@@ -1797,8 +1789,7 @@ fi
 # The audit trigger must reject both mutation classes.
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
   UPDATE aegis_authority.agent_audit_events
-  SET reason_code = 'tampered'
-  WHERE event_id = 'event-a';
+  SET reason_code = 'tampered'  WHERE event_id = 'event-a';
 "; then
   echo "ERROR: audit UPDATE unexpectedly succeeded" >&2
   exit 1
@@ -1997,7 +1988,6 @@ if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
   echo "ERROR: provider observation DELETE unexpectedly succeeded" >&2
   exit 1
 fi
-
 echo "PostgreSQL migrations 0001-0007 and 0011, immutable verifier profile lifecycle and registry, workload identity lifecycle, durable execution, tenant isolation, provider idempotency, and append-only evidence smoke checks passed."
 
 # Durable orchestration audit: database-assigned ordering, tenant isolation,
@@ -2197,8 +2187,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.record_connector_dispatch_intent(
- 'tenant-a', 'dispatch-exec-after-revoke', 'workflow-dispatch-a', '1.0.0', 'step-1',
- 'local_evidence_reader', session_user, 'approval-key-1',
+ 'tenant-a', 'dispatch-exec-after-revoke', 'workflow-dispatch-a', '1.0.0', 'step-1', 'local_evidence_reader', session_user, 'approval-key-1',
  'dispatch-key-after-revoke', decode(repeat('ef', 32), 'hex')
 );
 COMMIT;
@@ -2397,8 +2386,7 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | gr
 SELECT
  has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_approval_requests', 'INSERT'),
  has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_approval_requests', 'UPDATE'),
- has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_approval_requests', 'DELETE');
-SQL
+ has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_approval_requests', 'DELETE');SQL
 
 echo "Durable connector approval and approval-gated dispatch checks passed."
 
@@ -2597,8 +2585,7 @@ ALTER TABLE aegis_authority.orchestration_audit_events DISABLE TRIGGER orchestra
 UPDATE aegis_authority.orchestration_audit_events
    SET actor_id = 'tampered-actor'
  WHERE tenant_id = 'tenant-a' AND workflow_id = 'hash-chain-flow'
-   AND workflow_version = '1' AND sequence = 2;
-ALTER TABLE aegis_authority.orchestration_audit_events ENABLE TRIGGER orchestration_audit_events_no_update_delete;
+   AND workflow_version = '1' AND sequence = 2;ALTER TABLE aegis_authority.orchestration_audit_events ENABLE TRIGGER orchestration_audit_events_no_update_delete;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.verify_orchestration_audit_stream('tenant-a', 'hash-chain-flow', '1');
 ROLLBACK;
@@ -2784,7 +2771,8 @@ INSERT INTO aegis_authority.workload_identity_audit_events (
 );
 SQL
 
-# The verifier profile's anchor must be the configured registered issuer fingerprint.if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+# The verifier profile's anchor must be the configured registered issuer fingerprint.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO aegis_authority.workload_verifier_profiles (
  tenant_id, profile_id, profile_version, issuer_id, environment,
  trust_anchor_sha256, status, not_before, not_after, created_by
@@ -2797,8 +2785,7 @@ INSERT INTO aegis_authority.workload_verifier_profiles (
 SQL
 then
   echo "ERROR: verifier profile accepted a trust anchor not registered to its issuer" >&2
-  exit 1
-fi
+  exit 1fi
 
 # Use a dedicated fixture so lifecycle tests do not alter the active profile used below.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
@@ -2997,8 +2984,7 @@ then
   exit 1
 fi
 
-# Tenant-scoped composite foreign keys must reject a foreign-tenant binding.
-if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+# Tenant-scoped composite foreign keys must reject a foreign-tenant binding.if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
   INSERT INTO aegis_authority.agent_invocation_bindings (
     tenant_id, agent_id, binding_id, principal_type, subject_id,
     environment, not_before, expires_at, created_by
@@ -3197,8 +3183,7 @@ then
   exit 1
 fi
 
-# Provider observations are append-only.
-if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+# Provider observations are append-only.if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  UPDATE aegis_authority.tool_provider_observations
  SET provider_status = 'succeeded'
  WHERE provider_event_id = 'evt_test123';
