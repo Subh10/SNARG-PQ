@@ -407,7 +407,7 @@ BEGIN
          audience, operation_scope, membership_version, decision_id)
     VALUES (pg_backend_pid(), pg_current_xact_id()::text,
             v_tenant, 'approver-one', 'human', 'https://grant-contract.example',
-            'snarg-pq-postgresql', 'security.events.read',
+            'snarg-pq-postgresql', 'tenant.role_grants.delegate',
             COALESCE((SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = v_tenant), 0),
             decode('40112233445566778899aabbccddeeff', 'hex'));
     SELECT authorization_epoch INTO v_epoch_before
