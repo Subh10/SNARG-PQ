@@ -47,6 +47,10 @@ CREATE TABLE snarg_identity.bindings (
     subject_id text NOT NULL,
     actor_type text NOT NULL CHECK (actor_type IN ('human', 'service', 'worker')),
     issuer text NOT NULL,
+    audience text NOT NULL,
+    operation_scope text NOT NULL,
+    membership_version numeric(20,0) NOT NULL CHECK (membership_version >= 0),
+    decision_id bytea NOT NULL CHECK (octet_length(decision_id) = 16),
     verified_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (backend_pid, transaction_id)
 );
@@ -83,6 +87,140 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION snarg_identity.decode_tenant_assertion_v1(p_payload bytea)
+RETURNS jsonb
+SECURITY DEFINER
+SET search_path = pg_catalog, snarg_identity
+LANGUAGE plpgsql
+AS $function$
+DECLARE
+    v_offset integer := 0;
+    v_len integer;
+    v_value numeric;
+    v_text text;
+    v_actor integer;
+    v_issued numeric;
+    v_expires numeric;
+    v_result jsonb := '{}'::jsonb;
+    v_field text;
+    v_max integer;
+BEGIN
+    IF p_payload IS NULL OR octet_length(p_payload) > 939 THEN
+        RAISE EXCEPTION 'payload too large or null' USING ERRCODE = '22023';
+    END IF;
+    IF octet_length(p_payload) < 10 THEN
+        RAISE EXCEPTION 'truncated envelope' USING ERRCODE = '22000';
+    END IF;
+    IF substring(p_payload FROM 1 FOR 8) <> convert_to('SNARGTID', 'UTF8') THEN
+        RAISE EXCEPTION 'invalid magic' USING ERRCODE = '22000';
+    END IF;
+    v_offset := 8;
+    IF get_byte(p_payload, v_offset) <> 1 OR get_byte(p_payload, v_offset + 1) <> 1 THEN
+        RAISE EXCEPTION 'unsupported version or algorithm' USING ERRCODE = '22000';
+    END IF;
+    v_offset := v_offset + 2;
+
+    -- Length-prefixed UTF-8 fields: field order and limits are fixed by v1.
+    FOREACH v_field IN ARRAY ARRAY['tenant_id','subject_id','issuer','audience','key_id','operation_scope']
+    LOOP
+        v_max := CASE v_field
+            WHEN 'tenant_id' THEN 128 WHEN 'subject_id' THEN 256
+            WHEN 'issuer' THEN 128 WHEN 'audience' THEN 128
+            WHEN 'key_id' THEN 64 ELSE 128 END;
+        IF v_offset + 2 > octet_length(p_payload) THEN
+            RAISE EXCEPTION 'truncated length for %', v_field USING ERRCODE = '22000';
+        END IF;
+        v_len := get_byte(p_payload, v_offset) * 256 + get_byte(p_payload, v_offset + 1);
+        v_offset := v_offset + 2;
+        IF v_len < 1 OR v_len > v_max OR v_offset + v_len > octet_length(p_payload) THEN
+            RAISE EXCEPTION 'invalid length for %', v_field USING ERRCODE = '22000';
+        END IF;
+        IF position(decode('00','hex') IN substring(p_payload FROM v_offset + 1 FOR v_len)) > 0 THEN
+            RAISE EXCEPTION 'NUL in %', v_field USING ERRCODE = '22000';
+        END IF;
+        BEGIN
+            v_text := convert_from(substring(p_payload FROM v_offset + 1 FOR v_len), 'UTF8');
+        EXCEPTION WHEN character_not_in_repertoire OR untranslatable_character THEN
+            RAISE EXCEPTION 'invalid UTF-8 in %', v_field USING ERRCODE = '22021';
+        END;
+        v_result := v_result || jsonb_build_object(v_field, v_text);
+        v_offset := v_offset + v_len;
+        IF v_field = 'subject_id' THEN
+            IF v_offset >= octet_length(p_payload) THEN
+                RAISE EXCEPTION 'missing actor type' USING ERRCODE = '22000';
+            END IF;
+            v_actor := get_byte(p_payload, v_offset);
+            IF v_actor NOT BETWEEN 1 AND 3 THEN
+                RAISE EXCEPTION 'invalid actor type' USING ERRCODE = '22000';
+            END IF;
+            v_result := v_result || jsonb_build_object('actor_type', v_actor);
+            v_offset := v_offset + 1;
+        END IF;
+    END LOOP;
+
+    -- issued_at and expires_at are unsigned big-endian u64 values.
+    IF v_offset + 16 > octet_length(p_payload) THEN
+        RAISE EXCEPTION 'truncated timestamps' USING ERRCODE = '22000';
+    END IF;
+    v_issued := 0;
+    FOR v_len IN 0..7 LOOP
+        v_issued := v_issued * 256 + get_byte(p_payload, v_offset + v_len);
+    END LOOP;
+    v_offset := v_offset + 8;
+    v_expires := 0;
+    FOR v_len IN 0..7 LOOP
+        v_expires := v_expires * 256 + get_byte(p_payload, v_offset + v_len);
+    END LOOP;
+    v_offset := v_offset + 8;
+    IF v_expires <= v_issued OR v_expires - v_issued > 60 THEN
+        RAISE EXCEPTION 'invalid assertion lifetime' USING ERRCODE = '22000';
+    END IF;
+    v_result := v_result || jsonb_build_object('issued_at', v_issued::text, 'expires_at', v_expires::text);
+
+    -- backend_pid u32 and transaction_id u64.
+    v_value := 0;
+    FOR v_len IN 0..3 LOOP
+        IF v_offset + v_len >= octet_length(p_payload) THEN
+            RAISE EXCEPTION 'truncated backend pid' USING ERRCODE = '22000';
+        END IF;
+        v_value := v_value * 256 + get_byte(p_payload, v_offset + v_len);
+    END LOOP;
+    v_result := v_result || jsonb_build_object('backend_pid', v_value::text);
+    v_offset := v_offset + 4;
+    v_value := 0;
+    FOR v_len IN 0..7 LOOP
+        IF v_offset + v_len >= octet_length(p_payload) THEN
+            RAISE EXCEPTION 'truncated transaction id' USING ERRCODE = '22000';
+        END IF;
+        v_value := v_value * 256 + get_byte(p_payload, v_offset + v_len);
+    END LOOP;
+    v_result := v_result || jsonb_build_object('transaction_id', v_value::text);
+    v_offset := v_offset + 8;
+
+    IF v_offset + 56 <> octet_length(p_payload) THEN
+        RAISE EXCEPTION 'invalid fixed-field remainder or trailing bytes' USING ERRCODE = '22000';
+    END IF;
+    v_result := v_result || jsonb_build_object(
+        'nonce', encode(substring(p_payload FROM v_offset + 1 FOR 32), 'hex')
+    );
+    v_offset := v_offset + 32;
+    v_value := 0;
+    FOR v_len IN 0..7 LOOP
+        v_value := v_value * 256 + get_byte(p_payload, v_offset + v_len);
+    END LOOP;
+    v_result := v_result || jsonb_build_object('membership_version', v_value::text);
+    v_offset := v_offset + 8;
+    v_result := v_result || jsonb_build_object(
+        'decision_id', encode(substring(p_payload FROM v_offset + 1 FOR 16), 'hex')
+    );
+    v_offset := v_offset + 16;
+    IF v_offset <> octet_length(p_payload) THEN
+        RAISE EXCEPTION 'decoder did not consume complete payload' USING ERRCODE = '22000';
+    END IF;
+    RETURN v_result;
+END
+$function$;
+
 CREATE FUNCTION snarg_identity.verify_assertion(p_assertion bytea, p_signature bytea)
 RETURNS boolean
 LANGUAGE plpgsql
@@ -91,8 +229,9 @@ SECURITY DEFINER
 SET search_path = pg_catalog, snarg_identity
 AS $$
 DECLARE
-    v_text text;
     v_claims jsonb;
+    v_domain_payload bytea;
+    v_actor_type text;
     v_key snarg_identity.trusted_keys%ROWTYPE;
     v_nonce bytea;
     v_pid integer;
@@ -105,44 +244,25 @@ BEGIN
         RETURN false;
     END IF;
 
-    v_text := convert_from(p_assertion, 'UTF8');
-    v_claims := v_text::jsonb;
+    BEGIN
+        v_claims := snarg_identity.decode_tenant_assertion_v1(p_assertion);
+    EXCEPTION WHEN others THEN
+        RETURN false;
+    END;
 
-    -- Require the exact JSONB textual representation to reject whitespace
-    -- variants, duplicate-key ambiguity and alternate encodings.
-    IF convert_to(v_claims::text, 'UTF8') <> p_assertion THEN
+    IF v_claims->>'audience' <> 'snarg-pq-postgresql' THEN
         RETURN false;
     END IF;
 
-    IF jsonb_typeof(v_claims) <> 'object'
-       OR (SELECT count(*) FROM jsonb_object_keys(v_claims)) <> 12
-       OR EXISTS (
-           SELECT 1
-             FROM jsonb_each(v_claims) AS claim(name, value)
-            WHERE jsonb_typeof(claim.value) <> 'string'
-       )
-       OR v_claims->>'version' <> '1'
-       OR v_claims->>'audience' <> 'snarg-pq-postgresql'
-       OR length(coalesce(v_claims->>'tenant_id', '')) NOT BETWEEN 1 AND 128
-       OR length(coalesce(v_claims->>'subject_id', '')) NOT BETWEEN 1 AND 256
-       OR coalesce(v_claims->>'actor_type', '') NOT IN ('human', 'service', 'worker')
-       OR length(coalesce(v_claims->>'issuer', '')) NOT BETWEEN 1 AND 128
-       OR length(coalesce(v_claims->>'key_id', '')) NOT BETWEEN 1 AND 64 THEN
+    v_actor_type := CASE v_claims->>'actor_type'
+        WHEN '1' THEN 'human' WHEN '2' THEN 'service' WHEN '3' THEN 'worker'
+        ELSE NULL END;
+    IF v_actor_type IS NULL THEN
         RETURN false;
     END IF;
 
-    IF (v_claims->>'issued_at') !~ '^[0-9]{1,12}$'
-       OR (v_claims->>'expires_at') !~ '^[0-9]{1,12}$'
-       OR (v_claims->>'backend_pid') !~ '^[0-9]{1,10}$'
-       OR (v_claims->>'transaction_id') !~ '^[0-9]{1,20}$'
-       OR (v_claims->>'nonce') !~ '^[0-9a-f]{64}$' THEN
-        RETURN false;
-    END IF;
-
-    IF (v_claims->>'issued_at')::bigint > v_now + 30
-       OR (v_claims->>'expires_at')::bigint < v_now
-       OR (v_claims->>'expires_at')::bigint <= (v_claims->>'issued_at')::bigint
-       OR (v_claims->>'expires_at')::bigint - (v_claims->>'issued_at')::bigint > 60 THEN
+    IF (v_claims->>'issued_at')::numeric > v_now + 30
+       OR (v_claims->>'expires_at')::numeric < v_now THEN
         RETURN false;
     END IF;
 
@@ -150,8 +270,8 @@ BEGIN
     v_xid := pg_current_xact_id()::text;
     v_nonce := decode(v_claims->>'nonce', 'hex');
 
-    IF (v_claims->>'backend_pid')::integer <> v_pid
-       OR v_claims->>'transaction_id' <> v_xid THEN
+    IF (v_claims->>'backend_pid')::numeric <> v_pid
+       OR (v_claims->>'transaction_id')::numeric <> v_xid::numeric THEN
         RETURN false;
     END IF;
 
@@ -164,8 +284,10 @@ BEGIN
         RETURN false;
     END IF;
 
+    v_domain_payload := convert_to('SNARG-PQ/TENANT-ASSERTION/v1', 'UTF8')
+        || decode('00', 'hex') || p_assertion;
     IF NOT pgsodium.crypto_sign_verify_detached(
-        p_signature, p_assertion, v_key.public_key
+        p_signature, v_domain_payload, v_key.public_key
     ) THEN
         RETURN false;
     END IF;
@@ -181,10 +303,13 @@ BEGIN
     END IF;
 
     INSERT INTO snarg_identity.bindings(
-        backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer
+        backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer,
+        audience, operation_scope, membership_version, decision_id
     ) VALUES (
         v_pid, v_xid, v_claims->>'tenant_id', v_claims->>'subject_id',
-        v_claims->>'actor_type', v_claims->>'issuer'
+        v_actor_type, v_claims->>'issuer', v_claims->>'audience',
+        v_claims->>'operation_scope', (v_claims->>'membership_version')::numeric,
+        decode(v_claims->>'decision_id', 'hex')
     );
 
     RETURN true;
@@ -209,6 +334,7 @@ AS $$
 $$;
 
 ALTER FUNCTION snarg_identity.issue_challenge() OWNER TO snarg_identity_owner;
+ALTER FUNCTION snarg_identity.decode_tenant_assertion_v1(bytea) OWNER TO snarg_identity_owner;
 ALTER FUNCTION snarg_identity.verify_assertion(bytea, bytea) OWNER TO snarg_identity_owner;
 ALTER FUNCTION snarg_identity.current_tenant_id() OWNER TO snarg_identity_owner;
 
