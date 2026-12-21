@@ -1997,7 +1997,6 @@ GRANT SELECT ON aegis_authority.orchestration_audit_streams TO aegis_tenant_test
 GRANT SELECT ON aegis_authority.orchestration_audit_events TO aegis_tenant_test;
 GRANT EXECUTE ON FUNCTION aegis_authority.append_orchestration_audit_event(uuid, text, text, text, text, text, text, text) TO aegis_tenant_test;
 SQL
-
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
