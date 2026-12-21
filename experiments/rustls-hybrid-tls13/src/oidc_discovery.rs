@@ -47,26 +47,59 @@ pub async fn discover_provider_metadata(
         return Err(OidcDiscoveryError::IssuerMismatch);
     }
 
-    if metadata.token_endpoint().is_none() {
-        return Err(OidcDiscoveryError::MissingTokenEndpoint);
-    }
+    let token_endpoint = metadata
+        .token_endpoint()
+        .ok_or(OidcDiscoveryError::MissingTokenEndpoint)?;
 
-    let endpoints = [
-        metadata.authorization_endpoint().as_str(),
-        metadata.token_endpoint().expect("checked above").as_str(),
-        metadata.jwks_uri().as_str(),
-    ];
-    for endpoint in endpoints {
-        let parsed = Url::parse(endpoint)
-            .map_err(|_| OidcDiscoveryError::InsecureOrInvalidMetadataEndpoint)?;
-        if parsed.scheme() != "https"
-            || !parsed.username().is_empty()
-            || parsed.password().is_some()
-            || parsed.fragment().is_some()
-        {
-            return Err(OidcDiscoveryError::InsecureOrInvalidMetadataEndpoint);
-        }
-    }
+    validate_metadata_endpoint(metadata.authorization_endpoint().as_str())?;
+    validate_metadata_endpoint(token_endpoint.as_str())?;
+    validate_metadata_endpoint(metadata.jwks_uri().as_str())?;
 
     Ok(metadata)
+}
+
+fn validate_metadata_endpoint(endpoint: &str) -> Result<(), OidcDiscoveryError> {
+    let parsed = Url::parse(endpoint)
+        .map_err(|_| OidcDiscoveryError::InsecureOrInvalidMetadataEndpoint)?;
+    if parsed.scheme() != "https"
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err(OidcDiscoveryError::InsecureOrInvalidMetadataEndpoint);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_https_metadata_endpoint() {
+        assert_eq!(
+            validate_metadata_endpoint("https://id.example.test/realms/snarg/protocol/openid-connect/auth"),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn rejects_insecure_or_malformed_metadata_endpoints() {
+        for endpoint in [
+            "http://id.example.test/token",
+            "javascript:alert(1)",
+            "https://user@id.example.test/token",
+            "https://user:secret@id.example.test/token",
+            "https://id.example.test/token#fragment",
+            "https:///missing-host",
+            "not a URL",
+        ] {
+            assert_eq!(
+                validate_metadata_endpoint(endpoint),
+                Err(OidcDiscoveryError::InsecureOrInvalidMetadataEndpoint),
+                "endpoint should be rejected: {endpoint}"
+            );
+        }
+    }
 }
