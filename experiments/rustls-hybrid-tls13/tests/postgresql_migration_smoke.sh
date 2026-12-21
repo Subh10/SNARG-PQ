@@ -1112,6 +1112,12 @@ echo "Concurrent connector outbox claim contention check passed."
 TENANT_AUTHORITY_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0015_tenant_authority_registry.sql"
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$TENANT_AUTHORITY_MIGRATION"
 
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+GRANT SELECT ON aegis_authority.tenant_memberships TO aegis_tenant_test;
+GRANT SELECT ON aegis_authority.active_principal_permissions TO aegis_tenant_test;
+GRANT SELECT, UPDATE ON aegis_authority.tenant_authority_audit_events TO aegis_tenant_test;
+SQL
+
 # Tenant authority schema: immutable issuer+subject uniqueness, explicit role
 # permissions, forced tenant RLS, and append-only authority audit history.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
