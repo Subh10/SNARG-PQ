@@ -201,7 +201,7 @@ cat "$WORK/root-ca.pem" "$WORK/rollover-root-ca.pem" > "$WORK/ca-overlap.pem"
 sudo install -o postgres -g postgres -m 0644 "$WORK/ca-overlap.pem" "$PGDATA/snarg-client-ca-overlap.pem"
 sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
   --command="ALTER SYSTEM SET ssl_ca_file = 'snarg-client-ca-overlap.pem'"
-sudo pg_ctlcluster 16 main reload
+sudo pg_ctlcluster 16 main restart
 sleep 1
 PGSSLCERT="$WORK/exporter-renewed.crt" PGSSLKEY="$WORK/exporter-renewed.key" \
   psql --no-psqlrc --set ON_ERROR_STOP=1 -Atqc "SELECT current_user" |
@@ -214,7 +214,7 @@ PGSSLCERT="$WORK/exporter-rollover.crt" PGSSLKEY="$WORK/exporter-rollover.key" \
 sudo install -o postgres -g postgres -m 0644 "$WORK/rollover-root-ca.pem" "$PGDATA/snarg-client-ca-next.pem"
 sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
   --command="ALTER SYSTEM SET ssl_ca_file = 'snarg-client-ca-next.pem'"
-sudo pg_ctlcluster 16 main reload
+sudo pg_ctlcluster 16 main restart
 sleep 1
 if PGSSLCERT="$WORK/exporter-renewed.crt" PGSSLKEY="$WORK/exporter-renewed.key" \
    psql --no-psqlrc -Atqc "SELECT 1" >/dev/null 2>&1; then
