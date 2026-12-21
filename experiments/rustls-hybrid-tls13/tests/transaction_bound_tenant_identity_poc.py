@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Disposable PostgreSQL 16 end-to-end smoke for transaction-bound tenant identity."""
 import os
+import struct
 import time
+import uuid
 
 import psycopg2
 from nacl.signing import SigningKey
@@ -200,25 +202,40 @@ def provision(signing_key):
 def make_assertion(cur, challenge, tenant, *, issued_at=None, expires_at=None,
                    audience="snarg-pq-postgresql", issuer="ci-broker",
                    key_id="ci-key", actor_type="human", nonce_override=None,
-                   subject_id=None):
-    nonce, pid, xid = challenge
-    nonce = nonce if nonce_override is None else nonce_override
+                   subject_id=None, operation_scope="security.events.read"):
+    nonce_hex, pid, xid = challenge
+    nonce = bytes.fromhex(nonce_hex if nonce_override is None else nonce_override)
     now = int(time.time())
     issued_at = now if issued_at is None else issued_at
     expires_at = now + 60 if expires_at is None else expires_at
-    # Let PostgreSQL serialize JSONB; the broker signs these exact canonical bytes.
     cur.execute(
-        """SELECT jsonb_build_object(
-             'version','1','audience',%s,
-             'tenant_id',%s,'subject_id',%s,'actor_type',%s,
-             'issuer',%s,'key_id',%s,
-             'issued_at',%s,'expires_at',%s,'backend_pid',%s,
-             'transaction_id',%s,'nonce',%s
-           )::text""",
-        (audience, tenant, subject_id or f"ci-user-{tenant}", actor_type, issuer, key_id,
-         str(issued_at), str(expires_at), str(pid), str(xid), nonce),
+        "SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = %s",
+        (tenant,),
     )
-    return cur.fetchone()[0].encode("utf-8")
+    row = cur.fetchone()
+    membership_version = int(row[0]) if row else 0
+
+    def field(value):
+        encoded = value.encode("utf-8")
+        if not encoded or len(encoded) > 0xFFFF:
+            raise ValueError("invalid v1 string field")
+        return struct.pack("!H", len(encoded)) + encoded
+
+    actor = {"human": 1, "service": 2, "worker": 3}.get(actor_type, 4)
+    payload = bytearray(b"SNARGTID")
+    payload.extend((1, 1))
+    payload.extend(field(tenant))
+    payload.extend(field(subject_id or f"ci-user-{tenant}"))
+    payload.append(actor)
+    payload.extend(field(issuer))
+    payload.extend(field(audience))
+    payload.extend(field(key_id))
+    payload.extend(field(operation_scope))
+    payload.extend(struct.pack("!QQIQ", issued_at, expires_at, int(pid), int(xid)))
+    payload.extend(nonce)
+    payload.extend(struct.pack("!Q", membership_version))
+    payload.extend(uuid.uuid4().bytes)
+    return bytes(payload)
 
 
 def establish(conn, signing_key, tenant, *, subject_id=None):
@@ -282,7 +299,8 @@ def assert_provisioning_denied(signing_key):
     cur.execute("SELECT * FROM snarg_identity.issue_challenge()")
     challenge = cur.fetchone()
     assertion = make_assertion(
-        cur, challenge, "tenant-a", subject_id="ci-unprivileged-tenant-a"
+        cur, challenge, "tenant-a", subject_id="ci-unprivileged-tenant-a",
+        operation_scope="tenant.memberships.provision"
     )
     signature = signing_key.sign(assertion).signature
     cur.execute(
