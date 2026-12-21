@@ -867,7 +867,7 @@ def assert_concurrent_role_grant_lifecycle(signing_key):
                 result = ("duplicate", exc.pgcode, suffix)
             except psycopg2.errors.InsufficientPrivilege as exc:
                 conn.rollback()
-                message = str(exc).split("\\nCONTEXT:", 1)[0].strip()
+                message = str(exc).split("\nCONTEXT:", 1)[0].strip()
                 result = ("stale_authority", message, suffix)
             except Exception as exc:
                 conn.rollback()
