@@ -149,6 +149,19 @@ if PGSSLCERT="$WORK/wrong-ca.crt" PGSSLKEY="$WORK/wrong-ca.key" \
   exit 1
 fi
 
+# Renewal: issue a replacement certificate for the same database identity.
+bao_write "pki/issue/snarg-ci" \
+  '{"common_name":"snarg-audit-exporter","ttl":"1h"}' > "$WORK/exporter-renewed.json"
+jq -er '.data.certificate' "$WORK/exporter-renewed.json" > "$WORK/exporter-renewed.crt"
+jq -er '.data.private_key' "$WORK/exporter-renewed.json" > "$WORK/exporter-renewed.key"
+RENEWED_SERIAL="$(jq -er '.data.serial_number' "$WORK/exporter-renewed.json")"
+chmod 0600 "$WORK/exporter-renewed.key"
+
+# The replacement must authenticate before the original is revoked.
+PGSSLCERT="$WORK/exporter-renewed.crt" PGSSLKEY="$WORK/exporter-renewed.key" \
+  psql --no-psqlrc --set ON_ERROR_STOP=1 -Atqc "SELECT current_user" |
+  grep -Fx "snarg_audit_exporter"
+
 # Revoke the issued exporter certificate, install the resulting CRL, reload,
 # and prove that a new connection is rejected. Existing sessions are not retroactively closed.
 revoke_payload="$(jq -cn --arg serial "$EXPORTER_SERIAL" '{serial_number: $serial}')"
@@ -164,4 +177,52 @@ if psql --no-psqlrc -Atqc "SELECT 1" >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "PASS: OpenBao 2.7.4 PKI issuance; PostgreSQL 16 valid mTLS certificate authentication; missing, wrong-identity, wrong-CA and revoked-certificate rejection."
+# The replacement certificate remains usable after the original is revoked.
+PGSSLCERT="$WORK/exporter-renewed.crt" PGSSLKEY="$WORK/exporter-renewed.key" \
+  psql --no-psqlrc --set ON_ERROR_STOP=1 -Atqc "SELECT current_user" |
+  grep -Fx "snarg_audit_exporter"
+
+# CA rollover: create a second OpenBao PKI mount and issue the same exporter identity.
+bao_write "sys/mounts/pki-next" '{"type":"pki","config":{"max_lease_ttl":"24h"}}' >/dev/null
+bao_write "pki-next/root/generate/internal" \
+  '{"common_name":"SNARG-PQ CI Rollover Root","ttl":"24h","key_type":"rsa","key_bits":2048}' \
+  > "$WORK/rollover-root.json"
+jq -er '.data.certificate' "$WORK/rollover-root.json" > "$WORK/rollover-root-ca.pem"
+bao_write "pki-next/roles/snarg-ci" \
+  '{"allowed_domains":["snarg-audit-exporter"],"allow_bare_domains":true,"max_ttl":"1h","key_type":"rsa","key_bits":2048}' >/dev/null
+bao_write "pki-next/issue/snarg-ci" \
+  '{"common_name":"snarg-audit-exporter","ttl":"1h"}' > "$WORK/exporter-rollover.json"
+jq -er '.data.certificate' "$WORK/exporter-rollover.json" > "$WORK/exporter-rollover.crt"
+jq -er '.data.private_key' "$WORK/exporter-rollover.json" > "$WORK/exporter-rollover.key"
+chmod 0600 "$WORK/exporter-rollover.key"
+
+# Overlap phase: PostgreSQL trusts both CAs and accepts both old and new identities.
+cat "$WORK/root-ca.pem" "$WORK/rollover-root-ca.pem" > "$WORK/ca-overlap.pem"
+sudo install -o postgres -g postgres -m 0644 "$WORK/ca-overlap.pem" "$PGDATA/snarg-client-ca-overlap.pem"
+sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+  --command="ALTER SYSTEM SET ssl_ca_file = 'snarg-client-ca-overlap.pem'"
+sudo pg_ctlcluster 16 main reload
+sleep 1
+PGSSLCERT="$WORK/exporter-renewed.crt" PGSSLKEY="$WORK/exporter-renewed.key" \
+  psql --no-psqlrc --set ON_ERROR_STOP=1 -Atqc "SELECT current_user" |
+  grep -Fx "snarg_audit_exporter"
+PGSSLCERT="$WORK/exporter-rollover.crt" PGSSLKEY="$WORK/exporter-rollover.key" \
+  psql --no-psqlrc --set ON_ERROR_STOP=1 -Atqc "SELECT current_user" |
+  grep -Fx "snarg_audit_exporter"
+
+# Cutover phase: trust only the new CA; old-CA certificate must fail, new-CA succeeds.
+sudo install -o postgres -g postgres -m 0644 "$WORK/rollover-root-ca.pem" "$PGDATA/snarg-client-ca-next.pem"
+sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+  --command="ALTER SYSTEM SET ssl_ca_file = 'snarg-client-ca-next.pem'"
+sudo pg_ctlcluster 16 main reload
+sleep 1
+if PGSSLCERT="$WORK/exporter-renewed.crt" PGSSLKEY="$WORK/exporter-renewed.key" \
+   psql --no-psqlrc -Atqc "SELECT 1" >/dev/null 2>&1; then
+  echo "FAIL: PostgreSQL accepted an old-CA certificate after CA cutover"
+  exit 1
+fi
+PGSSLCERT="$WORK/exporter-rollover.crt" PGSSLKEY="$WORK/exporter-rollover.key" \
+  psql --no-psqlrc --set ON_ERROR_STOP=1 -Atqc "SELECT current_user" |
+  grep -Fx "snarg_audit_exporter"
+
+echo "PASS: OpenBao 2.7.4 PKI renewal/replacement, old-certificate revocation, CA overlap and cutover; PostgreSQL 16 mTLS positive and negative authentication checks."
