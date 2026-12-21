@@ -740,6 +740,21 @@ BEGIN
         RAISE EXCEPTION 'active unexpired grant episode did not authorize operation';
     END IF;
 
+    -- Successful activation advances the tenant authorization epoch.
+    -- Refresh the verifier-owned binding before the duplicate attempt so
+    -- this test reaches the idempotency constraint with a current identity.
+    DELETE FROM snarg_identity.bindings
+     WHERE backend_pid = pg_backend_pid()
+       AND transaction_id = pg_current_xact_id()::text;
+    INSERT INTO snarg_identity.bindings
+        (backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer,
+         audience, operation_scope, membership_version, decision_id)
+    VALUES (pg_backend_pid(), pg_current_xact_id()::text,
+            v_tenant, 'approver-one', 'human', 'https://grant-contract.example',
+            'snarg-pq-postgresql', 'tenant.role_grants.activate',
+            COALESCE((SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = v_tenant), 0),
+            decode('40112233445566778899aabbccddeeff', 'hex'));
+
     -- A second activation of the same immutable request must not create a
     -- second grant episode or a second activation audit event.
     v_rejected := false;
