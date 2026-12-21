@@ -208,11 +208,16 @@ def make_assertion(cur, challenge, tenant, *, issued_at=None, expires_at=None,
     now = int(time.time())
     issued_at = now if issued_at is None else issued_at
     expires_at = now + 60 if expires_at is None else expires_at
-    cur.execute(
-        "SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = %s",
-        (tenant,),
-    )
-    row = cur.fetchone()
+    # The runtime role intentionally cannot read the authority-state table.
+    # The disposable CI broker fixture obtains the epoch through its separate
+    # privileged control-plane connection, rather than weakening runtime ACLs.
+    with psycopg2.connect(**ADMIN) as authority_conn:
+        with authority_conn.cursor() as authority_cur:
+            authority_cur.execute(
+                "SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = %s",
+                (tenant,),
+            )
+            row = authority_cur.fetchone()
     membership_version = int(row[0]) if row else 0
 
     def field(value):
