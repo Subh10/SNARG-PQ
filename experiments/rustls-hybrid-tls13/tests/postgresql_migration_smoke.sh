@@ -2260,7 +2260,7 @@ SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.create_connector_approval_request(
  'tenant-a', 'workflow-a-middlepproval-a', '1.0.0', 'step-approve',
- 'human:requester-a', 'approval-request-key-1'
+ 'human:requester-a', 'approval-request-key-1-middle'
 );
 COMMIT;
 SQL
@@ -2271,7 +2271,7 @@ SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.create_connector_approval_request(
  'tenant-a', 'workflow-a-middlepproval-a', '1.0.0', 'step-approve',
- 'human:requester-a', 'approval-request-key-1'
+ 'human:requester-a', 'approval-request-key-1-middle'
 );
 COMMIT;
 SQL
