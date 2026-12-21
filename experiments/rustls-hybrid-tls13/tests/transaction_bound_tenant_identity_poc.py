@@ -340,6 +340,7 @@ def assert_membership_revocation_serialization(signing_key):
         holder_cur, _, _ = establish(
             holder, signing_key, "tenant-a",
             subject_id="ci-revocation-target-tenant-a",
+            operation_scope="tenant.memberships.provision",
         )
         holder_cur.execute("SET LOCAL ROLE snarg_broker_runtime")
         holder_cur.execute(
@@ -388,6 +389,7 @@ def assert_membership_revocation_serialization(signing_key):
             fresh_cur, _, _ = establish(
                 fresh, signing_key, "tenant-a",
                 subject_id="ci-revocation-target-tenant-a",
+                operation_scope="tenant.memberships.provision",
             )
             fresh_cur.execute("SET LOCAL ROLE snarg_broker_runtime")
             fresh_cur.execute(
