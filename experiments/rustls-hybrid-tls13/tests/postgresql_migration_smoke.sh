@@ -40,6 +40,63 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$TENANT_AUTHORITY_MIGRATION"
 TENANT_AUTHORITY_CONTRACT="${ROOT_DIR}/experiments/rustls-hybrid-tls13/tests/tenant_authority_schema_contract.sql"
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$TENANT_AUTHORITY_CONTRACT"
 
+AUDIT_RETENTION_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0016_orchestration_audit_retention_and_legal_holds.sql"
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$AUDIT_RETENTION_MIGRATION"
+
+# The baseline is exactly one year; shorter policies are rejected.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx '1 year'
+SELECT minimum_retention::text
+  FROM aegis_authority.orchestration_audit_retention_policy
+ WHERE singleton;
+SQL
+
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+UPDATE aegis_authority.orchestration_audit_retention_policy
+   SET minimum_retention = interval '6 months'
+ WHERE singleton;
+SQL
+then
+  echo "ERROR: audit retention policy accepted less than one year" >&2
+  exit 1
+fi
+
+# A legal hold protects the exact workflow stream; release requires an actor and reason.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO aegis_authority.orchestration_audit_legal_holds (
+  hold_id, tenant_id, workflow_id, workflow_version, reason, placed_by
+) VALUES (
+  '20000000-0000-4000-8000-000000000001', 'tenant-a', 'workflow-a', '1.0.0',
+  'F-04 retention smoke legal hold', 'human:security-admin'
+);
+UPDATE aegis_authority.orchestration_audit_legal_holds
+   SET released_by = 'human:security-admin',
+       released_at = clock_timestamp(),
+       release_reason = 'F-04 retention smoke completed'
+ WHERE hold_id = '20000000-0000-4000-8000-000000000001';
+SQL
+
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ DELETE FROM aegis_authority.orchestration_audit_legal_holds
+ WHERE hold_id = '20000000-0000-4000-8000-000000000001';
+"; then
+  echo "ERROR: released legal hold was deletable" >&2
+  exit 1
+fi
+
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ TRUNCATE aegis_authority.orchestration_audit_events;
+"; then
+  echo "ERROR: orchestration audit events could be truncated" >&2
+  exit 1
+fi
+
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
+ TRUNCATE aegis_authority.orchestration_audit_streams;
+"; then
+  echo "ERROR: orchestration audit streams could be truncated" >&2
+  exit 1
+fi
+
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO aegis_authority.agents (
     tenant_id, agent_id, display_name, purpose, owner_subject_id,
