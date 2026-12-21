@@ -1391,7 +1391,8 @@ DELETE FROM aegis_authority.orchestration_audit_events
    AND workflow_version = '1' AND sequence = 2;
 ALTER TABLE aegis_authority.orchestration_audit_events ENABLE TRIGGER orchestration_audit_events_no_update_delete;
 SET LOCAL aegis.tenant_id = 'tenant-a';SELECT aegis_authority.verify_orchestration_audit_stream('tenant-a', 'hash-chain-flow', '1');
-ROLLBACK;SQL
+ROLLBACK;
+SQL
 
 # Two concurrent appenders must serialize and produce a valid contiguous chain.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL' &
@@ -2385,7 +2386,8 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | gr
 SELECT
  has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_approval_requests', 'INSERT'),
  has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_approval_requests', 'UPDATE'),
- has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_approval_requests', 'DELETE');SQL
+ has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_approval_requests', 'DELETE');
+SQL
 
 echo "Durable connector approval and approval-gated dispatch checks passed."
 
