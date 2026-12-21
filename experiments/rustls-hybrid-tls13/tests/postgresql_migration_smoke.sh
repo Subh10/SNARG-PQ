@@ -123,7 +123,6 @@ test "$oidc_consumed" -eq 1
 rm -f "$oidc_first" "$oidc_second"
 trap - EXIT
 echo "OIDC transaction browser-binding, single-use, and concurrent callback checks passed."
-oidc_consumed="$(( $(grep -c '^consumed
 # Hash-chain append, verification, tamper detection, gap detection and concurrency ordering.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 GRANT EXECUTE ON FUNCTION aegis_authority.append_orchestration_audit_event(uuid, text, text, text, text, text, text, text) TO aegis_tenant_test;
@@ -1336,7 +1335,6 @@ fi
 rm -f "$race_first" "$race_second"
 trap - EXIT
 echo "Concurrent connector outbox claim contention check passed."
- "$oidc_first" || true) + $(grep -c '^consumed
 # Hash-chain append, verification, tamper detection, gap detection and concurrency ordering.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 GRANT EXECUTE ON FUNCTION aegis_authority.append_orchestration_audit_event(uuid, text, text, text, text, text, text, text) TO aegis_tenant_test;
