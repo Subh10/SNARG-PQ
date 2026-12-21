@@ -118,6 +118,11 @@ SQL
 oidc_second_pid=$!
 wait "$oidc_first_pid"
 wait "$oidc_second_pid"
+oidc_consumed="$(( $(grep -c '^consumed$' "$oidc_first" || true) + $(grep -c '^consumed$' "$oidc_second" || true) ))"
+test "$oidc_consumed" -eq 1
+rm -f "$oidc_first" "$oidc_second"
+trap - EXIT
+echo "OIDC transaction browser-binding, single-use, and concurrent callback checks passed."
 oidc_consumed="$(( $(grep -c '^consumed
 # Hash-chain append, verification, tamper detection, gap detection and concurrency ordering.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
@@ -197,8 +202,7 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL' &
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.append_orchestration_audit_event(
- '00000000-0000-4000-8000-000000000105', 'tenant-a', 'hash-chain-race', '1',
+SELECT aegis_authority.append_orchestration_audit_event( '00000000-0000-4000-8000-000000000105', 'tenant-a', 'hash-chain-race', '1',
  'dry_run_completed', NULL, session_user, 'hash-chain-race-2'
 );
 COMMIT;
@@ -397,8 +401,7 @@ SET status = 'disabled', row_version = row_version + 1,
 WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-test' AND profile_version = 1;
 SQL
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
- UPDATE aegis_authority.workload_verifier_profiles
- SET status = 'active', row_version = row_version + 1,
+ UPDATE aegis_authority.workload_verifier_profiles SET status = 'active', row_version = row_version + 1,
      updated_at = clock_timestamp() + interval '2 seconds'
  WHERE tenant_id = 'tenant-a' AND profile_id = 'profile-lifecycle-test' AND profile_version = 1;
 "; then
@@ -597,8 +600,7 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align --command="
     (SELECT count(*) FROM aegis_authority.agents WHERE tenant_id='tenant-a' AND agent_id='agent-a') = 1
     AND (SELECT count(*) FROM aegis_authority.agent_invocation_bindings WHERE binding_id='binding-a') = 1
     AND (SELECT count(*) FROM aegis_authority.tool_grants WHERE grant_id='grant-a') = 1
-    AND (SELECT count(*) FROM aegis_authority.agent_audit_events WHERE event_id='event-a' AND reason_code='test_smoke') = 1;
-" | grep -qx t
+    AND (SELECT count(*) FROM aegis_authority.agent_audit_events WHERE event_id='event-a' AND reason_code='test_smoke') = 1;" | grep -qx t
 
 # Durable intent: persist an exact semantic digest and scoped idempotency key.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
@@ -797,8 +799,7 @@ SET LOCAL aegis.tenant_id = 'tenant-a';
 DO $$
 DECLARE
     first_sequence bigint;
-    second_sequence bigint;
-BEGIN
+    second_sequence bigint;BEGIN
     first_sequence := aegis_authority.append_orchestration_audit_event(
         '10000000-0000-4000-8000-000000000001', 'tenant-a', 'workflow-a', '1.0.0',
         'workflow_planned', NULL, 'human:operator-a', 'audit-key-001'
@@ -997,8 +998,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.connector_dispatch_intents
- WHERE execution_id = 'dispatch-exec-1';
-ROLLBACK;
+ WHERE execution_id = 'dispatch-exec-1';ROLLBACK;
 SQL
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
@@ -1197,8 +1197,7 @@ GRANT EXECUTE ON FUNCTION aegis_authority.retry_connector_dispatch_outbox(text, 
 GRANT SELECT ON aegis_authority.connector_dispatch_outbox TO aegis_tenant_test;
 SQL
 
-# The outbox is writable only through its SECURITY DEFINER contract functions.
-# Runtime workers must not be able to bypass approval, tenant checks, or lease fencing.
+# The outbox is writable only through its SECURITY DEFINER contract functions.# Runtime workers must not be able to bypass approval, tenant checks, or lease fencing.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 'f|f|f|f'
 SELECT
  has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_outbox', 'INSERT'),
@@ -1397,8 +1396,7 @@ DELETE FROM aegis_authority.orchestration_audit_events
  WHERE tenant_id = 'tenant-a' AND workflow_id = 'hash-chain-flow'
    AND workflow_version = '1' AND sequence = 2;
 ALTER TABLE aegis_authority.orchestration_audit_events ENABLE TRIGGER orchestration_audit_events_no_update_delete;
-SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.verify_orchestration_audit_stream('tenant-a', 'hash-chain-flow', '1');
+SET LOCAL aegis.tenant_id = 'tenant-a';SELECT aegis_authority.verify_orchestration_audit_stream('tenant-a', 'hash-chain-flow', '1');
 ROLLBACK;
 SQL
 
@@ -1598,7 +1596,6 @@ INSERT INTO aegis_authority.workload_verifier_profiles (
  'human:security-admin'
 );
 SQL
-
 # Immutable verifier identity, trust anchor, and validity window cannot be edited in place.
 for mutation in "profile_version = 2" "issuer_id = 'issuer-other'" "trust_anchor_sha256 = decode(repeat('cc', 32), 'hex')" "not_after = not_after + interval '1 day'"; do
   if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
@@ -1797,7 +1794,6 @@ if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
   echo "ERROR: cross-tenant binding unexpectedly succeeded" >&2
   exit 1
 fi
-
 # The audit trigger must reject both mutation classes.
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
   UPDATE aegis_authority.agent_audit_events
@@ -1997,8 +1993,7 @@ fi
 
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --command="
  DELETE FROM aegis_authority.tool_provider_observations
- WHERE provider_event_id = 'evt_test123';
-"; then
+ WHERE provider_event_id = 'evt_test123';"; then
   echo "ERROR: provider observation DELETE unexpectedly succeeded" >&2
   exit 1
 fi
@@ -2197,7 +2192,6 @@ SELECT aegis_authority.revoke_connector_dispatch_scope(
 );
 COMMIT;
 SQL
-
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
@@ -2398,7 +2392,6 @@ then
   echo "ERROR: approval decision accepted mismatched tenant context" >&2
   exit 1
 fi
-
 # Runtime roles cannot write approval rows directly.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 'f|f|f'
 SELECT
@@ -2564,11 +2557,6 @@ fi
 rm -f "$race_first" "$race_second"
 trap - EXIT
 echo "Concurrent connector outbox claim contention check passed."
- "$oidc_second" || true) ))"
-test "$oidc_consumed" -eq 1
-rm -f "$oidc_first" "$oidc_second"
-trap - EXIT
-echo "OIDC transaction browser-binding, single-use, and concurrent callback checks passed."
 
 # Hash-chain append, verification, tamper detection, gap detection and concurrency ordering.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
@@ -2597,8 +2585,7 @@ SQL
 
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx t
 BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
+SET LOCAL ROLE aegis_tenant_test;SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.verify_orchestration_audit_stream('tenant-a', 'hash-chain-flow', '1');
 ROLLBACK;
 SQL
@@ -2797,8 +2784,7 @@ INSERT INTO aegis_authority.workload_identity_audit_events (
 );
 SQL
 
-# The verifier profile's anchor must be the configured registered issuer fingerprint.
-if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+# The verifier profile's anchor must be the configured registered issuer fingerprint.if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO aegis_authority.workload_verifier_profiles (
  tenant_id, profile_id, profile_version, issuer_id, environment,
  trust_anchor_sha256, status, not_before, not_after, created_by
@@ -2997,8 +2983,7 @@ ROLLBACK;
 SQL
 
 if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
+BEGIN;SET LOCAL ROLE aegis_tenant_test;
 SELECT set_config('aegis.tenant_id', 'tenant-a', true);
 INSERT INTO aegis_authority.agents (
  tenant_id, agent_id, display_name, purpose, owner_subject_id,
@@ -3197,8 +3182,7 @@ then
   exit 1
 fi
 
-# A provider webhook event can be recorded only once within its tenant/provider scope.
-if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+# A provider webhook event can be recorded only once within its tenant/provider scope.if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO aegis_authority.tool_provider_observations (
  observation_id, tenant_id, execution_id, provider, observation_type,
  provider_event_id, evidence_digest
@@ -3397,398 +3381,3 @@ SELECT aegis_authority.record_connector_dispatch_intent(
 );
 COMMIT;
 SQL
-
-if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.record_connector_dispatch_intent(
- 'tenant-a', 'dispatch-exec-conflict', 'workflow-dispatch-a', '1.0.0', 'step-1',
- 'local_evidence_reader', session_user, 'approval-key-1',
- 'dispatch-key-1', decode(repeat('cd', 32), 'hex')
-);
-COMMIT;
-SQL
-then
-  echo "ERROR: connector dispatch idempotency key accepted a different request digest" >&2
-  exit 1
-fi
-
-# Revocation is durable and blocks any subsequent intent for the exact step scope.
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.revoke_connector_dispatch_scope(
- 'tenant-a', 'workflow-dispatch-a', '1.0.0', 'step-1',
- 'human:security-admin', 'approval revoked by security review', 'revoke-key-1'
-);
-COMMIT;
-SQL
-
-if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.record_connector_dispatch_intent(
- 'tenant-a', 'dispatch-exec-after-revoke', 'workflow-dispatch-a', '1.0.0', 'step-1',
- 'local_evidence_reader', session_user, 'approval-key-1',
- 'dispatch-key-after-revoke', decode(repeat('ef', 32), 'hex')
-);
-COMMIT;
-SQL
-then
-  echo "ERROR: revoked connector dispatch scope unexpectedly accepted a new intent" >&2
-  exit 1
-fi
-
-# Tenant B cannot see tenant A's dispatch intent or revocation.
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-b';
-SELECT count(*) FROM aegis_authority.connector_dispatch_intents
- WHERE execution_id = 'dispatch-exec-1';
-ROLLBACK;
-SQL
-
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-b';
-SELECT count(*) FROM aegis_authority.connector_dispatch_revocations
- WHERE workflow_id = 'workflow-dispatch-a';
-ROLLBACK;
-SQL
-
-if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-b';
-SELECT aegis_authority.record_connector_dispatch_intent(
- 'tenant-a', 'cross-tenant-exec', 'workflow-dispatch-a', '1.0.0', 'step-1',
- 'local_evidence_reader', session_user, 'approval-key-1',
- 'cross-tenant-key', decode(repeat('ab', 32), 'hex')
-);
-COMMIT;
-SQL
-then
-  echo "ERROR: connector dispatch function accepted mismatched tenant context" >&2
-  exit 1
-fi
-
-# Runtime role receives no direct write privileges on dispatch/revocation tables.
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 'f|f|f|f'
-SELECT
- has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_intents', 'INSERT'),
- has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_intents', 'UPDATE'),
- has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_revocations', 'INSERT'),
- has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_revocations', 'DELETE');
-SQL
-
-echo "Durable tenant-scoped connector dispatch idempotency and revocation checks passed."
-
-
-# Durable human approvals: request idempotency, terminal decisions, self-approval
-# prevention, tenant isolation, and approval-gated dispatch-intent creation.
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-GRANT SELECT ON aegis_authority.connector_approval_requests TO aegis_tenant_test;
-GRANT EXECUTE ON FUNCTION aegis_authority.create_connector_approval_request(text, text, text, text, text, text) TO aegis_tenant_test;
-GRANT EXECUTE ON FUNCTION aegis_authority.record_connector_approval_decision(text, text, text, text, text, text, text, text) TO aegis_tenant_test;
-GRANT EXECUTE ON FUNCTION aegis_authority.record_approved_connector_dispatch_intent(text, text, text, text, text, text, text, text, text, bytea) TO aegis_tenant_test;
-SQL
-
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx created
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.create_connector_approval_request(
- 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
- 'human:requester-a', 'approval-request-key-1'
-);
-COMMIT;
-SQL
-
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx replayed
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.create_connector_approval_request(
- 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
- 'human:requester-a', 'approval-request-key-1'
-);
-COMMIT;
-SQL
-
-if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.record_connector_approval_decision(
- 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
- 'human:requester-a', 'approved', 'self approval attempt', 'approval-decision-self'
-);
-COMMIT;
-SQL
-then
-  echo "ERROR: connector approval accepted requester self-approval" >&2
-  exit 1
-fi
-
-if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.record_connector_approval_decision(
- 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
- 'human:forged-reviewer', 'approved', 'forged actor test', 'approval-decision-forged'
-);
-COMMIT;
-SQL
-then
-  echo "ERROR: approval accepted a caller-supplied actor different from the authenticated database principal" >&2
-  exit 1
-fi
-
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx recorded
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.record_connector_approval_decision(
- 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
- session_user, 'approved', 'Reviewed and approved exact step.', 'approval-decision-key-1'
-);
-COMMIT;
-SQL
-
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx replayed
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.record_connector_approval_decision(
- 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
- session_user, 'approved', 'Reviewed and approved exact step.', 'approval-decision-key-1'
-);
-COMMIT;
-SQL
-
-# An approved, exact-step record is required before a dispatch intent can be created.
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx created
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.record_approved_connector_dispatch_intent(
- 'tenant-a', 'approved-dispatch-exec-1', 'workflow-approval-a', '1.0.0',
- 'step-approve', 'ticket_draft', session_user, 'approval-decision-key-1',
- 'approved-dispatch-key-1', decode(repeat('12', 32), 'hex')
-);
-COMMIT;
-SQL
-
-# A different approver or approval idempotency key cannot borrow the approval.
-if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.record_approved_connector_dispatch_intent(
- 'tenant-a', 'forged-approved-dispatch', 'workflow-approval-a', '1.0.0',
- 'step-approve', 'ticket_draft', 'human:other-reviewer', 'approval-decision-key-1',
- 'forged-dispatch-key', decode(repeat('34', 32), 'hex')
-);
-COMMIT;
-SQL
-then
-  echo "ERROR: dispatch accepted mismatched approver identity" >&2
-  exit 1
-fi
-
-# A tenant-B session cannot read tenant-A approval metadata or decide its request.
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-b';
-SELECT count(*) FROM aegis_authority.connector_approval_requests
- WHERE workflow_id = 'workflow-approval-a';
-ROLLBACK;
-SQL
-
-if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-b';
-SELECT aegis_authority.record_connector_approval_decision(
- 'tenant-a', 'workflow-approval-a', '1.0.0', 'step-approve',
- 'human:reviewer-b', 'approved', 'cross tenant attempt', 'cross-tenant-approval'
-);
-COMMIT;
-SQL
-then
-  echo "ERROR: approval decision accepted mismatched tenant context" >&2
-  exit 1
-fi
-
-# Runtime roles cannot write approval rows directly.
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 'f|f|f'
-SELECT
- has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_approval_requests', 'INSERT'),
- has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_approval_requests', 'UPDATE'),
- has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_approval_requests', 'DELETE');
-SQL
-
-echo "Durable connector approval and approval-gated dispatch checks passed."
-
-
-# Durable outbox and fenced worker lease: enqueue only through approved dispatch,
-# reclaim expired lease with a new generation/token, reject stale completion.
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-GRANT EXECUTE ON FUNCTION aegis_authority.enqueue_approved_connector_dispatch(text, text, text, text, text, text, text, text, text, bytea) TO aegis_tenant_test;
-GRANT EXECUTE ON FUNCTION aegis_authority.claim_connector_dispatch_outbox(text, text, integer) TO aegis_tenant_test;
-GRANT EXECUTE ON FUNCTION aegis_authority.complete_connector_dispatch_outbox(text, text, uuid, bigint) TO aegis_tenant_test;
-GRANT EXECUTE ON FUNCTION aegis_authority.retry_connector_dispatch_outbox(text, text, uuid, bigint, text, integer) TO aegis_tenant_test;
-GRANT SELECT ON aegis_authority.connector_dispatch_outbox TO aegis_tenant_test;
-SQL
-
-# The outbox is writable only through its SECURITY DEFINER contract functions.
-# Runtime workers must not be able to bypass approval, tenant checks, or lease fencing.
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 'f|f|f|f'
-SELECT
- has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_outbox', 'INSERT'),
- has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_outbox', 'UPDATE'),
- has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_outbox', 'DELETE'),
- has_table_privilege('aegis_tenant_test', 'aegis_authority.connector_dispatch_outbox', 'TRUNCATE');
-SQL
-
-
-if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT * FROM aegis_authority.claim_connector_dispatch_outbox('tenant-a', 'forged-worker', 30);
-COMMIT;
-SQL
-then
-  echo "ERROR: outbox accepted a caller-supplied worker identity different from the authenticated database principal" >&2
-  exit 1
-fi
-
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.enqueue_approved_connector_dispatch(
- 'tenant-a', 'outbox-exec-1', 'workflow-approval-a', '1.0.0',
- 'step-approve', 'ticket_draft', session_user, 'approval-decision-key-1',
- 'outbox-dispatch-key-1', decode(repeat('56', 32), 'hex')
-);
-COMMIT;
-SQL
-
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
-DO $$
-DECLARE
-  first_claim record;
-  second_claim record;
-  stale_rejected boolean := false;
-  result text;
-BEGIN
-  SELECT * INTO first_claim
-    FROM aegis_authority.claim_connector_dispatch_outbox('tenant-a', session_user, 5);
-  IF first_claim.execution_id <> 'outbox-exec-1' OR first_claim.lease_generation <> 1 THEN
-    RAISE EXCEPTION 'unexpected first outbox claim';
-  END IF;
-
-  PERFORM pg_sleep(6);
-
-  SELECT * INTO second_claim
-    FROM aegis_authority.claim_connector_dispatch_outbox('tenant-a', session_user, 30);
-  IF second_claim.execution_id <> 'outbox-exec-1'
-     OR second_claim.lease_generation <> 2
-     OR second_claim.lease_token = first_claim.lease_token THEN
-    RAISE EXCEPTION 'expired lease was not safely fenced on reclaim';
-  END IF;
-
-  BEGIN
-    PERFORM aegis_authority.complete_connector_dispatch_outbox(
-      'tenant-a', 'outbox-exec-1', first_claim.lease_token, first_claim.lease_generation
-    );
-  EXCEPTION WHEN OTHERS THEN
-    stale_rejected := true;
-  END;
-  IF NOT stale_rejected THEN RAISE EXCEPTION 'stale worker lease unexpectedly completed'; END IF;
-
-  result := aegis_authority.complete_connector_dispatch_outbox(
-    'tenant-a', 'outbox-exec-1', second_claim.lease_token, second_claim.lease_generation
-  );
-  IF result <> 'completed' THEN RAISE EXCEPTION 'current lease completion failed'; END IF;
-  result := aegis_authority.complete_connector_dispatch_outbox(
-    'tenant-a', 'outbox-exec-1', second_claim.lease_token, second_claim.lease_generation
-  );
-  IF result <> 'replayed' THEN RAISE EXCEPTION 'completion replay was not idempotent'; END IF;
-END;
-$$;
-COMMIT;
-SQL
-
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-b';
-SELECT count(*) FROM aegis_authority.connector_dispatch_outbox
- WHERE execution_id = 'outbox-exec-1';
-ROLLBACK;
-SQL
-
-echo "Durable connector dispatch outbox and fenced worker lease checks passed."
-
-# Two independent PostgreSQL sessions contend for one pending outbox row.
-# The first transaction holds the row lock; SKIP LOCKED must prevent the
-# second worker from claiming the same execution concurrently.
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT aegis_authority.enqueue_approved_connector_dispatch(
- 'tenant-a', 'outbox-exec-race', 'workflow-approval-a', '1.0.0',
- 'step-approve', 'ticket_draft', session_user, 'approval-decision-key-1',
- 'outbox-dispatch-race-key', decode(repeat('57', 32), 'hex')
-);
-COMMIT;
-SQL
-
-race_first="$(mktemp)"
-race_second="$(mktemp)"
-trap 'rm -f "$race_first" "$race_second"' EXIT
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' >"$race_first" &
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT execution_id
-  FROM aegis_authority.claim_connector_dispatch_outbox('tenant-a', session_user, 30);
-SELECT pg_sleep(3);
-COMMIT;
-SQL
-first_pid=$!
-sleep 0.5
-psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' >"$race_second" &
-BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
-SET LOCAL aegis.tenant_id = 'tenant-a';
-SELECT execution_id
-  FROM aegis_authority.claim_connector_dispatch_outbox('tenant-a', session_user, 30);
-COMMIT;
-SQL
-second_pid=$!
-wait "$first_pid"
-wait "$second_pid"
-grep -qx 'outbox-exec-race' "$race_first"
-if grep -qx 'outbox-exec-race' "$race_second"; then
-  echo "ERROR: competing worker claimed the same row while the first worker held its lease lock" >&2
-  cat "$race_second" >&2
-  exit 1
-fi
-rm -f "$race_first" "$race_second"
-trap - EXIT
-echo "Concurrent connector outbox claim contention check passed."
