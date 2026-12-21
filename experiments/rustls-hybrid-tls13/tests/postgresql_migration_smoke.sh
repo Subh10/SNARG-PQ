@@ -1819,7 +1819,7 @@ INSERT INTO aegis_authority.tool_execution_intents (
  principal_type, principal_subject_id, operation_id, idempotency_key,
  request_digest, intent, status, lease_owner, lease_expires_at, fencing_token
 ) VALUES (
- 'tenant-a', '00000000-0000-4000-8000-000000000001', 'agent-final', 'grant-final', 1,
+ 'tenant-a', '00000000-0000-4000-8000-000000000101', 'agent-final', 'grant-final', 1,
  'human', 'human:operator-final', 'list', 'smoke-idempotency-key-0001',
  decode(repeat('ab', 32), 'hex'), '{"resource":"app:crm"}'::jsonb,
  'leased', 'worker-a', clock_timestamp() + interval '30 seconds', 1
@@ -1828,8 +1828,8 @@ INSERT INTO aegis_authority.tool_execution_intents (
 INSERT INTO aegis_authority.tool_execution_lease_events (
  event_id, tenant_id, execution_id, fencing_token, lease_owner, event_type
 ) VALUES (
- '00000000-0000-4000-8000-000000000002',
- 'tenant-a', '00000000-0000-4000-8000-000000000001', 1, 'worker-a', 'acquired'
+ '00000000-0000-4000-8000-000000000102',
+ 'tenant-a', '00000000-0000-4000-8000-000000000101', 1, 'worker-a', 'acquired'
 );
 
 -- A stale fencing token must not update the current lease.
@@ -1839,7 +1839,7 @@ BEGIN
  UPDATE aegis_authority.tool_execution_intents
  SET updated_at = clock_timestamp()
  WHERE tenant_id = 'tenant-a'
-   AND execution_id = '00000000-0000-4000-8000-000000000001'
+   AND execution_id = '00000000-0000-4000-8000-000000000101'
    AND fencing_token = 0;
  GET DIAGNOSTICS changed = ROW_COUNT;
  IF changed <> 0 THEN RAISE EXCEPTION 'stale fencing token unexpectedly updated execution'; END IF;
@@ -1855,7 +1855,7 @@ BEGIN
    principal_type, principal_subject_id, operation_id, idempotency_key,
    request_digest, intent, status
   ) VALUES (
-   'tenant-a', '00000000-0000-4000-8000-000000000003', 'agent-final', 'grant-final', 1,
+   'tenant-a', '00000000-0000-4000-8000-000000000103', 'agent-final', 'grant-final', 1,
    'human', 'human:operator-final', 'list', 'smoke-idempotency-key-0001',
    decode(repeat('cd', 32), 'hex'), '{"resource":"app:crm"}'::jsonb, 'pending'
   );
@@ -1872,7 +1872,7 @@ BEGIN
  BEGIN
   UPDATE aegis_authority.tool_execution_lease_events
   SET event_type = 'fenced'
-  WHERE event_id = '00000000-0000-4000-8000-000000000002';
+  WHERE event_id = '00000000-0000-4000-8000-000000000102';
   RAISE EXCEPTION 'lease event UPDATE unexpectedly succeeded';
  EXCEPTION WHEN raise_exception THEN
   IF SQLERRM <> 'execution lease events are append-only' THEN RAISE; END IF;
@@ -1889,7 +1889,7 @@ INSERT INTO aegis_authority.tool_provider_attempts (
  api_version, endpoint, provider_idempotency_key, request_digest,
  first_dispatch_at, retry_deadline, provider_reference, status
 ) VALUES (
- 'tenant-a', '00000000-0000-4000-8000-000000000001', 'stripe', 'test',
+ 'tenant-a', '00000000-0000-4000-8000-000000000101', 'stripe', 'test',
  'acct_test_scope_a', '2025-10-29.clover', '/v1/payment_intents',
  'aegis-stripe-test-idempotency-0001', decode(repeat('ef', 32), 'hex'),
  clock_timestamp(), clock_timestamp() + interval '23 hours',
@@ -1901,8 +1901,8 @@ INSERT INTO aegis_authority.tool_provider_observations (
  provider_reference, provider_request_id, provider_event_id, provider_status,
  evidence_digest
 ) VALUES (
- '00000000-0000-4000-8000-000000000004',
- 'tenant-a', '00000000-0000-4000-8000-000000000001', 'stripe', 'webhook',
+ '00000000-0000-4000-8000-000000000104',
+ 'tenant-a', '00000000-0000-4000-8000-000000000101', 'stripe', 'webhook',
  'pi_test123', 'req_test123', 'evt_test123', 'processing',
  decode(repeat('12', 32), 'hex')
 );
@@ -1914,7 +1914,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT count(*) FROM aegis_authority.tool_provider_attempts
- WHERE execution_id = '00000000-0000-4000-8000-000000000001';
+ WHERE execution_id = '00000000-0000-4000-8000-000000000101';
 ROLLBACK;
 SQL
 
@@ -1923,7 +1923,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.tool_provider_attempts
- WHERE execution_id = '00000000-0000-4000-8000-000000000001';
+ WHERE execution_id = '00000000-0000-4000-8000-000000000101';
 ROLLBACK;
 SQL
 
@@ -1934,7 +1934,7 @@ INSERT INTO aegis_authority.tool_execution_intents (
  principal_type, principal_subject_id, operation_id, idempotency_key,
  request_digest, intent, status
 ) VALUES (
- 'tenant-a', '00000000-0000-4000-8000-000000000005', 'agent-final', 'grant-final', 1,
+ 'tenant-a', '00000000-0000-4000-8000-000000000105', 'agent-final', 'grant-final', 1,
  'human', 'human:operator-final', 'list', 'smoke-idempotency-key-0002',
  decode(repeat('cd', 32), 'hex'), '{"resource":"app:crm"}'::jsonb, 'pending'
 );
@@ -1947,7 +1947,7 @@ INSERT INTO aegis_authority.tool_provider_attempts (
  api_version, endpoint, provider_idempotency_key, request_digest,
  retry_deadline, status
 ) VALUES (
- 'tenant-a', '00000000-0000-4000-8000-000000000005', 'stripe', 'test',
+ 'tenant-a', '00000000-0000-4000-8000-000000000105', 'stripe', 'test',
  'acct_test_scope_a', '2025-10-29.clover', '/v1/payment_intents',
  'aegis-stripe-test-idempotency-0001', decode(repeat('34', 32), 'hex'),
  clock_timestamp() + interval '23 hours', 'prepared'
@@ -1964,8 +1964,8 @@ INSERT INTO aegis_authority.tool_provider_observations (
  observation_id, tenant_id, execution_id, provider, observation_type,
  provider_event_id, evidence_digest
 ) VALUES (
- '00000000-0000-4000-8000-000000000006',
- 'tenant-a', '00000000-0000-4000-8000-000000000001', 'stripe', 'webhook',
+ '00000000-0000-4000-8000-000000000106',
+ 'tenant-a', '00000000-0000-4000-8000-000000000101', 'stripe', 'webhook',
  'evt_test123', decode(repeat('56', 32), 'hex')
 );
 SQL
@@ -3033,7 +3033,7 @@ INSERT INTO aegis_authority.tool_execution_intents (
  principal_type, principal_subject_id, operation_id, idempotency_key,
  request_digest, intent, status, lease_owner, lease_expires_at, fencing_token
 ) VALUES (
- 'tenant-a', '00000000-0000-4000-8000-000000000001', 'agent-a', 'grant-a', 1,
+ 'tenant-a', '00000000-0000-4000-8000-000000000201', 'agent-a', 'grant-a', 1,
  'human', 'human:operator-a', 'list', 'smoke-idempotency-key-0001',
  decode(repeat('ab', 32), 'hex'), '{"resource":"app:crm"}'::jsonb,
  'leased', 'worker-a', clock_timestamp() + interval '30 seconds', 1
@@ -3042,8 +3042,8 @@ INSERT INTO aegis_authority.tool_execution_intents (
 INSERT INTO aegis_authority.tool_execution_lease_events (
  event_id, tenant_id, execution_id, fencing_token, lease_owner, event_type
 ) VALUES (
- '00000000-0000-4000-8000-000000000002',
- 'tenant-a', '00000000-0000-4000-8000-000000000001', 1, 'worker-a', 'acquired'
+ '00000000-0000-4000-8000-000000000202',
+ 'tenant-a', '00000000-0000-4000-8000-000000000201', 1, 'worker-a', 'acquired'
 );
 
 -- A stale fencing token must not update the current lease.
@@ -3053,7 +3053,7 @@ BEGIN
  UPDATE aegis_authority.tool_execution_intents
  SET updated_at = clock_timestamp()
  WHERE tenant_id = 'tenant-a'
-   AND execution_id = '00000000-0000-4000-8000-000000000001'
+   AND execution_id = '00000000-0000-4000-8000-000000000201'
    AND fencing_token = 0;
  GET DIAGNOSTICS changed = ROW_COUNT;
  IF changed <> 0 THEN RAISE EXCEPTION 'stale fencing token unexpectedly updated execution'; END IF;
@@ -3069,7 +3069,7 @@ BEGIN
    principal_type, principal_subject_id, operation_id, idempotency_key,
    request_digest, intent, status
   ) VALUES (
-   'tenant-a', '00000000-0000-4000-8000-000000000003', 'agent-a', 'grant-a', 1,
+   'tenant-a', '00000000-0000-4000-8000-000000000203', 'agent-a', 'grant-a', 1,
    'human', 'human:operator-a', 'list', 'smoke-idempotency-key-0001',
    decode(repeat('cd', 32), 'hex'), '{"resource":"app:crm"}'::jsonb, 'pending'
   );
@@ -3086,7 +3086,7 @@ BEGIN
  BEGIN
   UPDATE aegis_authority.tool_execution_lease_events
   SET event_type = 'fenced'
-  WHERE event_id = '00000000-0000-4000-8000-000000000002';
+  WHERE event_id = '00000000-0000-4000-8000-000000000202';
   RAISE EXCEPTION 'lease event UPDATE unexpectedly succeeded';
  EXCEPTION WHEN raise_exception THEN
   IF SQLERRM <> 'execution lease events are append-only' THEN RAISE; END IF;
@@ -3103,7 +3103,7 @@ INSERT INTO aegis_authority.tool_provider_attempts (
  api_version, endpoint, provider_idempotency_key, request_digest,
  first_dispatch_at, retry_deadline, provider_reference, status
 ) VALUES (
- 'tenant-a', '00000000-0000-4000-8000-000000000001', 'stripe', 'test',
+ 'tenant-a', '00000000-0000-4000-8000-000000000201', 'stripe', 'test',
  'acct_test_scope_a', '2025-10-29.clover', '/v1/payment_intents',
  'aegis-stripe-test-idempotency-0001', decode(repeat('ef', 32), 'hex'),
  clock_timestamp(), clock_timestamp() + interval '23 hours',
@@ -3115,8 +3115,8 @@ INSERT INTO aegis_authority.tool_provider_observations (
  provider_reference, provider_request_id, provider_event_id, provider_status,
  evidence_digest
 ) VALUES (
- '00000000-0000-4000-8000-000000000004',
- 'tenant-a', '00000000-0000-4000-8000-000000000001', 'stripe', 'webhook',
+ '00000000-0000-4000-8000-000000000204',
+ 'tenant-a', '00000000-0000-4000-8000-000000000201', 'stripe', 'webhook',
  'pi_test123', 'req_test123', 'evt_test123', 'processing',
  decode(repeat('12', 32), 'hex')
 );
@@ -3128,7 +3128,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT count(*) FROM aegis_authority.tool_provider_attempts
- WHERE execution_id = '00000000-0000-4000-8000-000000000001';
+ WHERE execution_id = '00000000-0000-4000-8000-000000000201';
 ROLLBACK;
 SQL
 
@@ -3137,7 +3137,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.tool_provider_attempts
- WHERE execution_id = '00000000-0000-4000-8000-000000000001';
+ WHERE execution_id = '00000000-0000-4000-8000-000000000201';
 ROLLBACK;
 SQL
 
@@ -3148,7 +3148,7 @@ INSERT INTO aegis_authority.tool_execution_intents (
  principal_type, principal_subject_id, operation_id, idempotency_key,
  request_digest, intent, status
 ) VALUES (
- 'tenant-a', '00000000-0000-4000-8000-000000000005', 'agent-a', 'grant-a', 1,
+ 'tenant-a', '00000000-0000-4000-8000-000000000205', 'agent-a', 'grant-a', 1,
  'human', 'human:operator-a', 'list', 'smoke-idempotency-key-0002',
  decode(repeat('cd', 32), 'hex'), '{"resource":"app:crm"}'::jsonb, 'pending'
 );
@@ -3161,7 +3161,7 @@ INSERT INTO aegis_authority.tool_provider_attempts (
  api_version, endpoint, provider_idempotency_key, request_digest,
  retry_deadline, status
 ) VALUES (
- 'tenant-a', '00000000-0000-4000-8000-000000000005', 'stripe', 'test',
+ 'tenant-a', '00000000-0000-4000-8000-000000000205', 'stripe', 'test',
  'acct_test_scope_a', '2025-10-29.clover', '/v1/payment_intents',
  'aegis-stripe-test-idempotency-0001', decode(repeat('34', 32), 'hex'),
  clock_timestamp() + interval '23 hours', 'prepared'
@@ -3178,8 +3178,8 @@ INSERT INTO aegis_authority.tool_provider_observations (
  observation_id, tenant_id, execution_id, provider, observation_type,
  provider_event_id, evidence_digest
 ) VALUES (
- '00000000-0000-4000-8000-000000000006',
- 'tenant-a', '00000000-0000-4000-8000-000000000001', 'stripe', 'webhook',
+ '00000000-0000-4000-8000-000000000206',
+ 'tenant-a', '00000000-0000-4000-8000-000000000201', 'stripe', 'webhook',
  'evt_test123', decode(repeat('56', 32), 'hex')
 );
 SQL
