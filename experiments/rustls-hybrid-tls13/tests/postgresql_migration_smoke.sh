@@ -43,6 +43,106 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$TENANT_AUTHORITY_CONTRACT"
 AUDIT_RETENTION_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0016_orchestration_audit_retention_and_legal_holds.sql"
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$AUDIT_RETENTION_MIGRATION"
 
+AUDIT_HASH_CHAIN_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0017_orchestration_audit_hash_chain.sql"
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$AUDIT_HASH_CHAIN_MIGRATION"
+
+# Hash-chain append, verification, tamper detection, gap detection and concurrency ordering.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+GRANT EXECUTE ON FUNCTION aegis_authority.append_orchestration_audit_event(uuid, text, text, text, text, text, text, text) TO aegis_tenant_test;
+GRANT EXECUTE ON FUNCTION aegis_authority.verify_orchestration_audit_stream(text, text, text) TO aegis_tenant_test;
+SQL
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.append_orchestration_audit_event(
+ '00000000-0000-4000-8000-000000000101', 'tenant-a', 'hash-chain-flow', '1',
+ 'workflow_planned', NULL, session_user, 'hash-chain-key-1'
+);
+SELECT aegis_authority.append_orchestration_audit_event(
+ '00000000-0000-4000-8000-000000000102', 'tenant-a', 'hash-chain-flow', '1',
+ 'approval_requested', 'step-a', session_user, 'hash-chain-key-2'
+);
+SELECT aegis_authority.append_orchestration_audit_event(
+ '00000000-0000-4000-8000-000000000103', 'tenant-a', 'hash-chain-flow', '1',
+ 'dry_run_completed', NULL, session_user, 'hash-chain-key-3'
+);
+COMMIT;
+SQL
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx t
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.verify_orchestration_audit_stream('tenant-a', 'hash-chain-flow', '1');
+ROLLBACK;
+SQL
+
+# Simulate a privileged storage alteration; the verifier must detect it.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx f
+BEGIN;
+ALTER TABLE aegis_authority.orchestration_audit_events DISABLE TRIGGER orchestration_audit_events_no_update_delete;
+UPDATE aegis_authority.orchestration_audit_events
+   SET actor_id = 'tampered-actor'
+ WHERE tenant_id = 'tenant-a' AND workflow_id = 'hash-chain-flow'
+   AND workflow_version = '1' AND sequence = 2;
+ALTER TABLE aegis_authority.orchestration_audit_events ENABLE TRIGGER orchestration_audit_events_no_update_delete;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.verify_orchestration_audit_stream('tenant-a', 'hash-chain-flow', '1');
+ROLLBACK;
+SQL
+
+# Missing and reordered sequence positions must fail verification.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx f
+BEGIN;
+ALTER TABLE aegis_authority.orchestration_audit_events DISABLE TRIGGER orchestration_audit_events_no_update_delete;
+DELETE FROM aegis_authority.orchestration_audit_events
+ WHERE tenant_id = 'tenant-a' AND workflow_id = 'hash-chain-flow'
+   AND workflow_version = '1' AND sequence = 2;
+ALTER TABLE aegis_authority.orchestration_audit_events ENABLE TRIGGER orchestration_audit_events_no_update_delete;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.verify_orchestration_audit_stream('tenant-a', 'hash-chain-flow', '1');
+ROLLBACK;
+SQL
+
+# Two concurrent appenders must serialize and produce a valid contiguous chain.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL' &
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.append_orchestration_audit_event(
+ '00000000-0000-4000-8000-000000000104', 'tenant-a', 'hash-chain-race', '1',
+ 'workflow_planned', NULL, session_user, 'hash-chain-race-1'
+);
+SELECT pg_sleep(2);
+COMMIT;
+SQL
+hash_first_pid=$!
+sleep 0.2
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL' &
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.append_orchestration_audit_event(
+ '00000000-0000-4000-8000-000000000105', 'tenant-a', 'hash-chain-race', '1',
+ 'dry_run_completed', NULL, session_user, 'hash-chain-race-2'
+);
+COMMIT;
+SQL
+hash_second_pid=$!
+wait "$hash_first_pid"
+wait "$hash_second_pid"
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx t
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.verify_orchestration_audit_stream('tenant-a', 'hash-chain-race', '1')
+   AND (SELECT last_sequence = 2 FROM aegis_authority.orchestration_audit_streams
+         WHERE tenant_id = 'tenant-a' AND workflow_id = 'hash-chain-race' AND workflow_version = '1');
+ROLLBACK;
+SQL
+
 # The baseline is exactly one year; shorter policies are rejected.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx '1 year'
 SELECT minimum_retention::text
