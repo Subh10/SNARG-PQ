@@ -93,10 +93,14 @@ $test$;
 -- cannot write this table; only the verifier owner can. The binding is scoped
 -- to this backend and this top-level transaction.
 INSERT INTO snarg_identity.bindings (
-    backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer
+    backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer,
+    audience, operation_scope, membership_version, decision_id
 ) VALUES (
     pg_backend_pid(), pg_current_xact_id()::text, 'bridge-tenant-a',
-    'verified-subject-1', 'human', 'https://bridge-issuer.example'
+    'verified-subject-1', 'human', 'https://bridge-issuer.example',
+    'snarg-pq-postgresql', 'security.events.read',
+    (SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = 'bridge-tenant-a'),
+    decode('00112233445566778899aabbccddeeff', 'hex')
 );
 
 -- Deliberately corrupt the verifier fixture's actor class to prove the bridge
@@ -674,10 +678,14 @@ ROLLBACK;
 BEGIN;
 
 INSERT INTO snarg_identity.bindings (
-    backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer
+    backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer,
+    audience, operation_scope, membership_version, decision_id
 ) VALUES (
     pg_backend_pid(), '0', 'bridge-tenant-a', 'verified-subject-1',
-    'human', 'https://bridge-issuer.example'
+    'human', 'https://bridge-issuer.example', 'snarg-pq-postgresql',
+    'security.events.read',
+    (SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = 'bridge-tenant-a'),
+    decode('10112233445566778899aabbccddeeff', 'hex')
 );
 
 SET LOCAL ROLE snarg_broker_runtime;
@@ -698,10 +706,14 @@ ROLLBACK;
 BEGIN;
 
 INSERT INTO snarg_identity.bindings (
-    backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer
+    backend_pid, transaction_id, tenant_id, subject_id, actor_type, issuer,
+    audience, operation_scope, membership_version, decision_id
 ) VALUES (
     pg_backend_pid(), pg_current_xact_id()::text, 'bridge-tenant-b',
-    'verified-subject-1', 'human', 'https://bridge-issuer.example'
+    'verified-subject-1', 'human', 'https://bridge-issuer.example',
+    'snarg-pq-postgresql', 'security.events.read',
+    (SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = 'bridge-tenant-b'),
+    decode('20112233445566778899aabbccddeeff', 'hex')
 );
 
 SET LOCAL ROLE snarg_broker_runtime;
