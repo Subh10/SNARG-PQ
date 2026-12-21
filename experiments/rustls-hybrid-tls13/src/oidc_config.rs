@@ -27,7 +27,6 @@ pub enum OidcConfigError {
     InsecureUrl(&'static str),
     UrlCredentialsForbidden(&'static str),
     UrlQueryOrFragmentForbidden(&'static str),
-    NonCanonicalUrl(&'static str),
     InvalidClientId,
     InvalidSecretFilePath,
     InvalidAlgorithm,
@@ -113,9 +112,6 @@ fn parse_https_url(value: &str, field: &'static str) -> Result<Url, OidcConfigEr
     }
     if parsed.query().is_some() || parsed.fragment().is_some() {
         return Err(OidcConfigError::UrlQueryOrFragmentForbidden(field));
-    }
-    if parsed.as_str() != value {
-        return Err(OidcConfigError::NonCanonicalUrl(field));
     }
     Ok(parsed)
 }
