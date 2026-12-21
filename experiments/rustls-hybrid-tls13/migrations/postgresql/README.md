@@ -1,6 +1,6 @@
 # PostgreSQL agent-authority migration (experimental)
 
-The PostgreSQL reference schema is an experimental DDL artifact, not yet connected to a production application service. The `postgresql-contract` job in `.github/workflows/ci.yml` runs `postgresql_migration_smoke.sh`, which applies migrations `0001`–`0007` and `0011`–`0014` in order to a disposable PostgreSQL 16 database. The job separately applies migrations `0008`–`0010` and runs their verifier-profile allocation, model-policy registry, and certificate-identity immutability contracts. This CI coverage is not a production deployment.
+The PostgreSQL reference schema is an experimental DDL artifact, not yet connected to a production application service. The `postgresql-contract` job in `.github/workflows/ci.yml` runs `postgresql_migration_smoke.sh`, which applies migrations `0001`–`0007` and `0011`–`0015` in order to a disposable PostgreSQL 16 database. The job separately applies migrations `0008`–`0010` and runs their verifier-profile allocation, model-policy registry, and certificate-identity immutability contracts. This CI coverage is not a production deployment.
 
 ## Baseline
 
@@ -27,7 +27,7 @@ The PostgreSQL reference schema is an experimental DDL artifact, not yet connect
 11. `0011_orchestration_audit_persistence.sql` — tenant-scoped workflow-version audit streams, database-assigned per-stream sequence numbers, serialized append transactions, idempotency keys, monotonic timestamps, RLS and immutable event rows.
 12. `0012_connector_dispatch_idempotency_revocation.sql` — tenant-scoped dispatch-intent persistence, digest-bound idempotent replay, step-scoped revocation fences, and serialized dispatch/revocation transactions.
 13. `0013_durable_connector_approvals.sql` — durable tenant-scoped approval requests and terminal decisions, self-approval prevention, and an approval-verifying dispatch-intent entry point.
-14. `0014_connector_dispatch_outbox_leases.sql` — approval-gated dispatch enqueue, durable outbox rows, bounded worker leases, fencing generations, retry and completion contracts.
+14. `0014_connector_dispatch_outbox_leases.sql` — approval-gated dispatch enqueue, durable outbox rows, bounded worker leases, fencing generations, retry and completion contracts.\n15. `0015_tenant_authority_registry.sql` — immutable authentication namespace + subject principal keys, tenant lifecycle, tenant-scoped roles and exact operation permissions, memberships, forced RLS, and append-only authority audit events.
 
 The executable contract scripts are `../tests/postgresql_migration_smoke.sh`, `../tests/postgresql_verifier_profile_allocation.sh`, `../tests/postgresql_model_policy_smoke.sh`, and `../tests/postgresql_certificate_identity_contract.sh`. The CI workflow is `../../../../.github/workflows/ci.yml`.
 
@@ -155,3 +155,31 @@ The claim function requires the worker identifier to equal PostgreSQL
 use distinct authenticated database principals for worker identities; a
 shared database login collapses worker identity to that shared principal. A
 database administrator can still alter this state.
+
+
+## Tenant authority registry (migration 0015)
+
+Migration 0015 introduces the first relational authority registry. Human principals
+are keyed by the exact validated OIDC issuer namespace and immutable subject;
+service/worker principals use a separately configured workload namespace and
+immutable workload subject. Email and display names are not identity keys.
+Tenant membership and operation permissions are tenant-scoped, and the
+`active_principal_permissions` security-barrier view returns only rows whose
+tenant, principal, and membership are all active.
+
+The tenant, role, permission, membership, and authority-audit tables use forced
+row-level security keyed to transaction-local `aegis.tenant_id`. That GUC is
+still only a tenant row filter, not proof of identity; an untrusted caller
+setting it must never be treated as authenticated. Migration 0015 does not
+grant application roles access, create platform administrator roles, provision
+tenants/principals, or implement membership lifecycle functions. Those are
+separate control-plane and broker integration gates. The smoke test grants
+narrow privileges to its disposable test role only.
+
+The schema currently provides uniqueness and relational constraints, but does
+not yet enforce every state transition, atomic authority mutation + audit
+write, platform-admin authorization, or signed transaction-bound assertion.
+OIDC validation, KMS/HSM signing, revocation-race serialization, independent
+ACL attestation, and production rollout remain outstanding. Do not interpret
+this migration or its CI smoke tests as production authentication or tenant
+isolation certification.
