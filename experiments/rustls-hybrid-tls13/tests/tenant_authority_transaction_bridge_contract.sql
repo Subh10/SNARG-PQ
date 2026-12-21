@@ -684,7 +684,7 @@ INSERT INTO snarg_identity.bindings (
     pg_backend_pid(), '0', 'bridge-tenant-a', 'verified-subject-1',
     'human', 'https://bridge-issuer.example', 'snarg-pq-postgresql',
     'security.events.read',
-    (SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = 'bridge-tenant-a'),
+    COALESCE((SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = 'bridge-tenant-a'), 0),
     decode('10112233445566778899aabbccddeeff', 'hex')
 );
 
