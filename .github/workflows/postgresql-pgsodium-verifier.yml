@@ -5,10 +5,26 @@ on:
     paths:
       - ".github/workflows/postgresql-pgsodium-verifier.yml"
       - "experiments/rustls-hybrid-tls13/tests/pgsodium_signature_smoke.sql"
+      - "crates/snarg-pq-core/src/tenant_assertion_v1.rs"
+      - "crates/snarg-pq-core/Cargo.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "experiments/rustls-hybrid-tls13/tests/tenant_assertion_v1_signature_vector.sql"
+      - "experiments/rustls-hybrid-tls13/tests/tenant_assertion_v1_binary_parser_contract.sql"
+      - "experiments/rustls-hybrid-tls13/tests/tenant_authority_schema_prototype.sql"
+      - "experiments/rustls-hybrid-tls13/tests/tenant_authority_schema_prototype_contract.sql"
+      - "experiments/rustls-hybrid-tls13/tests/tenant_authority_transaction_bridge.sql"
+      - "experiments/rustls-hybrid-tls13/tests/tenant_authority_transaction_bridge_contract.sql"
+      - "experiments/rustls-hybrid-tls13/tests/tenant_role_grant_lifecycle_prototype.sql"
+      - "experiments/rustls-hybrid-tls13/tests/tenant_role_grant_lifecycle_prototype_contract.sql"
+      - "experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.sql"
+      - "experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.py"
+      - "experiments/rustls-hybrid-tls13/tests/openbao_postgres_mtls_compatibility.sh"
       - "docs/security/**"
   push:
     branches:
       - security/trusted-postgres-tenant-identity
+      - security/transaction-bound-tenant-identity-poc
   workflow_dispatch:
 
 permissions:
@@ -26,12 +42,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Test feature-gated tenant assertion v1 Rust protocol
+        run: cargo test -p snarg-pq-core --features tenant-assertion-v1 tenant_assertion_v1::tests
+
       - name: Install PostgreSQL 16 and pgsodium build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential curl git pkg-config postgresql-16 \
-            postgresql-server-dev-16
+            postgresql-server-dev-16 pgbouncer jq
 
       - name: Build checksum-pinned libsodium 1.0.22
         run: |
@@ -69,8 +91,129 @@ jobs:
             --dbname=snarg_pgsodium_smoke \
             --command="CREATE EXTENSION pgsodium"
 
+      - name: Test OpenBao PKI to PostgreSQL 16 mTLS compatibility (disposable CI only)
+        run: bash experiments/rustls-hybrid-tls13/tests/openbao_postgres_mtls_compatibility.sh
+
       - name: Verify exact verifier API and signature behavior
         run: |
           sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
             --dbname=snarg_pgsodium_smoke \
             --file=experiments/rustls-hybrid-tls13/tests/pgsodium_signature_smoke.sql
+
+      - name: Verify published SNARG-PQ tenant assertion v1 binary vector
+        run: |
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --file=experiments/rustls-hybrid-tls13/tests/tenant_assertion_v1_signature_vector.sql
+
+      - name: Verify independent PostgreSQL tenant assertion v1 binary decoder
+        run: |
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --file=experiments/rustls-hybrid-tls13/tests/tenant_assertion_v1_binary_parser_contract.sql
+
+      - name: Apply isolated SNARG-PQ tenant authority schema prototype
+        run: |
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --file=experiments/rustls-hybrid-tls13/tests/tenant_authority_schema_prototype.sql
+
+      - name: Run adversarial tenant authority schema contracts
+        run: |
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --file=experiments/rustls-hybrid-tls13/tests/tenant_authority_schema_prototype_contract.sql
+
+      - name: Apply isolated transaction-bound identity PoC DDL
+        run: |
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --file=experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.sql
+
+      - name: Apply isolated verified-identity authority bridge
+        run: |
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --file=experiments/rustls-hybrid-tls13/tests/tenant_authority_transaction_bridge.sql
+
+      - name: Run adversarial verified-identity authority bridge contracts
+        run: |
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --file=experiments/rustls-hybrid-tls13/tests/tenant_authority_transaction_bridge_contract.sql
+
+      - name: Apply isolated role grant lifecycle prototype
+        run: |
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --file=experiments/rustls-hybrid-tls13/tests/tenant_role_grant_lifecycle_prototype.sql
+
+      - name: Run adversarial role grant lifecycle contracts
+        run: |
+          sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
+            --dbname=snarg_pgsodium_smoke \
+            --file=experiments/rustls-hybrid-tls13/tests/tenant_role_grant_lifecycle_prototype_contract.sql
+
+      - name: Configure loopback-only CI authentication and PgBouncer transaction pooling
+        run: |
+          # This disposable runner uses trust only on loopback so the test isolates
+          # transaction-pooling identity semantics, not password-auth configuration.
+          # Ubuntu's package may auto-start its system PgBouncer service. Stop it
+          # so the explicitly configured disposable instance owns the test port.
+          sudo systemctl stop pgbouncer.service || true
+          sudo pkill -x pgbouncer || true
+          if ss -ltnH 'sport = :6432' | grep -q .; then
+            echo "Port 6432 is still occupied; refusing to test an unknown PgBouncer instance."
+            ss -ltnp 'sport = :6432' || true
+            exit 1
+          fi
+          sudo sed -i '/^host[[:space:]]\+all[[:space:]]\+all[[:space:]]\+127\.0\.0\.1\/32/s/scram-sha-256/trust/' /etc/postgresql/16/main/pg_hba.conf
+          sudo pg_ctlcluster 16 main reload
+          sudo -u postgres tee /tmp/pgbouncer-userlist.txt >/dev/null <<'EOF'
+          "snarg_runtime_a" "snarg-poc-only"
+          "snarg_runtime_b" "snarg-poc-only"
+          EOF
+          sudo chmod 0600 /tmp/pgbouncer-userlist.txt
+          sudo -u postgres tee /tmp/pgbouncer.ini >/dev/null <<'EOF'
+          [databases]
+          snarg_pgsodium_smoke = host=127.0.0.1 port=5432 dbname=snarg_pgsodium_smoke
+
+          [pgbouncer]
+          listen_addr = 127.0.0.1
+          listen_port = 6432
+          unix_socket_dir = /tmp
+          auth_type = plain
+          auth_file = /tmp/pgbouncer-userlist.txt
+          pool_mode = transaction
+          max_client_conn = 50
+          default_pool_size = 1
+          reserve_pool_size = 0
+          server_reset_query = DISCARD ALL
+          ignore_startup_parameters = extra_float_digits
+          pidfile = /tmp/pgbouncer.pid
+          logfile = /tmp/pgbouncer.log
+          admin_users = postgres
+          EOF
+          sudo chmod 0600 /tmp/pgbouncer.ini
+          sudo -u postgres pgbouncer -d /tmp/pgbouncer.ini
+          for attempt in $(seq 1 30); do
+            if pg_isready -h 127.0.0.1 -p 6432; then break; fi
+            sleep 1
+          done
+          pg_isready -h 127.0.0.1 -p 6432
+          pgbouncer --version
+
+      - name: Install isolated Python smoke-test dependencies
+        run: |
+          python3 -m venv /tmp/snarg-poc-venv
+          /tmp/snarg-poc-venv/bin/pip install --disable-pip-version-check psycopg2-binary pynacl
+
+      - name: Run two-principal transaction-bound tenant isolation smoke
+        run: |
+          # The workspace is runner-owned and may not be traversable by postgres.
+          # Copy the test into a neutral temporary directory before peer-auth execution.
+          install -m 0644 \
+            experiments/rustls-hybrid-tls13/tests/transaction_bound_tenant_identity_poc.py \
+            /tmp/transaction_bound_tenant_identity_poc.py
+          sudo -u postgres /tmp/snarg-poc-venv/bin/python \
+            /tmp/transaction_bound_tenant_identity_poc.py
