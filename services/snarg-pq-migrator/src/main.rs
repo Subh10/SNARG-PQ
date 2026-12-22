@@ -6,6 +6,8 @@ use sqlx::{
 };
 use tokio::time::timeout;
 
+mod preflight;
+
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 const DEFAULT_STATEMENT_TIMEOUT_MS: u64 = 30_000;
@@ -37,6 +39,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // One dedicated connection is retained for SQLx's session-scoped advisory lock.
     let mut connection = PgConnection::connect_with(&options).await?;
+    preflight::verify_bootstrap_roles(&mut connection).await?;
     sqlx::query("SELECT set_config('statement_timeout', $1, false)")
         .bind(format!("{statement_timeout_ms}ms"))
         .execute(&mut connection)

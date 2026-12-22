@@ -250,3 +250,41 @@ jobs:
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0010_workload_certificate_identity_immutable.sql
       - name: Test workload certificate identity immutability
         run: bash experiments/rustls-hybrid-tls13/tests/postgresql_certificate_identity_contract.sh
+
+  postgresql-migrator-owner-split:
+    name: SQLx ownership proof (PostgreSQL ${{ matrix.postgres-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres-version: ["16", "17"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres-version }}
+        env:
+          POSTGRES_USER: snarg_test_admin
+          POSTGRES_PASSWORD: snarg_ci_only
+          POSTGRES_DB: snarg_migrator_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U snarg_test_admin -d snarg_migrator_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SNARG_PQ_MIGRATOR_TEST_DATABASE_URL: postgresql://snarg_test_admin:snarg_ci_only@localhost:5432/snarg_migrator_test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+      - name: Require PostgreSQL integration test database
+        run: test -n "$SNARG_PQ_MIGRATOR_TEST_DATABASE_URL"
+      - name: Prove separate ledger and authority object ownership
+        run: cargo test -p snarg-pq-migrator --test postgres_role_ownership sqlx_ledger_and_schema_owners_are_separated -- --exact --nocapture
+      - name: Verify bootstrap role preflight and runtime privilege boundary
+        run: cargo test -p snarg-pq-migrator --test postgres_bootstrap_preflight -- --nocapture
+      - name: Verify catalog ownership and effective runtime privileges
+        run: cargo test -p snarg-pq-migrator --test postgres_catalog_contract -- --nocapture
