@@ -136,6 +136,68 @@ async fn bootstrap_preflight_accepts_least_privilege_roles_and_rejects_unsafe_me
         .await
         .expect("remove unexpected migrator membership");
 
+    // Exercise every elevated role attribute checked by the preflight.
+    // Restore the safe value after each case so failures are independently attributable.
+    for (attribute, unsafe_value, safe_value) in [
+        ("SUPERUSER", "SUPERUSER", "NOSUPERUSER"),
+        ("CREATEDB", "CREATEDB", "NOCREATEDB"),
+        ("CREATEROLE", "CREATEROLE", "NOCREATEROLE"),
+        ("REPLICATION", "REPLICATION", "NOREPLICATION"),
+        ("BYPASSRLS", "BYPASSRLS", "NOBYPASSRLS"),
+    ] {
+        sqlx::query(&format!("ALTER ROLE {OWNER} WITH {unsafe_value}"))
+            .execute(&mut admin)
+            .await
+            .unwrap_or_else(|error| panic!("enable unsafe {attribute} on owner: {error}"));
+        assert!(
+            verify_bootstrap_roles(&mut admin).await.is_err(),
+            "preflight must reject owner with {attribute}"
+        );
+        sqlx::query(&format!("ALTER ROLE {OWNER} WITH {safe_value}"))
+            .execute(&mut admin)
+            .await
+            .unwrap_or_else(|error| panic!("restore owner {attribute}: {error}"));
+    }
+
+    sqlx::query(&format!("ALTER ROLE {OWNER} WITH LOGIN"))
+        .execute(&mut admin)
+        .await
+        .expect("make owner role unexpectedly login-capable");
+    assert!(
+        verify_bootstrap_roles(&mut admin).await.is_err(),
+        "preflight must reject LOGIN on the owner role"
+    );
+    sqlx::query(&format!("ALTER ROLE {OWNER} WITH NOLOGIN"))
+        .execute(&mut admin)
+        .await
+        .expect("restore owner NOLOGIN");
+
+    sqlx::query(&format!("ALTER ROLE {MIGRATOR} WITH NOLOGIN"))
+        .execute(&mut admin)
+        .await
+        .expect("make migrator unexpectedly non-login");
+    assert!(
+        verify_bootstrap_roles(&mut admin).await.is_err(),
+        "preflight must reject NOLOGIN on the deployment migrator"
+    );
+    sqlx::query(&format!("ALTER ROLE {MIGRATOR} WITH LOGIN"))
+        .execute(&mut admin)
+        .await
+        .expect("restore migrator LOGIN");
+
+    sqlx::query(&format!("ALTER ROLE {MIGRATOR} WITH INHERIT"))
+        .execute(&mut admin)
+        .await
+        .expect("make migrator unexpectedly inheriting");
+    assert!(
+        verify_bootstrap_roles(&mut admin).await.is_err(),
+        "preflight must reject INHERIT on the deployment migrator"
+    );
+    sqlx::query(&format!("ALTER ROLE {MIGRATOR} WITH NOINHERIT"))
+        .execute(&mut admin)
+        .await
+        .expect("restore migrator NOINHERIT");
+
     cleanup(&mut admin).await;
     admin
         .close()
