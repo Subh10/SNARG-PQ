@@ -216,6 +216,23 @@ CREATE TRIGGER membership_lifecycle_guard
     BEFORE UPDATE ON snarg_control.memberships
     FOR EACH ROW EXECUTE FUNCTION snarg_control.guard_membership_lifecycle();
 
+CREATE FUNCTION snarg_control.guard_membership_role_binding()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, snarg_control
+AS $fn$
+BEGIN
+    IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+       OR NEW.membership_id IS DISTINCT FROM OLD.membership_id THEN
+        RAISE EXCEPTION 'membership role tenant and membership binding are immutable'
+            USING ERRCODE = '55000';
+    END IF;
+    RETURN NEW;
+END
+$fn$;
+CREATE TRIGGER membership_role_binding_guard
+    BEFORE UPDATE ON snarg_control.membership_roles
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.guard_membership_role_binding();
+
 CREATE FUNCTION snarg_control.bump_tenant_epoch()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, snarg_control
@@ -226,6 +243,12 @@ BEGIN
     IF TG_TABLE_NAME = 'tenants' AND TG_OP = 'INSERT' THEN
         INSERT INTO snarg_control.tenant_authority_state(tenant_id)
         VALUES (NEW.tenant_id);
+        RETURN NEW;
+    ELSIF TG_TABLE_NAME = 'membership_roles' AND TG_OP = 'UPDATE' THEN
+        UPDATE snarg_control.tenant_authority_state
+           SET authorization_epoch = authorization_epoch + 1,
+               updated_at = clock_timestamp()
+         WHERE tenant_id IN (OLD.tenant_id, NEW.tenant_id);
         RETURN NEW;
     ELSIF TG_TABLE_NAME = 'principals' THEN
         UPDATE snarg_control.tenant_authority_state s
