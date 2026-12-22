@@ -260,6 +260,10 @@ async fn catalog_contract_proves_owner_and_runtime_privilege_boundaries() {
     .fetch_one(&mut admin)
     .await
     .expect("inspect PUBLIC access inherited from function defaults");
+    assert!(
+        !future_function_public_execute,
+        "new authority functions must not inherit PUBLIC EXECUTE"
+    );
 
     let public_function_execute: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace, LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a WHERE n.nspname = $1 AND p.proname = 'authority_probe_fn' AND a.grantee = 0 AND a.privilege_type = 'EXECUTE')",
