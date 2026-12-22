@@ -236,7 +236,19 @@ async fn cancelling_runner_drops_connection_and_releases_session_lock() {
         .await
         .unwrap();
 
-    let first_run = tokio::spawn(run_migrations(first));
+    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+    let first_run = tokio::task::spawn_blocking(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("migration test runtime");
+        runtime.block_on(async move {
+            tokio::select! {
+                result = run_migrations(first) => Some(result),
+                _ = cancel_rx => None,
+            }
+        })
+    });
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     let mut first_migration_observed = false;
@@ -260,7 +272,10 @@ async fn cancelling_runner_drops_connection_and_releases_session_lock() {
 
     cancel_tx.send(()).expect("send migration cancellation");
     assert!(
-        first_run.await.expect("blocking migration task").is_none(),
+        first_run
+            .await
+            .expect("blocking migration task")
+            .is_none(),
         "cancellation must drop the in-flight migration future"
     );
 
