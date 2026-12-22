@@ -26,3 +26,6 @@ hex = "=0.4.3"
 lto = "thin"
 codegen-units = 1
 panic = "unwind"
+
+# Keep this crate in an independently versioned workspace.
+[workspace]
