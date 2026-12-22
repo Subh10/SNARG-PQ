@@ -14,6 +14,7 @@ crate-type = ["cdylib", "lib"]
 default = ["pg16"]
 pg16 = ["pgrx/pg16"]
 pg17 = ["pgrx/pg17"]
+pg_test = []
 
 [dependencies]
 pgrx = { version = "=0.20.0", default-features = false }
