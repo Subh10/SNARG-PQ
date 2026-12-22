@@ -27,7 +27,10 @@ impl RuntimeConfig {
             return Err("SNARG_PQ_DATABASE_URL must not be empty".to_owned());
         }
 
-        Ok(Self { bind_addr, database_url })
+        Ok(Self {
+            bind_addr,
+            database_url,
+        })
     }
 }
 
@@ -55,9 +58,7 @@ async fn liveness() -> Json<serde_json::Value> {
     Json(json!({ "status": "live", "service": "snarg-pq-runtime" }))
 }
 
-async fn readiness(
-    State(state): State<AppState>,
-) -> (StatusCode, Json<serde_json::Value>) {
+async fn readiness(State(state): State<AppState>) -> (StatusCode, Json<serde_json::Value>) {
     let ready = match state.pool.as_ref() {
         Some(pool) => crate::postgres::is_ready(pool).await,
         None => false,
