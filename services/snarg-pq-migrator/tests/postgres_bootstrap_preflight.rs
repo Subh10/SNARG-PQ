@@ -1,0 +1,78 @@
+use std::str::FromStr;
+
+use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
+
+use snarg_pq_migrator::preflight::verify_bootstrap_roles;
+
+const OWNER: &str = "snarg_control_owner";
+const LEDGER_OWNER: &str = "snarg_migration_ledger_owner";
+const MIGRATOR: &str = "snarg_control_migrator";
+const RUNTIMES: &[&str] = &[
+    "snarg_api_runtime",
+    "snarg_broker_runtime",
+    "snarg_worker_runtime",
+    "snarg_provisioning_runtime",
+    "snarg_audit_export",
+];
+
+async fn admin_connection() -> Option<PgConnection> {
+    let url = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL").ok()?;
+    let options = PgConnectOptions::from_str(&url).ok()?;
+    PgConnection::connect_with(&options).await.ok()
+}
+
+async fn cleanup(admin: &mut PgConnection) {
+    for role in RUNTIMES.iter().copied().chain([MIGRATOR, OWNER, LEDGER_OWNER]) {
+        let _ = sqlx::query(&format!("DROP ROLE IF EXISTS {role} CASCADE"))
+            .execute(&mut *admin)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn bootstrap_preflight_accepts_least_privilege_roles_and_rejects_runtime_owner_membership() {
+    let Some(mut admin) = admin_connection().await else {
+        return;
+    };
+    cleanup(&mut admin).await;
+
+    for role in [OWNER, LEDGER_OWNER]
+        .into_iter()
+        .chain(RUNTIMES.iter().copied())
+    {
+        sqlx::query(&format!(
+            "CREATE ROLE {role} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT"
+        ))
+        .execute(&mut admin)
+        .await
+        .expect("create non-login capability role");
+    }
+    sqlx::query(&format!(
+        "CREATE ROLE {MIGRATOR} LOGIN PASSWORD 'snarg_preflight_test_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT"
+    ))
+    .execute(&mut admin)
+    .await
+    .expect("create non-superuser deployment migrator");
+    sqlx::query(&format!(
+        "GRANT {OWNER} TO {MIGRATOR} WITH INHERIT FALSE, SET TRUE"
+    ))
+    .execute(&mut admin)
+    .await
+    .expect("grant non-inheriting owner SET capability");
+
+    verify_bootstrap_roles(&mut admin)
+        .await
+        .expect("valid bootstrap role contract should pass");
+
+    sqlx::query(&format!("GRANT {OWNER} TO {}", RUNTIMES[0]))
+        .execute(&mut admin)
+        .await
+        .expect("introduce deliberately unsafe runtime membership");
+    assert!(
+        verify_bootstrap_roles(&mut admin).await.is_err(),
+        "preflight must reject runtime membership in the authority owner role"
+    );
+
+    cleanup(&mut admin).await;
+    admin.close().await.expect("close bootstrap test connection");
+}
