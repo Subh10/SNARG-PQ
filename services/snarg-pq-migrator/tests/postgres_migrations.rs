@@ -5,7 +5,12 @@ use tokio::time::{sleep, timeout};
 
 static NEXT_SCHEMA: AtomicU64 = AtomicU64::new(1);
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./tests/fixtures/migrations");
-static FAILING_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./tests/fixtures/failing_migrations");
+static FAILING_MIGRATOR: sqlx::migrate::Migrator =
+    sqlx::migrate!("./tests/fixtures/failing_migrations");
+
+async fn run_migrations(mut connection: PgConnection) -> Result<(), sqlx::migrate::MigrateError> {
+    MIGRATOR.run(&mut connection).await
+}
 
 async fn connection() -> Option<PgConnection> {
     let url = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL").ok()?;
@@ -76,10 +81,7 @@ async fn sqlx_lock_wait_obeys_connection_statement_timeout() {
         .await
         .unwrap();
 
-    let first_run = tokio::spawn(async move {
-        let result = MIGRATOR.run(&mut first).await;
-        (first, result)
-    });
+    let first_run = tokio::spawn(run_migrations(first));
 
     // Observe the first migration executing its deliberate delay before testing contention.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -107,10 +109,11 @@ async fn sqlx_lock_wait_obeys_connection_statement_timeout() {
     assert!(second_result.is_ok(), "statement timeout should bound lock wait");
     assert!(second_result.unwrap().is_err(), "second runner must time out waiting for the lock");
 
-    let (first, first_result) = first_run.await.expect("first runner task");
-    first_result.expect("first migration should finish");
-    drop_schema(first, &schema).await;
-    let _ = second.close().await;
+    first_run
+        .await
+        .expect("first runner task")
+        .expect("first migration should finish");
+    drop_schema(second, &schema).await;
 }
 
 #[tokio::test]
@@ -195,10 +198,7 @@ async fn cancelling_runner_drops_connection_and_releases_session_lock() {
         .await
         .unwrap();
 
-    let first_run = tokio::spawn(async move {
-        let mut first = first;
-        MIGRATOR.run(&mut first).await
-    });
+    let first_run = tokio::spawn(run_migrations(first));
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     let mut first_migration_observed = false;
