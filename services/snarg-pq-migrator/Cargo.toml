@@ -11,5 +11,8 @@ description = "Standalone deployment-time PostgreSQL migrator for SNARG-PQ"
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio-rustls", "postgres", "migrate", "macros"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "test-util"] }
+
 [lints]
 workspace = true
