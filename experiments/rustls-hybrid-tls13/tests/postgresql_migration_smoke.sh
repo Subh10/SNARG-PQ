@@ -2533,7 +2533,7 @@ SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.enqueue_approved_connector_dispatch(
  'tenant-a', 'outbox-exec-race', 'workflow-a-approval-race-middle', '1.0.0',
  'step-approve', 'ticket_draft', session_user, 'approval-decision-race-key-middle',
- 'outbox-dispatch-race-key', decode(repeat('57', 32), 'hex')
+ 'outbox-dispatch-race-key-middle', decode(repeat('57', 32), 'hex')
 );
 COMMIT;
 SQL
