@@ -204,6 +204,10 @@ jobs:
         env:
           SNARG_PQ_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
         run: cargo test -p snarg-pq-runtime readiness_succeeds_after_a_live_postgresql_round_trip -- --exact --nocapture
+      - name: Test standalone PostgreSQL migrator locking and ledger
+        env:
+          SNARG_PQ_MIGRATOR_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+        run: cargo test -p snarg-pq-migrator --test postgres_migrations -- --nocapture
       - name: Apply verifier-profile version reservation migration
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0008_verifier_profile_version_reservations.sql
       - name: Create isolated verifier allocator database
