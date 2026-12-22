@@ -7,6 +7,7 @@ use snarg_pq_migrator::preflight::verify_bootstrap_roles;
 const OWNER: &str = "snarg_control_owner";
 const LEDGER_OWNER: &str = "snarg_migration_ledger_owner";
 const MIGRATOR: &str = "snarg_control_migrator";
+const EXTRA_ROLE: &str = "snarg_preflight_unexpected_role";
 const RUNTIMES: &[&str] = &[
     "snarg_api_runtime",
     "snarg_broker_runtime",
@@ -28,7 +29,7 @@ async fn cleanup(admin: &mut PgConnection) {
     for role in RUNTIMES
         .iter()
         .copied()
-        .chain([MIGRATOR, OWNER, LEDGER_OWNER])
+        .chain([EXTRA_ROLE, MIGRATOR, OWNER, LEDGER_OWNER])
     {
         let _ = sqlx::query(&format!("DROP ROLE IF EXISTS {role} CASCADE"))
             .execute(&mut *admin)
@@ -37,7 +38,7 @@ async fn cleanup(admin: &mut PgConnection) {
 }
 
 #[tokio::test]
-async fn bootstrap_preflight_accepts_least_privilege_roles_and_rejects_runtime_owner_membership() {
+async fn bootstrap_preflight_accepts_least_privilege_roles_and_rejects_unsafe_memberships() {
     let Some(mut admin) = admin_connection().await else {
         return;
     };
@@ -79,6 +80,61 @@ async fn bootstrap_preflight_accepts_least_privilege_roles_and_rejects_runtime_o
         verify_bootstrap_roles(&mut admin).await.is_err(),
         "preflight must reject runtime membership in the authority owner role"
     );
+    sqlx::query(&format!("REVOKE {OWNER} FROM {}", RUNTIMES[0]))
+        .execute(&mut admin)
+        .await
+        .expect("remove deliberately unsafe runtime membership");
+
+    sqlx::query(&format!(
+        "GRANT {LEDGER_OWNER} TO {MIGRATOR} WITH INHERIT FALSE, SET TRUE"
+    ))
+    .execute(&mut admin)
+    .await
+    .expect("introduce deliberately unsafe ledger-owner membership");
+    assert!(
+        verify_bootstrap_roles(&mut admin).await.is_err(),
+        "preflight must reject migrator membership in ledger-owner role"
+    );
+    sqlx::query(&format!("REVOKE {LEDGER_OWNER} FROM {MIGRATOR}"))
+        .execute(&mut admin)
+        .await
+        .expect("remove deliberately unsafe ledger-owner membership");
+
+    sqlx::query(&format!(
+        "GRANT {OWNER} TO {MIGRATOR} WITH INHERIT TRUE, SET TRUE"
+    ))
+    .execute(&mut admin)
+    .await
+    .expect("make owner membership inheritable");
+    assert!(
+        verify_bootstrap_roles(&mut admin).await.is_err(),
+        "preflight must reject inheritable owner membership"
+    );
+    sqlx::query(&format!(
+        "GRANT {OWNER} TO {MIGRATOR} WITH INHERIT FALSE, SET TRUE"
+    ))
+    .execute(&mut admin)
+    .await
+    .expect("restore non-inheriting owner membership");
+
+    sqlx::query(&format!(
+        "CREATE ROLE {EXTRA_ROLE} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT"
+    ))
+    .execute(&mut admin)
+    .await
+    .expect("create unexpected capability role");
+    sqlx::query(&format!("GRANT {EXTRA_ROLE} TO {MIGRATOR}"))
+        .execute(&mut admin)
+        .await
+        .expect("introduce unexpected migrator membership");
+    assert!(
+        verify_bootstrap_roles(&mut admin).await.is_err(),
+        "preflight must reject any unapproved migrator membership"
+    );
+    sqlx::query(&format!("REVOKE {EXTRA_ROLE} FROM {MIGRATOR}"))
+        .execute(&mut admin)
+        .await
+        .expect("remove unexpected migrator membership");
 
     cleanup(&mut admin).await;
     admin
