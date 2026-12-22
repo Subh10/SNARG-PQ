@@ -103,9 +103,9 @@ async fn catalog_contract_proves_owner_and_runtime_privilege_boundaries() {
     .await
     .expect("revoke default PUBLIC function privileges");
 
-    // Seed deliberately unsafe defaults, revoke them, then create fresh objects
-    // as the owner. This proves the defaults affect future objects, not only
-    // the ACLs of objects that already existed.
+    // Seed deliberately unsafe schema-specific defaults, then revoke them.
+    // PostgreSQL combines per-schema defaults with global defaults; a per-schema
+    // REVOKE cannot cancel the built-in global PUBLIC EXECUTE grant.
     sqlx::query(&format!(
         "ALTER DEFAULT PRIVILEGES FOR ROLE {OWNER} IN SCHEMA {CONTROL_SCHEMA} GRANT SELECT ON TABLES TO {RUNTIME}"
     ))
@@ -130,6 +130,12 @@ async fn catalog_contract_proves_owner_and_runtime_privilege_boundaries() {
     .execute(&mut admin)
     .await
     .expect("revoke PUBLIC function default after seed");
+    sqlx::query(&format!(
+        "ALTER DEFAULT PRIVILEGES FOR ROLE {OWNER} REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC"
+    ))
+    .execute(&mut admin)
+    .await
+    .expect("revoke PostgreSQL global default PUBLIC function execution");
 
     sqlx::query(&format!("SET ROLE {OWNER}"))
         .execute(&mut admin)
