@@ -1,0 +1,28 @@
+[package]
+name = "snarg-pq-ed25519"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99.1"
+license = "Apache-2.0"
+publish = false
+description = "Isolated PostgreSQL Ed25519 verifier provider spike for SNARG-PQ"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[features]
+default = ["pg16"]
+pg16 = ["pgrx/pg16"]
+pg17 = ["pgrx/pg17"]
+
+[dependencies]
+pgrx = { version = "=0.20.0", default-features = false }
+snarg-pq-core = { path = "../../crates/snarg-pq-core", features = ["tenant-assertion-v1"] }
+
+[dev-dependencies]
+hex = "=0.4.3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
