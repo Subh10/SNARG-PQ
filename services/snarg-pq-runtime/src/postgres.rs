@@ -1,8 +1,8 @@
 use std::{str::FromStr, time::Duration};
 
 use sqlx::{
-    postgres::{PgConnectOptions, PgPoolOptions, PgSslMode},
     PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions, PgSslMode},
 };
 
 /// Establishes a bounded PostgreSQL pool using TLS with certificate and
