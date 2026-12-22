@@ -151,7 +151,7 @@ SELECT encode(encrypted_payload, 'hex')
   );
 SQL
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
-SET ROLE aegis_tenant_test;
+SET ROLE snarg_oidc_broker;
 SELECT count(*) FROM aegis_authority.consume_oidc_login_transaction(
   digest('oidc-state-basic', 'sha256'), digest('oidc-browser-a', 'sha256')
 );
@@ -178,7 +178,7 @@ SELECT CASE WHEN count(*) = 1 THEN 'consumed' ELSE 'rejected' END
 SQL
 oidc_first_pid=$!
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' >"$oidc_second" &
-SET ROLE aegis_tenant_test;
+SET ROLE snarg_oidc_broker;
 SELECT CASE WHEN count(*) = 1 THEN 'consumed' ELSE 'rejected' END
   FROM aegis_authority.consume_oidc_login_transaction(
     digest('oidc-state-race', 'sha256'), digest('oidc-browser-race', 'sha256')
