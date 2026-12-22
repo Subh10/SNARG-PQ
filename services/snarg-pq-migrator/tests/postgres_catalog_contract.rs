@@ -143,12 +143,12 @@ async fn catalog_contract_proves_owner_and_runtime_privilege_boundaries() {
     );
 
     let public_schema_usage: bool = sqlx::query_scalar(
-        "SELECT has_schema_privilege('public', $1, 'USAGE')",
+        "SELECT EXISTS (SELECT 1 FROM pg_namespace n, LATERAL aclexplode(COALESCE(n.nspacl, acldefault('n', n.nspowner))) a WHERE n.nspname = $1 AND a.grantee = 0 AND a.privilege_type = 'USAGE')",
     )
     .bind(CONTROL_SCHEMA)
     .fetch_one(&mut admin)
     .await
-    .expect("check PUBLIC schema usage");
+    .expect("inspect PUBLIC schema ACL");
     assert!(!public_schema_usage, "PUBLIC must not have authority schema USAGE");
 
     let runtime_schema_usage: bool =
@@ -181,12 +181,13 @@ async fn catalog_contract_proves_owner_and_runtime_privilege_boundaries() {
         "runtime must not execute ungranted authority functions"
     );
 
-    let public_function_execute: bool =
-        sqlx::query_scalar("SELECT has_function_privilege('public', $1, 'EXECUTE')")
-            .bind(format!("{CONTROL_SCHEMA}.authority_probe_fn()"))
-            .fetch_one(&mut admin)
-            .await
-            .expect("check PUBLIC function EXECUTE");
+    let public_function_execute: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace, LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a WHERE n.nspname = $1 AND p.proname = 'authority_probe_fn' AND a.grantee = 0 AND a.privilege_type = 'EXECUTE')",
+    )
+    .bind(CONTROL_SCHEMA)
+    .fetch_one(&mut admin)
+    .await
+    .expect("inspect PUBLIC function ACL");
     assert!(
         !public_function_execute,
         "PUBLIC must not execute authority functions"
