@@ -12,7 +12,6 @@ const RUNTIMES: &[&str] = &[
     "snarg_broker_runtime",
     "snarg_worker_runtime",
     "snarg_provisioning_runtime",
-    "snarg_audit_export",
 ];
 
 async fn admin_connection() -> Option<PgConnection> {
