@@ -272,10 +272,7 @@ async fn cancelling_runner_drops_connection_and_releases_session_lock() {
 
     cancel_tx.send(()).expect("send migration cancellation");
     assert!(
-        first_run
-            .await
-            .expect("blocking migration task")
-            .is_none(),
+        first_run.await.expect("blocking migration task").is_none(),
         "cancellation must drop the in-flight migration future"
     );
 
