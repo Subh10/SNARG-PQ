@@ -80,9 +80,9 @@ async fn canonical_authority_migration_enforces_ownership_lifecycle_and_audit_co
     .await
     .expect("create separate non-superuser migration login");
     sqlx::query("GRANT snarg_control_owner TO snarg_control_migrator WITH INHERIT FALSE, SET TRUE")
-    .execute(&mut admin)
-    .await
-    .expect("grant exact SET-only owner membership");
+        .execute(&mut admin)
+        .await
+        .expect("grant exact SET-only owner membership");
 
     sqlx::query(&format!(
         "CREATE SCHEMA {LEDGER_SCHEMA} AUTHORIZATION {LEDGER_OWNER_ROLE}"
