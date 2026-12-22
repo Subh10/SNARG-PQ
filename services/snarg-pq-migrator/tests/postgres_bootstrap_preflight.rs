@@ -25,7 +25,11 @@ async fn admin_connection() -> Option<PgConnection> {
 }
 
 async fn cleanup(admin: &mut PgConnection) {
-    for role in RUNTIMES.iter().copied().chain([MIGRATOR, OWNER, LEDGER_OWNER]) {
+    for role in RUNTIMES
+        .iter()
+        .copied()
+        .chain([MIGRATOR, OWNER, LEDGER_OWNER])
+    {
         let _ = sqlx::query(&format!("DROP ROLE IF EXISTS {role} CASCADE"))
             .execute(&mut *admin)
             .await;
@@ -77,5 +81,8 @@ async fn bootstrap_preflight_accepts_least_privilege_roles_and_rejects_runtime_o
     );
 
     cleanup(&mut admin).await;
-    admin.close().await.expect("close bootstrap test connection");
+    admin
+        .close()
+        .await
+        .expect("close bootstrap test connection");
 }
