@@ -62,3 +62,5 @@ the extension's schema/functions.
    and dependency update/CVE process.
 
 Until those gates pass, this spike is not a selected production provider.
+
+The dedicated pull-request workflow is `.github/workflows/tenant-assertion-pgrx.yml`; it builds and runs the SQL tests independently on PostgreSQL 16 and 17. Its generated dependency lock is currently an interim CI artifact and must be committed after the first successful resolution before the provider can be considered reproducible.
