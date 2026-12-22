@@ -103,6 +103,55 @@ async fn catalog_contract_proves_owner_and_runtime_privilege_boundaries() {
     .await
     .expect("revoke default PUBLIC function privileges");
 
+    // Seed deliberately unsafe defaults, revoke them, then create fresh objects
+    // as the owner. This proves the defaults affect future objects, not only
+    // the ACLs of objects that already existed.
+    sqlx::query(&format!(
+        "ALTER DEFAULT PRIVILEGES FOR ROLE {OWNER} IN SCHEMA {CONTROL_SCHEMA} GRANT SELECT ON TABLES TO {RUNTIME}"
+    ))
+    .execute(&mut admin)
+    .await
+    .expect("seed unsafe runtime table default");
+    sqlx::query(&format!(
+        "ALTER DEFAULT PRIVILEGES FOR ROLE {OWNER} IN SCHEMA {CONTROL_SCHEMA} GRANT EXECUTE ON FUNCTIONS TO PUBLIC"
+    ))
+    .execute(&mut admin)
+    .await
+    .expect("seed unsafe PUBLIC function default");
+    sqlx::query(&format!(
+        "ALTER DEFAULT PRIVILEGES FOR ROLE {OWNER} IN SCHEMA {CONTROL_SCHEMA} REVOKE SELECT ON TABLES FROM {RUNTIME}"
+    ))
+    .execute(&mut admin)
+    .await
+    .expect("revoke runtime table default");
+    sqlx::query(&format!(
+        "ALTER DEFAULT PRIVILEGES FOR ROLE {OWNER} IN SCHEMA {CONTROL_SCHEMA} REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC"
+    ))
+    .execute(&mut admin)
+    .await
+    .expect("revoke PUBLIC function default after seed");
+
+    sqlx::query(&format!("SET ROLE {OWNER}"))
+        .execute(&mut admin)
+        .await
+        .expect("assume owner to create objects using default ACLs");
+    sqlx::query(&format!(
+        "CREATE TABLE {CONTROL_SCHEMA}.default_acl_probe (id BIGINT PRIMARY KEY)"
+    ))
+    .execute(&mut admin)
+    .await
+    .expect("create table under tested default ACLs");
+    sqlx::query(&format!(
+        "CREATE FUNCTION {CONTROL_SCHEMA}.default_acl_probe_fn() RETURNS integer LANGUAGE sql AS 'SELECT 1'"
+    ))
+    .execute(&mut admin)
+    .await
+    .expect("create function under tested default ACLs");
+    sqlx::query("RESET ROLE")
+        .execute(&mut admin)
+        .await
+        .expect("restore admin after default ACL fixtures");
+
     let schema_owner: String = sqlx::query_scalar(
         "SELECT r.rolname FROM pg_namespace n JOIN pg_roles r ON r.oid = n.nspowner WHERE n.nspname = $1",
     )
@@ -190,6 +239,30 @@ async fn catalog_contract_proves_owner_and_runtime_privilege_boundaries() {
     assert!(
         !runtime_function_execute,
         "runtime must not execute ungranted authority functions"
+    );
+
+    let future_table_runtime_select: bool =
+        sqlx::query_scalar("SELECT has_table_privilege($1, $2, 'SELECT')")
+            .bind(RUNTIME)
+            .bind(format!("{CONTROL_SCHEMA}.default_acl_probe"))
+            .fetch_one(&mut admin)
+            .await
+            .expect("check runtime access inherited from table defaults");
+    assert!(
+        !future_table_runtime_select,
+        "new authority tables must not inherit runtime SELECT"
+    );
+
+    let future_function_public_execute: bool = sqlx::query_scalar(
+        "SELECT has_function_privilege('public', $1, 'EXECUTE')",
+    )
+    .bind(format!("{CONTROL_SCHEMA}.default_acl_probe_fn()"))
+    .fetch_one(&mut admin)
+    .await
+    .expect("check PUBLIC access inherited from function defaults");
+    assert!(
+        !future_function_public_execute,
+        "new authority functions must not inherit PUBLIC EXECUTE"
     );
 
     let public_function_execute: bool = sqlx::query_scalar(
