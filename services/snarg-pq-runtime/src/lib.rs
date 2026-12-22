@@ -2,10 +2,12 @@ use std::{net::SocketAddr, str::FromStr};
 
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use serde_json::json;
+use sqlx::PgPool;
 
 #[derive(Clone, Debug)]
 pub struct RuntimeConfig {
     pub bind_addr: SocketAddr,
+    pub database_url: String,
 }
 
 impl RuntimeConfig {
@@ -19,34 +21,49 @@ impl RuntimeConfig {
             }
         };
 
-        Ok(Self { bind_addr })
+        let database_url = std::env::var("SNARG_PQ_DATABASE_URL")
+            .map_err(|_| "SNARG_PQ_DATABASE_URL must be configured".to_owned())?;
+        if database_url.trim().is_empty() {
+            return Err("SNARG_PQ_DATABASE_URL must not be empty".to_owned());
+        }
+
+        Ok(Self { bind_addr, database_url })
     }
 }
 
-#[derive(Clone, Copy)]
-struct Readiness {
-    dependencies_initialized: bool,
+#[derive(Clone)]
+struct AppState {
+    pool: Option<PgPool>,
 }
 
 pub fn app() -> Router {
-    app_with_readiness(false)
+    app_with_state(None)
 }
 
-fn app_with_readiness(dependencies_initialized: bool) -> Router {
+pub fn app_with_pool(pool: PgPool) -> Router {
+    app_with_state(Some(pool))
+}
+
+fn app_with_state(pool: Option<PgPool>) -> Router {
     Router::new()
         .route("/health/live", get(liveness))
         .route("/health/ready", get(readiness))
-        .with_state(Readiness {
-            dependencies_initialized,
-        })
+        .with_state(AppState { pool })
 }
 
 async fn liveness() -> Json<serde_json::Value> {
     Json(json!({ "status": "live", "service": "snarg-pq-runtime" }))
 }
 
-async fn readiness(State(state): State<Readiness>) -> (StatusCode, Json<serde_json::Value>) {
-    if state.dependencies_initialized {
+async fn readiness(
+    State(state): State<AppState>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let ready = match state.pool.as_ref() {
+        Some(pool) => crate::postgres::is_ready(pool).await,
+        None => false,
+    };
+
+    if ready {
         (
             StatusCode::OK,
             Json(json!({ "status": "ready", "service": "snarg-pq-runtime" })),
@@ -56,11 +73,13 @@ async fn readiness(State(state): State<Readiness>) -> (StatusCode, Json<serde_js
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({
                 "status": "not_ready",
-                "reason": "runtime_dependencies_not_initialized"
+                "reason": "postgresql_unavailable"
             })),
         )
     }
 }
+
+pub mod postgres;
 
 #[cfg(test)]
 mod tests {
@@ -84,7 +103,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn readiness_fails_closed_until_dependencies_are_initialized() {
+    async fn readiness_fails_closed_without_a_database_pool() {
         let response = app()
             .oneshot(
                 Request::builder()
@@ -99,8 +118,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn readiness_reports_ready_only_after_dependency_initialization() {
-        let response = app_with_readiness(true)
+    async fn readiness_fails_closed_when_postgresql_is_unreachable() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://snarg:invalid@127.0.0.1:1/snarg")
+            .unwrap();
+        let response = app_with_pool(pool)
             .oneshot(
                 Request::builder()
                     .uri("/health/ready")
@@ -110,6 +132,6 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 }
