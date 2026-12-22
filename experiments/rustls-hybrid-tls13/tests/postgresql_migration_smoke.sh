@@ -2531,7 +2531,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.enqueue_approved_connector_dispatch(
- 'tenant-a', 'outbox-exec-race', 'workflow-a-approval-race-middle', '1.0.0',
+ 'tenant-a', 'outbox-exec-race-middle', 'workflow-a-approval-race-middle', '1.0.0',
  'step-approve', 'ticket_draft', session_user, 'approval-decision-race-key-middle',
  'outbox-dispatch-race-key-middle', decode(repeat('57', 32), 'hex')
 );
@@ -2563,8 +2563,8 @@ SQL
 second_pid=$!
 wait "$first_pid"
 wait "$second_pid"
-grep -qx 'outbox-exec-race' "$race_first"
-if grep -qx 'outbox-exec-race' "$race_second"; then
+grep -qx 'outbox-exec-race-middle' "$race_first"
+if grep -qx 'outbox-exec-race-middle' "$race_second"; then
   echo "ERROR: competing worker claimed the same row while the first worker held its lease lock" >&2
   cat "$race_second" >&2
   exit 1
