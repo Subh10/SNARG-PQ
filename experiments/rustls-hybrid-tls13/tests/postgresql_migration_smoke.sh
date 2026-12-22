@@ -2431,7 +2431,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.enqueue_approved_connector_dispatch(
- 'tenant-a', 'outbox-exec-1', 'workflow-a-approval-a-middle', '1.0.0',
+ 'tenant-a', 'outbox-exec-1-middle', 'workflow-a-approval-a-middle', '1.0.0',
  'step-approve', 'ticket_draft', session_user, 'approval-decision-key-1-middle',
  'outbox-dispatch-key-1-middle', decode(repeat('56', 32), 'hex')
 );
@@ -2451,7 +2451,7 @@ DECLARE
 BEGIN
   SELECT * INTO first_claim
     FROM aegis_authority.claim_connector_dispatch_outbox('tenant-a', session_user, 5);
-  IF first_claim.execution_id <> 'outbox-exec-1' OR first_claim.lease_generation <> 1 THEN
+  IF first_claim.execution_id <> 'outbox-exec-1-middle' OR first_claim.lease_generation <> 1 THEN
     RAISE EXCEPTION 'unexpected first outbox claim';
   END IF;
 
@@ -2459,7 +2459,7 @@ BEGIN
 
   SELECT * INTO second_claim
     FROM aegis_authority.claim_connector_dispatch_outbox('tenant-a', session_user, 30);
-  IF second_claim.execution_id <> 'outbox-exec-1'
+  IF second_claim.execution_id <> 'outbox-exec-1-middle'
      OR second_claim.lease_generation <> 2
      OR second_claim.lease_token = first_claim.lease_token THEN
     RAISE EXCEPTION 'expired lease was not safely fenced on reclaim';
@@ -2467,7 +2467,7 @@ BEGIN
 
   BEGIN
     PERFORM aegis_authority.complete_connector_dispatch_outbox(
-      'tenant-a', 'outbox-exec-1', first_claim.lease_token, first_claim.lease_generation
+      'tenant-a', 'outbox-exec-1-middle', first_claim.lease_token, first_claim.lease_generation
     );
   EXCEPTION WHEN OTHERS THEN
     stale_rejected := true;
@@ -2475,11 +2475,11 @@ BEGIN
   IF NOT stale_rejected THEN RAISE EXCEPTION 'stale worker lease unexpectedly completed'; END IF;
 
   result := aegis_authority.complete_connector_dispatch_outbox(
-    'tenant-a', 'outbox-exec-1', second_claim.lease_token, second_claim.lease_generation
+    'tenant-a', 'outbox-exec-1-middle', second_claim.lease_token, second_claim.lease_generation
   );
   IF result <> 'completed' THEN RAISE EXCEPTION 'current lease completion failed'; END IF;
   result := aegis_authority.complete_connector_dispatch_outbox(
-    'tenant-a', 'outbox-exec-1', second_claim.lease_token, second_claim.lease_generation
+    'tenant-a', 'outbox-exec-1-middle', second_claim.lease_token, second_claim.lease_generation
   );
   IF result <> 'replayed' THEN RAISE EXCEPTION 'completion replay was not idempotent'; END IF;
 END;
@@ -2492,7 +2492,7 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-b';
 SELECT count(*) FROM aegis_authority.connector_dispatch_outbox
- WHERE execution_id = 'outbox-exec-1';
+ WHERE execution_id = 'outbox-exec-1-middle';
 ROLLBACK;
 SQL
 
