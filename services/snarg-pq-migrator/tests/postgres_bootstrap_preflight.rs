@@ -17,7 +17,11 @@ const RUNTIMES: &[&str] = &[
 async fn admin_connection() -> Option<PgConnection> {
     let url = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL").ok()?;
     let options = PgConnectOptions::from_str(&url).ok()?;
-    PgConnection::connect_with(&options).await.ok()
+    Some(
+        PgConnection::connect_with(&options)
+            .await
+            .expect("connect to configured PostgreSQL bootstrap test database"),
+    )
 }
 
 async fn cleanup(admin: &mut PgConnection) {
