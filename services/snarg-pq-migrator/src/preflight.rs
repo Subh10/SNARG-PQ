@@ -44,7 +44,9 @@ pub async fn verify_bootstrap_roles(
 
     for role_name in required_roles {
         let row = sqlx::query(
-            "SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,                     rolreplication, rolbypassrls, rolinherit              FROM pg_roles WHERE rolname = $1",
+            "SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, \
+                    rolreplication, rolbypassrls, rolinherit \
+             FROM pg_roles WHERE rolname = $1",
         )
         .bind(role_name)
         .fetch_optional(&mut *connection)
@@ -77,7 +79,11 @@ pub async fn verify_bootstrap_roles(
     }
 
     let owner_membership: Option<(bool, bool, bool)> = sqlx::query_as(
-        "SELECT m.inherit_option, m.set_option, m.admin_option          FROM pg_auth_members m          JOIN pg_roles parent ON parent.oid = m.roleid          JOIN pg_roles member ON member.oid = m.member          WHERE parent.rolname = $1 AND member.rolname = $2",
+        "SELECT m.inherit_option, m.set_option, m.admin_option
+         FROM pg_auth_members m
+         JOIN pg_roles parent ON parent.oid = m.roleid
+         JOIN pg_roles member ON member.oid = m.member
+         WHERE parent.rolname = $1 AND member.rolname = $2",
     )
     .bind(OWNER_ROLE)
     .bind(MIGRATOR_ROLE)
@@ -98,7 +104,13 @@ pub async fn verify_bootstrap_roles(
         .map(|role| (*role).to_owned())
         .collect();
     let unsafe_membership: bool = sqlx::query_scalar(
-        "SELECT EXISTS (              SELECT 1 FROM pg_auth_members m              JOIN pg_roles parent ON parent.oid = m.roleid              JOIN pg_roles member ON member.oid = m.member              WHERE parent.rolname IN ($1, $2)                AND member.rolname = ANY($3)          )",
+        "SELECT EXISTS (
+             SELECT 1 FROM pg_auth_members m
+             JOIN pg_roles parent ON parent.oid = m.roleid
+             JOIN pg_roles member ON member.oid = m.member
+             WHERE parent.rolname IN ($1, $2)
+               AND member.rolname = ANY($3)
+         )",
     )
     .bind(OWNER_ROLE)
     .bind(MIGRATOR_ROLE)
@@ -110,7 +122,12 @@ pub async fn verify_bootstrap_roles(
     }
 
     let ledger_owner_membership: bool = sqlx::query_scalar(
-        "SELECT EXISTS (              SELECT 1 FROM pg_auth_members m              JOIN pg_roles parent ON parent.oid = m.roleid              JOIN pg_roles member ON member.oid = m.member              WHERE parent.rolname = $1 AND member.rolname = $2          )",
+        "SELECT EXISTS (
+             SELECT 1 FROM pg_auth_members m
+             JOIN pg_roles parent ON parent.oid = m.roleid
+             JOIN pg_roles member ON member.oid = m.member
+             WHERE parent.rolname = $1 AND member.rolname = $2
+         )",
     )
     .bind(LEDGER_OWNER_ROLE)
     .bind(MIGRATOR_ROLE)
@@ -134,6 +151,38 @@ pub async fn verify_bootstrap_roles(
     .await?;
     if unexpected_migrator_membership {
         return Err("migrator has an unexpected role membership".into());
+    }
+
+    // Protected roles must have no additional incoming or outgoing membership
+    // edges. Otherwise a runtime, owner, or ledger identity could acquire an
+    // unintended SET ROLE path. The sole allowed edge is migrator -> owner.
+    let protected_roles: Vec<String> = [
+        OWNER_ROLE,
+        LEDGER_OWNER_ROLE,
+        RUNTIME_ROLES[0],
+        RUNTIME_ROLES[1],
+        RUNTIME_ROLES[2],
+        RUNTIME_ROLES[3],
+    ]
+    .iter()
+    .map(|role| (*role).to_owned())
+    .collect();
+    let unexpected_protected_membership: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM pg_auth_members m
+             JOIN pg_roles parent ON parent.oid = m.roleid
+             JOIN pg_roles member ON member.oid = m.member
+             WHERE (parent.rolname = ANY($1) OR member.rolname = ANY($1))
+               AND NOT (parent.rolname = $2 AND member.rolname = $3)
+         )",
+    )
+    .bind(protected_roles)
+    .bind(OWNER_ROLE)
+    .bind(MIGRATOR_ROLE)
+    .fetch_one(&mut *connection)
+    .await?;
+    if unexpected_protected_membership {
+        return Err("a protected bootstrap role has an unexpected role membership".into());
     }
 
     Ok(())
