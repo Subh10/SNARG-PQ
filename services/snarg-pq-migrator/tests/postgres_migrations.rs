@@ -5,6 +5,7 @@ use tokio::time::{sleep, timeout};
 
 static NEXT_SCHEMA: AtomicU64 = AtomicU64::new(1);
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./tests/fixtures/migrations");
+static FAILING_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./tests/fixtures/failing_migrations");
 
 async fn connection() -> Option<PgConnection> {
     let url = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL").ok()?;
@@ -124,6 +125,59 @@ async fn migration_ledger_checksum_mismatch_is_rejected() {
         .await
         .expect("corrupt checksum fixture");
     assert!(MIGRATOR.run(&mut conn).await.is_err());
+
+    drop_schema(conn, &schema).await;
+}
+
+#[tokio::test]
+async fn dirty_and_missing_migration_ledger_entries_are_rejected() {
+    let Some((mut dirty_conn, dirty_schema)) = isolated_connection().await else {
+        return;
+    };
+    MIGRATOR.run(&mut dirty_conn).await.expect("initial migration");
+    sqlx::query("UPDATE _sqlx_migrations SET success = false WHERE version = 1")
+        .execute(&mut dirty_conn)
+        .await
+        .expect("mark migration dirty");
+    assert!(MIGRATOR.run(&mut dirty_conn).await.is_err());
+    drop_schema(dirty_conn, &dirty_schema).await;
+
+    let Some((mut missing_conn, missing_schema)) = isolated_connection().await else {
+        return;
+    };
+    MIGRATOR.run(&mut missing_conn).await.expect("initial migration");
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (99, 'missing source fixture', true, decode(repeat('00', 48), 'hex'), 0)"
+    )
+    .execute(&mut missing_conn)
+    .await
+    .expect("insert applied version with absent source");
+    assert!(MIGRATOR.run(&mut missing_conn).await.is_err());
+    drop_schema(missing_conn, &missing_schema).await;
+}
+
+#[tokio::test]
+async fn failed_transactional_migration_rolls_back_ddl_and_ledger_row() {
+    let Some((mut conn, schema)) = isolated_connection().await else {
+        return;
+    };
+    assert!(FAILING_MIGRATOR.run(&mut conn).await.is_err());
+
+    let table_exists: bool = sqlx::query_scalar(
+        "SELECT to_regclass('migrator_rollback_probe') IS NOT NULL"
+    )
+    .fetch_one(&mut conn)
+    .await
+    .expect("inspect rolled-back table");
+    assert!(!table_exists, "DDL before the intentional error must roll back");
+
+    let ledger_rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM _sqlx_migrations WHERE version = 1"
+    )
+    .fetch_one(&mut conn)
+    .await
+    .expect("inspect migration ledger");
+    assert_eq!(ledger_rows, 0, "failed migration must not be recorded as applied");
 
     drop_schema(conn, &schema).await;
 }
