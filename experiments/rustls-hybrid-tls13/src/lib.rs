@@ -14,6 +14,9 @@ pub mod provider_reconciliation;
 pub mod stripe_payment_intents;
 pub mod tool_execution;
 pub mod workload_identity_repository;
+pub mod oidc_config;
+pub mod oidc_discovery;
+pub mod oidc_login_transaction;
 
 #[cfg(test)]
 mod verifier_authenticated_trust_domain_tests;
