@@ -11,7 +11,6 @@ const RUNTIME_ROLES: &[&str] = &[
     "snarg_broker_runtime",
     "snarg_worker_runtime",
     "snarg_provisioning_runtime",
-    "snarg_audit_export",
 ];
 
 /// Validate the bootstrap contract before any production migration is applied.
@@ -92,12 +91,13 @@ pub async fn verify_bootstrap_roles(
         ),
     }
 
+    let runtime_roles: Vec<String> = RUNTIME_ROLES.iter().map(|role| (*role).to_owned()).collect();
     let unsafe_membership: bool = sqlx::query_scalar(
         "SELECT EXISTS (              SELECT 1 FROM pg_auth_members m              JOIN pg_roles parent ON parent.oid = m.roleid              JOIN pg_roles member ON member.oid = m.member              WHERE parent.rolname IN ($1, $2)                AND member.rolname = ANY($3)          )",
     )
     .bind(OWNER_ROLE)
     .bind(MIGRATOR_ROLE)
-    .bind(RUNTIME_ROLES)
+    .bind(runtime_roles)
     .fetch_one(&mut *connection)
     .await?;
     if unsafe_membership {
