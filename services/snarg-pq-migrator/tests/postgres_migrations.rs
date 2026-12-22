@@ -1,4 +1,8 @@
-use std::{str::FromStr, sync::atomic::{AtomicU64, Ordering}, time::Duration};
+use std::{
+    str::FromStr,
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
 
 use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 use tokio::time::{sleep, timeout};
@@ -8,7 +12,9 @@ static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./tests/fixtures/migr
 static FAILING_MIGRATOR: sqlx::migrate::Migrator =
     sqlx::migrate!("./tests/fixtures/failing_migrations");
 
-async fn run_migrations(mut connection: PgConnection) -> Result<(), sqlx::migrate::MigrateError> {
+async fn run_migrations(
+    mut connection: PgConnection,
+) -> Result<(), sqlx::migrate::MigrateError> {
     MIGRATOR.run(&mut connection).await
 }
 
@@ -53,9 +59,8 @@ async fn clean_install_and_repeat_run_are_idempotent() {
     MIGRATOR.run(&mut conn).await.expect("first migration run");
     MIGRATOR.run(&mut conn).await.expect("idempotent repeat run");
 
-    let exists: bool = sqlx::query_scalar(
-        "SELECT to_regclass('migrator_fixture_probe') IS NOT NULL"
-    )
+    let exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('migrator_fixture_probe') IS NOT NULL")
     .fetch_one(&mut conn)
     .await
     .expect("probe table lookup");
@@ -99,15 +104,20 @@ async fn sqlx_lock_wait_obeys_connection_statement_timeout() {
         }
         sleep(Duration::from_millis(20)).await;
     }
-    assert!(first_migration_observed, "first migration must reach its lock-holding delay");
+    assert!(
+        first_migration_observed,
+        "first migration must reach its lock-holding delay"
+    );
 
-    let second_result = timeout(
-        Duration::from_secs(2),
-        MIGRATOR.run(&mut second),
-    )
-    .await;
-    assert!(second_result.is_ok(), "statement timeout should bound lock wait");
-    assert!(second_result.unwrap().is_err(), "second runner must time out waiting for the lock");
+    let second_result = timeout(Duration::from_secs(2), MIGRATOR.run(&mut second)).await;
+    assert!(
+        second_result.is_ok(),
+        "statement timeout should bound lock wait"
+    );
+    assert!(
+        second_result.unwrap().is_err(),
+        "second runner must time out waiting for the lock"
+    );
 
     first_run
         .await
@@ -123,7 +133,9 @@ async fn migration_ledger_checksum_mismatch_is_rejected() {
     };
     MIGRATOR.run(&mut conn).await.expect("initial migration");
 
-    sqlx::query("UPDATE _sqlx_migrations SET checksum = decode(repeat('00', 48), 'hex') WHERE version = 1")
+    sqlx::query(
+        "UPDATE _sqlx_migrations SET checksum = decode(repeat('00', 48), 'hex') WHERE version = 1",
+    )
         .execute(&mut conn)
         .await
         .expect("corrupt checksum fixture");
@@ -150,7 +162,8 @@ async fn dirty_and_missing_migration_ledger_entries_are_rejected() {
     };
     MIGRATOR.run(&mut missing_conn).await.expect("initial migration");
     sqlx::query(
-        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (99, 'missing source fixture', true, decode(repeat('00', 48), 'hex'), 0)"
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
+         VALUES (99, 'missing source fixture', true, decode(repeat('00', 48), 'hex'), 0)",
     )
     .execute(&mut missing_conn)
     .await
@@ -166,21 +179,25 @@ async fn failed_transactional_migration_rolls_back_ddl_and_ledger_row() {
     };
     assert!(FAILING_MIGRATOR.run(&mut conn).await.is_err());
 
-    let table_exists: bool = sqlx::query_scalar(
-        "SELECT to_regclass('migrator_rollback_probe') IS NOT NULL"
-    )
+    let table_exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('migrator_rollback_probe') IS NOT NULL")
     .fetch_one(&mut conn)
     .await
     .expect("inspect rolled-back table");
-    assert!(!table_exists, "DDL before the intentional error must roll back");
+    assert!(
+        !table_exists,
+        "DDL before the intentional error must roll back"
+    );
 
-    let ledger_rows: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM _sqlx_migrations WHERE version = 1"
-    )
+    let ledger_rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations WHERE version = 1")
     .fetch_one(&mut conn)
     .await
     .expect("inspect migration ledger");
-    assert_eq!(ledger_rows, 0, "failed migration must not be recorded as applied");
+    assert_eq!(
+        ledger_rows, 0,
+        "failed migration must not be recorded as applied"
+    );
 
     drop_schema(conn, &schema).await;
 }
@@ -215,12 +232,21 @@ async fn cancelling_runner_drops_connection_and_releases_session_lock() {
         }
         sleep(Duration::from_millis(20)).await;
     }
-    assert!(first_migration_observed, "runner must hold the lock before cancellation");
+    assert!(
+        first_migration_observed,
+        "runner must hold the lock before cancellation"
+    );
 
     first_run.abort();
-    assert!(first_run.await.expect_err("runner task should be cancelled").is_cancelled());
+    assert!(first_run
+        .await
+        .expect_err("runner task should be cancelled")
+        .is_cancelled());
 
     // A new session must be able to acquire the same SQLx lock and finish the migration.
-    MIGRATOR.run(&mut observer).await.expect("lock released after connection drop");
+    MIGRATOR
+        .run(&mut observer)
+        .await
+        .expect("lock released after connection drop");
     drop_schema(observer, &schema).await;
 }
