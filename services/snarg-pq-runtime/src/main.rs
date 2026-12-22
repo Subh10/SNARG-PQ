@@ -1,4 +1,4 @@
-use snarg_pq_runtime::{RuntimeConfig, app};
+use snarg_pq_runtime::{RuntimeConfig, app_with_pool, postgres};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
@@ -11,10 +11,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let config = RuntimeConfig::from_env()?;
+    let pool = postgres::connect(&config.database_url)
+        .await
+        .map_err(std::io::Error::other)?;
     let listener = TcpListener::bind(config.bind_addr).await?;
     tracing::info!(address = %config.bind_addr, "SNARG-PQ runtime listening");
 
-    axum::serve(listener, app())
+    axum::serve(listener, app_with_pool(pool))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
 
