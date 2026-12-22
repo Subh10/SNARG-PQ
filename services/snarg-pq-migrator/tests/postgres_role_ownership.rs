@@ -80,11 +80,17 @@ async fn sqlx_ledger_and_schema_owners_are_separated() {
     ))
     .execute(&mut admin).await.expect("create SQLx-compatible ledger");
     sqlx::query(&format!(
-        "GRANT USAGE ON SCHEMA {LEDGER_SCHEMA} TO {MIGRATOR_ROLE};
-         GRANT SELECT, INSERT, UPDATE, DELETE ON {LEDGER_SCHEMA}._sqlx_migrations TO {MIGRATOR_ROLE};
-         GRANT USAGE ON SCHEMA {CONTROL_SCHEMA} TO {MIGRATOR_ROLE}"
+        "GRANT USAGE ON SCHEMA {LEDGER_SCHEMA} TO {MIGRATOR_ROLE}"
     ))
-    .execute(&mut admin).await.expect("grant minimal ledger and schema access");
+    .execute(&mut admin).await.expect("grant ledger schema usage");
+    sqlx::query(&format!(
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON {LEDGER_SCHEMA}._sqlx_migrations TO {MIGRATOR_ROLE}"
+    ))
+    .execute(&mut admin).await.expect("grant SQLx ledger DML");
+    sqlx::query(&format!(
+        "GRANT USAGE ON SCHEMA {CONTROL_SCHEMA} TO {MIGRATOR_ROLE}"
+    ))
+    .execute(&mut admin).await.expect("grant authority schema usage");
 
     let url = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL").unwrap();
     let options = PgConnectOptions::from_str(&url).unwrap()
