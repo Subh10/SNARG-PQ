@@ -1,9 +1,6 @@
 use std::str::FromStr;
 
-use sqlx::{
-    Connection, PgConnection,
-    postgres::PgConnectOptions,
-};
+use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 
 const MIGRATOR_ROLE: &str = "snarg_test_migrator";
 const CONTROL_OWNER: &str = "snarg_test_control_owner";
@@ -23,15 +20,20 @@ async fn admin_connection() -> Option<PgConnection> {
 
 async fn cleanup(admin: &mut PgConnection) {
     let _ = sqlx::query(&format!("DROP SCHEMA IF EXISTS {CONTROL_SCHEMA} CASCADE"))
-        .execute(&mut *admin).await;
+        .execute(&mut *admin)
+        .await;
     let _ = sqlx::query(&format!("DROP SCHEMA IF EXISTS {LEDGER_SCHEMA} CASCADE"))
-        .execute(&mut *admin).await;
+        .execute(&mut *admin)
+        .await;
     let _ = sqlx::query(&format!("DROP ROLE IF EXISTS {MIGRATOR_ROLE}"))
-        .execute(&mut *admin).await;
+        .execute(&mut *admin)
+        .await;
     let _ = sqlx::query(&format!("DROP ROLE IF EXISTS {CONTROL_OWNER}"))
-        .execute(&mut *admin).await;
+        .execute(&mut *admin)
+        .await;
     let _ = sqlx::query(&format!("DROP ROLE IF EXISTS {LEDGER_OWNER}"))
-        .execute(&mut *admin).await;
+        .execute(&mut *admin)
+        .await;
 }
 
 #[tokio::test]
@@ -46,26 +48,36 @@ async fn sqlx_ledger_and_schema_owners_are_separated() {
         sqlx::query(&format!(
             "CREATE ROLE {role} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT"
         ))
-        .execute(&mut admin).await.expect("create non-login owner role");
+        .execute(&mut admin)
+        .await
+        .expect("create non-login owner role");
     }
     sqlx::query(&format!(
         "CREATE ROLE {MIGRATOR_ROLE} LOGIN PASSWORD '{TEST_PASSWORD}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT"
     ))
-    .execute(&mut admin).await.expect("create deployment migrator login");
+    .execute(&mut admin)
+    .await
+    .expect("create deployment migrator login");
 
     sqlx::query(&format!(
         "GRANT {CONTROL_OWNER} TO {MIGRATOR_ROLE} WITH INHERIT FALSE, SET TRUE"
     ))
-    .execute(&mut admin).await.expect("grant explicit SET ROLE capability");
+    .execute(&mut admin)
+    .await
+    .expect("grant explicit SET ROLE capability");
 
     sqlx::query(&format!(
         "CREATE SCHEMA {LEDGER_SCHEMA} AUTHORIZATION {LEDGER_OWNER}"
     ))
-    .execute(&mut admin).await.expect("create separately owned ledger schema");
+    .execute(&mut admin)
+    .await
+    .expect("create separately owned ledger schema");
     sqlx::query(&format!(
         "CREATE SCHEMA {CONTROL_SCHEMA} AUTHORIZATION {CONTROL_OWNER}"
     ))
-    .execute(&mut admin).await.expect("create authority schema");
+    .execute(&mut admin)
+    .await
+    .expect("create authority schema");
 
     // Pre-create the exact SQLx 0.8.6 ledger shape under its independent owner.
     sqlx::query(&format!(
@@ -78,30 +90,47 @@ async fn sqlx_ledger_and_schema_owners_are_separated() {
             execution_time BIGINT NOT NULL
         )"
     ))
-    .execute(&mut admin).await.expect("create SQLx-compatible ledger");
+    .execute(&mut admin)
+    .await
+    .expect("create SQLx-compatible ledger");
+
+    // SQLx issues CREATE TABLE IF NOT EXISTS even when the ledger exists.
+    // PostgreSQL therefore requires CREATE on the isolated ledger schema.
     sqlx::query(&format!(
-        "GRANT USAGE ON SCHEMA {LEDGER_SCHEMA} TO {MIGRATOR_ROLE}"
+        "GRANT USAGE, CREATE ON SCHEMA {LEDGER_SCHEMA} TO {MIGRATOR_ROLE}"
     ))
-    .execute(&mut admin).await.expect("grant ledger schema usage");
+    .execute(&mut admin)
+    .await
+    .expect("grant ledger schema usage and create");
     sqlx::query(&format!(
         "GRANT SELECT, INSERT, UPDATE, DELETE ON {LEDGER_SCHEMA}._sqlx_migrations TO {MIGRATOR_ROLE}"
     ))
-    .execute(&mut admin).await.expect("grant SQLx ledger DML");
+    .execute(&mut admin)
+    .await
+    .expect("grant SQLx ledger DML");
     sqlx::query(&format!(
         "GRANT USAGE ON SCHEMA {CONTROL_SCHEMA} TO {MIGRATOR_ROLE}"
     ))
-    .execute(&mut admin).await.expect("grant authority schema usage");
+    .execute(&mut admin)
+    .await
+    .expect("grant authority schema usage");
 
     let url = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL").unwrap();
-    let options = PgConnectOptions::from_str(&url).unwrap()
+    let options = PgConnectOptions::from_str(&url)
+        .unwrap()
         .username(MIGRATOR_ROLE)
         .password(TEST_PASSWORD);
-    let mut migrator = PgConnection::connect_with(&options).await
+    let mut migrator = PgConnection::connect_with(&options)
+        .await
         .expect("connect as distinct non-superuser migrator LOGIN");
     sqlx::query(&format!("SET search_path TO {LEDGER_SCHEMA}, public"))
-        .execute(&mut migrator).await.expect("select ledger schema");
+        .execute(&mut migrator)
+        .await
+        .expect("select ledger schema");
 
-    MIGRATOR.run(&mut migrator).await
+    MIGRATOR
+        .run(&mut migrator)
+        .await
         .expect("SQLx migration should run with owner switch inside DDL transaction");
 
     let (ledger_owner, control_owner): (String, String) = sqlx::query_as(
@@ -111,33 +140,52 @@ async fn sqlx_ledger_and_schema_owners_are_separated() {
              WHERE n.nspname = $1 AND c.relname = '_sqlx_migrations'),
             (SELECT r.rolname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
              JOIN pg_roles r ON r.oid = c.relowner
-             WHERE n.nspname = $2 AND c.relname = 'snarg_control_owner_probe')"
+             WHERE n.nspname = $2 AND c.relname = 'snarg_control_owner_probe')",
     )
     .bind(LEDGER_SCHEMA)
     .bind(CONTROL_SCHEMA)
-    .fetch_one(&mut admin).await.expect("inspect actual PostgreSQL object owners");
+    .fetch_one(&mut admin)
+    .await
+    .expect("inspect actual PostgreSQL object owners");
 
-    assert_eq!(ledger_owner, LEDGER_OWNER, "ledger ownership must remain separate");
-    let can_create_in_ledger: bool = sqlx::query_scalar(
-        "SELECT has_schema_privilege($1, $2, 'CREATE')"
-    )
-    .bind(MIGRATOR_ROLE)
-    .bind(LEDGER_SCHEMA)
-    .fetch_one(&mut admin).await.expect("inspect ledger schema capability");
-    assert!(can_create_in_ledger, "SQLx's CREATE TABLE IF NOT EXISTS path requires CREATE on ledger schema");
-    assert_eq!(control_owner, CONTROL_OWNER, "authority DDL must execute as schema owner");
+    assert_eq!(
+        ledger_owner, LEDGER_OWNER,
+        "ledger ownership must remain separate"
+    );
+    let can_create_in_ledger: bool =
+        sqlx::query_scalar("SELECT has_schema_privilege($1, $2, 'CREATE')")
+            .bind(MIGRATOR_ROLE)
+            .bind(LEDGER_SCHEMA)
+            .fetch_one(&mut admin)
+            .await
+            .expect("inspect ledger schema capability");
+    assert!(
+        can_create_in_ledger,
+        "SQLx's CREATE TABLE IF NOT EXISTS path requires CREATE on ledger schema"
+    );
+    assert_eq!(
+        control_owner, CONTROL_OWNER,
+        "authority DDL must execute as schema owner"
+    );
 
     let ledger_rows: i64 = sqlx::query_scalar(&format!(
         "SELECT count(*) FROM {LEDGER_SCHEMA}._sqlx_migrations WHERE version = 1"
     ))
-    .fetch_one(&mut admin).await.expect("verify SQLx ledger row");
+    .fetch_one(&mut admin)
+    .await
+    .expect("verify SQLx ledger row");
     assert_eq!(ledger_rows, 1, "SQLx must record success as migrator");
 
     // The migrator has SET ROLE capability but does not inherit owner privileges.
     let direct_ddl = sqlx::query(&format!(
         "CREATE TABLE {CONTROL_SCHEMA}.must_be_denied (id integer)"
-    )).execute(&mut migrator).await;
-    assert!(direct_ddl.is_err(), "migrator LOGIN must not own authority DDL by default");
+    ))
+    .execute(&mut migrator)
+    .await;
+    assert!(
+        direct_ddl.is_err(),
+        "migrator LOGIN must not own authority DDL by default"
+    );
     let _ = sqlx::query("ROLLBACK").execute(&mut migrator).await;
 
     migrator.close().await.expect("close migrator connection");
