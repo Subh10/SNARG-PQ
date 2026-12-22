@@ -112,6 +112,13 @@ async fn sqlx_ledger_and_schema_owners_are_separated() {
     .fetch_one(&mut admin).await.expect("inspect actual PostgreSQL object owners");
 
     assert_eq!(ledger_owner, LEDGER_OWNER, "ledger ownership must remain separate");
+    let can_create_in_ledger: bool = sqlx::query_scalar(
+        "SELECT has_schema_privilege($1, $2, 'CREATE')"
+    )
+    .bind(MIGRATOR_ROLE)
+    .bind(LEDGER_SCHEMA)
+    .fetch_one(&mut admin).await.expect("inspect ledger schema capability");
+    assert!(can_create_in_ledger, "SQLx's CREATE TABLE IF NOT EXISTS path requires CREATE on ledger schema");
     assert_eq!(control_owner, CONTROL_OWNER, "authority DDL must execute as schema owner");
 
     let ledger_rows: i64 = sqlx::query_scalar(&format!(
