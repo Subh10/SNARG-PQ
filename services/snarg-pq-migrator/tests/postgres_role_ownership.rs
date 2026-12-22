@@ -177,6 +177,27 @@ async fn sqlx_ledger_and_schema_owners_are_separated() {
         "authority DDL must execute as schema owner"
     );
 
+    let public_has_control_privilege: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1
+            FROM pg_namespace n
+            CROSS JOIN LATERAL aclexplode(
+                COALESCE(n.nspacl, acldefault('n', n.nspowner))
+            ) acl
+            WHERE n.nspname = $1
+              AND acl.grantee = 0
+              AND acl.privilege_type IN ('USAGE', 'CREATE')
+        )",
+    )
+    .bind(CONTROL_SCHEMA)
+    .fetch_one(&mut admin)
+    .await
+    .expect("inspect PUBLIC authority schema ACL");
+    assert!(
+        !public_has_control_privilege,
+        "PUBLIC must have no USAGE or CREATE privilege on authority schema"
+    );
+
     let ledger_rows: i64 = sqlx::query_scalar(&format!(
         "SELECT count(*) FROM {LEDGER_SCHEMA}._sqlx_migrations WHERE version = 1"
     ))
