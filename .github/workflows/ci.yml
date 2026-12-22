@@ -280,5 +280,9 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+      - name: Require PostgreSQL integration test database
+        run: test -n "$SNARG_PQ_MIGRATOR_TEST_DATABASE_URL"
       - name: Prove separate ledger and authority object ownership
         run: cargo test -p snarg-pq-migrator --test postgres_role_ownership sqlx_ledger_and_schema_owners_are_separated -- --exact --nocapture
+      - name: Verify bootstrap role preflight and runtime privilege boundary
+        run: cargo test -p snarg-pq-migrator --test postgres_bootstrap_preflight -- --nocapture
