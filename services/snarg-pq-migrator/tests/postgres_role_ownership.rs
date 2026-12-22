@@ -79,7 +79,12 @@ async fn sqlx_ledger_and_schema_owners_are_separated() {
     .await
     .expect("create authority schema");
 
-    // Pre-create the exact SQLx 0.8.6 ledger shape under its independent owner.
+    // Pre-create the exact SQLx 0.8.6 ledger shape as its independent owner.
+    // CREATE SCHEMA ... AUTHORIZATION does not change the current session role.
+    sqlx::query(&format!("SET ROLE {LEDGER_OWNER}"))
+        .execute(&mut admin)
+        .await
+        .expect("assume ledger owner for ledger table creation");
     sqlx::query(&format!(
         "CREATE TABLE {LEDGER_SCHEMA}._sqlx_migrations (
             version BIGINT PRIMARY KEY,
@@ -92,7 +97,11 @@ async fn sqlx_ledger_and_schema_owners_are_separated() {
     ))
     .execute(&mut admin)
     .await
-    .expect("create SQLx-compatible ledger");
+    .expect("create SQLx-compatible ledger as ledger owner");
+    sqlx::query("RESET ROLE")
+        .execute(&mut admin)
+        .await
+        .expect("restore admin role after ledger setup");
 
     // SQLx issues CREATE TABLE IF NOT EXISTS even when the ledger exists.
     // PostgreSQL therefore requires CREATE on the isolated ledger schema.
