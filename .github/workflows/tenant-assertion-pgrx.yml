@@ -1,0 +1,58 @@
+name: Tenant assertion PostgreSQL verifier spike
+
+on:
+  pull_request:
+    paths:
+      - "extensions/snarg-pq-ed25519/**"
+      - "crates/snarg-pq-core/src/tenant_assertion_v1.rs"
+      - ".github/workflows/tenant-assertion-pgrx.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tenant-assertion-pgrx-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pgrx-verifier:
+    name: pgrx verifier on ${{ matrix.pg-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pg-version: pg16
+            pg-init-flag: --pg16
+            feature: pg16
+          - pg-version: pg17
+            pg-init-flag: --pg17
+            feature: pg17
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install extension build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang llvm libclang-dev libpq-dev pkg-config \
+            libreadline-dev zlib1g-dev flex bison libxml2-dev libxslt1-dev libssl-dev
+      - name: Install isolated Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+          components: rustfmt, clippy
+      - name: Install matching cargo-pgrx
+        run: cargo install cargo-pgrx --version 0.20.0 --locked
+      - name: Initialize PostgreSQL target
+        run: cargo pgrx init ${{ matrix.pg-init-flag }} download
+      - name: Generate and inspect dependency lock
+        working-directory: extensions/snarg-pq-ed25519
+        run: |
+          cargo generate-lockfile
+          cargo tree --locked -i aws-lc-rs
+          cargo tree --locked -i pgrx
+      - name: Run PostgreSQL integration tests
+        run: |
+          cargo pgrx test --manifest-path extensions/snarg-pq-ed25519/Cargo.toml \
+            ${{ matrix.pg-version }} --no-default-features --features ${{ matrix.feature }} \
+            --cargo=--locked
