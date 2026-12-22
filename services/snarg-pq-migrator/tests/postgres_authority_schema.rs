@@ -134,6 +134,11 @@ async fn canonical_authority_migration_enforces_ownership_lifecycle_and_audit_co
     .execute(&mut admin)
     .await;
     assert!(principal_reactivation.is_err(), "revoked principal must be terminal");
+    let principal_delete = sqlx::query("DELETE FROM snarg_control.principals WHERE principal_id = $1")
+        .bind(principal_id)
+        .execute(&mut admin)
+        .await;
+    assert!(principal_delete.is_err(), "principal identity history must not be deleted");
 
     sqlx::query("UPDATE snarg_control.memberships SET status = 'revoked' WHERE membership_id = $1")
         .bind(membership_id)
@@ -147,6 +152,11 @@ async fn canonical_authority_migration_enforces_ownership_lifecycle_and_audit_co
     .execute(&mut admin)
     .await;
     assert!(membership_reactivation.is_err(), "revoked membership must be terminal");
+    let membership_delete = sqlx::query("DELETE FROM snarg_control.memberships WHERE membership_id = $1")
+        .bind(membership_id)
+        .execute(&mut admin)
+        .await;
+    assert!(membership_delete.is_err(), "membership episode history must not be deleted");
 
     sqlx::query("INSERT INTO snarg_control.roles (role_key, status) VALUES ('tenant.reader', 'active')")
         .execute(&mut admin)
