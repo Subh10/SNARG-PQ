@@ -181,3 +181,46 @@ async fn failed_transactional_migration_rolls_back_ddl_and_ledger_row() {
 
     drop_schema(conn, &schema).await;
 }
+
+#[tokio::test]
+async fn cancelling_runner_drops_connection_and_releases_session_lock() {
+    let Some((first, schema)) = isolated_connection().await else {
+        return;
+    };
+    let url = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL").unwrap();
+    let options = PgConnectOptions::from_str(&url).unwrap();
+    let mut observer = PgConnection::connect_with(&options).await.unwrap();
+    sqlx::query(&format!("SET search_path TO \"{schema}\""))
+        .execute(&mut observer)
+        .await
+        .unwrap();
+
+    let first_run = tokio::spawn(async move {
+        let mut first = first;
+        MIGRATOR.run(&mut first).await
+    });
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let mut first_migration_observed = false;
+    while tokio::time::Instant::now() < deadline {
+        let active: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND datname = current_database() AND state = 'active' AND query ILIKE '%pg_sleep%')"
+        )
+        .fetch_one(&mut observer)
+        .await
+        .expect("inspect active migration");
+        if active {
+            first_migration_observed = true;
+            break;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+    assert!(first_migration_observed, "runner must hold the lock before cancellation");
+
+    first_run.abort();
+    assert!(first_run.await.expect_err("runner task should be cancelled").is_cancelled());
+
+    // A new session must be able to acquire the same SQLx lock and finish the migration.
+    MIGRATOR.run(&mut observer).await.expect("lock released after connection drop");
+    drop_schema(observer, &schema).await;
+}
