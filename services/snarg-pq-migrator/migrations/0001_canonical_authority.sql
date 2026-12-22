@@ -259,7 +259,11 @@ BEGIN
               WHERE m.principal_id = COALESCE(NEW.principal_id, OLD.principal_id)
          );
     ELSE
-        v_tenant_id := COALESCE(NEW.tenant_id, OLD.tenant_id);
+        IF TG_OP = 'DELETE' THEN
+            v_tenant_id := OLD.tenant_id;
+        ELSE
+            v_tenant_id := NEW.tenant_id;
+        END IF;
         UPDATE snarg_control.tenant_authority_state
            SET authorization_epoch = authorization_epoch + 1,
                updated_at = clock_timestamp()
