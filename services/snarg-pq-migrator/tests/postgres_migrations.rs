@@ -80,8 +80,24 @@ async fn sqlx_lock_wait_obeys_connection_statement_timeout() {
         (first, result)
     });
 
-    // The fixture migration holds SQLx's session advisory lock while sleeping.
-    sleep(Duration::from_millis(200)).await;
+    // Observe the first migration executing its deliberate delay before testing contention.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let mut first_migration_observed = false;
+    while tokio::time::Instant::now() < deadline {
+        let active: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND state = 'active' AND query ILIKE '%pg_sleep%')"
+        )
+        .fetch_one(&mut second)
+        .await
+        .expect("inspect same-user PostgreSQL activity");
+        if active {
+            first_migration_observed = true;
+            break;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+    assert!(first_migration_observed, "first migration must reach its lock-holding delay");
+
     let second_result = timeout(
         Duration::from_secs(2),
         MIGRATOR.run(&mut second),
