@@ -138,7 +138,9 @@ async fn catalog_contract_proves_owner_and_runtime_privilege_boundaries() {
     .await
     .expect("read function configuration");
     assert!(
-        function_search_path.iter().any(|setting| setting == "search_path=pg_catalog"),
+        function_search_path
+            .iter()
+            .any(|setting| setting == "search_path=pg_catalog"),
         "SECURITY DEFINER function must pin search_path to pg_catalog"
     );
 
@@ -149,7 +151,10 @@ async fn catalog_contract_proves_owner_and_runtime_privilege_boundaries() {
     .fetch_one(&mut admin)
     .await
     .expect("inspect PUBLIC schema ACL");
-    assert!(!public_schema_usage, "PUBLIC must not have authority schema USAGE");
+    assert!(
+        !public_schema_usage,
+        "PUBLIC must not have authority schema USAGE"
+    );
 
     let runtime_schema_usage: bool =
         sqlx::query_scalar("SELECT has_schema_privilege($1, $2, 'USAGE')")
@@ -158,7 +163,10 @@ async fn catalog_contract_proves_owner_and_runtime_privilege_boundaries() {
             .fetch_one(&mut admin)
             .await
             .expect("check runtime schema usage");
-    assert!(!runtime_schema_usage, "runtime must not have authority schema USAGE");
+    assert!(
+        !runtime_schema_usage,
+        "runtime must not have authority schema USAGE"
+    );
 
     let runtime_table_select: bool =
         sqlx::query_scalar("SELECT has_table_privilege($1, $2, 'SELECT')")
@@ -167,7 +175,10 @@ async fn catalog_contract_proves_owner_and_runtime_privilege_boundaries() {
             .fetch_one(&mut admin)
             .await
             .expect("check runtime table SELECT");
-    assert!(!runtime_table_select, "runtime must not read authority tables");
+    assert!(
+        !runtime_table_select,
+        "runtime must not read authority tables"
+    );
 
     let runtime_function_execute: bool =
         sqlx::query_scalar("SELECT has_function_privilege($1, $2, 'EXECUTE')")
