@@ -1,0 +1,114 @@
+# Canonical Transaction-Bound Identity Integration Plan
+
+**Status:** Day 1 implementation plan and source-reconciliation record. This is not production DDL, an authorization API, or approval to grant runtime privileges.
+
+**Branch baseline:** canonical PostgreSQL authority and lock-order design through PR #253.  
+**Related work:** PR #179 (experimental verifier), PR #248 (Keycloak broker contract), PR #250–#253 (canonical runtime, authority and concurrency foundations).
+
+## 1. Day 1 source-review result
+
+PR #179 is useful, exact-head CI-validated experimental evidence, but it is not a production-ready identity implementation and must not be promoted mechanically.
+
+The source review found four integration blockers:
+
+1. **Two assertion encodings are present.** The PoC verifier in `transaction_bound_tenant_identity_poc.sql` parses canonicalized JSONB text. The separately documented Rust v1 encoder and PostgreSQL parser/signature-vector tests use the fixed binary `SNARGTID` format and domain-separated Ed25519 signature input. These formats are incompatible. The canonical integration must use the published binary v1 bytes end-to-end; the JSONB verifier remains disposable test code.
+2. **The end-to-end trust path is not tested.** The verifier smoke exercises challenge → signature verification → isolated RLS. The authority bridge test inserts a protected binding as an administrative fixture. Neither proves challenge → binary assertion verification → protected binding → canonical authority decision in one transaction as a least-privilege runtime.
+3. **The bridge is not the canonical authority API.** Its prototype assumptions and lock behavior predate the canonical `snarg_control` DDL and PR #252/#253 lock contract. The canonical DDL has no verifier binding, challenge store, or controlled authorization/provisioning functions. Do not port the bridge SQL directly.
+4. **Broker trust is not implemented.** PR #248 defines the Keycloak OIDC contract but does not yet provide a complete code-exchange/ID-token-validation/session implementation. PR #179 uses disposable test keys, not external production key custody or an authenticated broker.
+
+The PR #179 branch's latest recorded head, `7b5c0de894304ec080651f787ff927fcbdd220eb`, has 8/8 successful workflows. This is evidence for that exact experimental head only; it does not close the integration blockers above.
+
+## 2. Canonical decisions for the integration
+
+- The only authority source is `snarg_control` as defined by the canonical PostgreSQL migration. Do not use or rename the experimental `aegis_authority` schema.
+- Use the binary Tenant Assertion v1 specification and shared positive/negative vectors. Do not use JSONB serialization or reconstruct signed bytes from parsed fields.
+- A trusted verifier-owned binding is scoped to both `pg_backend_pid()` and the top-level `pg_current_xact_id()`. No caller-settable GUC, request header, tenant parameter, session variable, or connection-pool metadata establishes identity.
+- Challenge issuance, broker signing, verification, authority decision, protected operation, and commit/rollback must occur on the same pinned backend and in one explicit top-level transaction. Autocommit split calls are prohibited.
+- The verifier checks the protected trust anchor, exact issuer/audience, signature, time bounds, challenge nonce, backend PID, transaction ID, operation scope, and single-use challenge state before inserting a binding.
+- The authority layer resolves exact `(issuer, subject)` against `snarg_control.principals`, compares immutable principal type with assertion actor type, and checks active tenant, principal, membership, current permission and version under the canonical lock protocol.
+- The broker must derive identity from validated OIDC/workload authentication and authoritative membership. It must not be a generic signing oracle for caller-supplied claims.
+- Keep all runtime table grants absent until the integrated path and adversarial tests pass. pgsodium remains an experimental verifier provider pending managed-provider support and security review.
+
+## 3. Assertion v1 semantic reconciliation
+
+The binary v1 envelope already carries tenant, subject, actor type, issuer, audience, key ID, exact operation scope, issue/expiry times, backend PID, transaction ID, nonce, membership version, and decision ID.
+
+The current canonical authority schema has a tenant-wide `authorization_epoch`, not a separate membership-version column. The prototype bridge compared the assertion's `membership_version` to that tenant epoch, but that comparison was not an approved production contract.
+
+Before implementation, make this semantic explicit in code and tests:
+
+- For v1 compatibility, treat `membership_version` as the observed tenant `authorization_epoch` only if the broker obtains it from the canonical authority transaction and the verifier/authority rechecks it against the current locked epoch.
+- Record this as a compatibility semantic, not as a claim that it is an individual membership row version. A future wire version should use an unambiguous `authorization_epoch` field if that distinction is retained.
+- The signed `decision_id` must be generated by the trusted broker decision path, unique within its defined scope, and persisted with the authorization evidence. It must never be accepted as an authorization credential by itself.
+- Exact `operation_scope` must map to one canonical resource/action pair; prefix, wildcard, or caller-selected scope expansion is forbidden.
+
+If the implementation cannot prove these semantics from the canonical authority state, it must fail closed rather than accept a stale assertion.
+
+## 4. Canonical database boundary to implement
+
+The production migration should add a separately owned verifier namespace (proposed `snarg_identity`) and narrowly scoped functions, subject to bootstrap-role and provider review:
+
+- Protected trust-anchor registry: key ID, issuer, public key, active/validity state and lifecycle metadata. Runtime identities cannot read or mutate it.
+- One-time challenge records: cryptographically random nonce, backend PID, top-level transaction ID, creation/expiry, and atomic consumption state.
+- Verified bindings: backend PID + transaction ID as the unique scope, plus canonical principal/tenant references, actor type, exact operation scope, authority epoch, key ID and decision ID.
+- A fixed-search-path SECURITY DEFINER verifier entry point that accepts only assertion bytes and signature; it does not accept issuer, subject, actor type, tenant, or permission as independent trusted arguments.
+- A binding accessor callable only by dedicated canonical authority functions. Runtime roles cannot select the binding table.
+- A bounded cleanup/retention mechanism for expired challenge and historical binding rows. Cleanup must not affect a live transaction and must not be callable as a privilege escalation path.
+
+The migration must verify bootstrap prerequisites and exact object owners. It must not create privileged LOGIN roles, silently alter owner memberships, or grant application runtime access.
+
+## 5. Implementation sequence and test gates
+
+### Day 1 — protocol and trust-boundary reconciliation
+- Complete the PR #179 source review and record the JSONB/binary mismatch.
+- Reconcile the v1 version field with canonical tenant authorization epochs.
+- Define protected verifier objects, role ownership, and the verifier-to-authority call boundary.
+- Preserve PR #179 as an experimental reference; no mechanical SQL promotion.
+
+### Day 2 — binary verifier foundation
+- Implement the canonical binary v1 decoder in the production migration path, independently checked against the Rust implementation and published vectors.
+- Verify Ed25519 over the exact domain prefix + original payload bytes.
+- Implement protected challenge issuance, expiry and atomic single-use consumption.
+- Keep runtime authority grants absent.
+
+### Day 3 — transaction binding and canonical authority decision
+- Insert the verifier-owned binding only after complete verification.
+- Add an authority decision entry point that consumes the protected binding and enforces actor class, active principal/tenant/membership, exact permission and version checks.
+- Acquire locks in the PR #252/#253 global order before any mutation or decision snapshot.
+- Persist immutable decision/correlation evidence atomically.
+
+### Day 4 — end-to-end adversarial database tests
+- Exercise challenge → sign → verify → binding → authorization → protected operation in one transaction under non-owner runtime roles.
+- Cover wrong tenant, wrong actor class, missing permission, stale epoch, revoked membership/principal, wrong audience, expiry, malformed payload, signature tampering, replay, rollback, cancellation and backend reuse.
+- Run against PostgreSQL 16 and 17. Exercise the supported transaction-pooling profile.
+
+### Day 5 — broker and OIDC integration
+- Implement/complete the real Keycloak Authorization Code + PKCE path and ID-token validation.
+- Resolve immutable issuer/subject and current canonical membership before signing.
+- Keep signing keys outside PostgreSQL and outside application configuration; define the external signer interface and fail-closed behavior.
+- Do not claim production key custody until a real supported KMS/HSM integration and rotation tests exist.
+
+### Day 6 — MVP integration and independent-testing package
+- Connect the protected application route to the verified transaction path.
+- Verify no legacy caller-settable tenant context remains on the MVP's protected paths.
+- Produce clean deployment instructions, test fixtures, threat model, evidence report and explicit known limitations.
+- Release only as an independent-testing candidate; no production authorization.
+
+## 6. Non-negotiable adversarial acceptance
+
+The integrated implementation is not accepted unless tests using distinct non-owner, non-superuser, non-`BYPASSRLS` runtime roles prove:
+
+1. A binding cannot be fabricated by runtime roles or read directly by them.
+2. A challenge is bound to one backend and one top-level transaction, expires, and is consumed exactly once.
+3. Assertion bytes are identical across Rust, broker and PostgreSQL; every required negative vector is rejected.
+4. Actor class matches the canonical principal type.
+5. Tenant, principal, membership, exact operation and current authorization epoch are checked against canonical authority.
+6. Authorization-first and revocation-first races have the ordering specified in PR #252.
+7. Principal revocation serializes against concurrent membership provisioning.
+8. Audit failure rolls back the corresponding authority mutation/decision.
+9. Rollback, cancellation, timeout, reconnect and pool reuse cannot transfer identity to another transaction.
+10. No runtime grant is enabled before the full test matrix passes.
+
+## 7. Explicit exclusions
+
+This plan does not assert that the verifier, broker, KMS/HSM integration, complete RLS conversion, external immutable audit export, or provider certification already exists. It does not approve merging PR #179 or copying its experimental `aegis_authority` artifacts. Production readiness remains a separate release gate after independent testing.
