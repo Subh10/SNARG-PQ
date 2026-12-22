@@ -101,3 +101,51 @@ CI must run the suite as a non-owner login. Running the tests as the migration u
 ## Exit criteria
 
 R2c is complete only when a canonical forward migration, explicit role topology, exact grants, ownership checks, and non-owner adversarial CI tests are implemented and pass. This design document alone does not satisfy those criteria and does not make the current experimental authority schema production-ready.
+
+
+## Implementation reconciliation — canonical schema and migration ownership
+
+The repository's canonical logical authority decision is recorded in
+`docs/security/AUTHORITY_SCHEMA_RECONCILIATION_DECISION.md` and
+`docs/security/SNARG_CONTROL_AUTHORITY_SCHEMA_AND_PRIVILEGE_DESIGN.md`.
+It selects `snarg_control` as the only canonical authority namespace.
+The `aegis_authority` schema and migrations 0015/0018/0019 remain
+experimental artifacts; they are not production schema, not an alternate
+authority source, and must not be promoted or mechanically renamed.
+
+The R2c implementation in this PR therefore has a deliberately limited status:
+
+- Migration 0019 and its smoke tests demonstrate a forward-only ownership and
+  exact-function-grant pattern for the isolated OIDC transaction experiment.
+- Migration 0019 does **not** establish canonical production migration
+  ownership, production deployment roles, or production broker access.
+- The runtime's existing PostgreSQL smoke script is a manually ordered,
+  disposable-database CI harness. The directory README explicitly says it is
+  not a canonical production migration registry. No production migration
+  runner, immutable schema-version ledger, supported upgrade baseline, or
+  deployment migration identity has yet been established in this runtime PR.
+- The test-only `snarg_control` prototype is the starting point for the
+  canonical logical model, but its DDL is not yet approved for production.
+
+Before any tenant repository is implemented, a separate design/review step
+must define the production migration owner and migrator, version-ledger and
+locking semantics, clean-install and upgrade baselines, ownership/grant
+reconciliation against the prototype, and deployment-specific login/secret
+provisioning. It must then produce a reviewed canonical forward migration
+under the approved production migration location. Do not copy migration 0015,
+rename `aegis_authority`, or add tenant repository SQL against that schema.
+
+The first canonical repository should be read-only and operate only through
+the approved `snarg_control` authorization interface. It must resolve the
+exact validated `(issuer, subject)` and immutable actor class, check current
+tenant/principal/membership/role/permission state and authorization versions
+within the protected transaction, persist/correlate the decision and audit
+evidence as designed, and fail closed on revocation or ambiguity. It must not
+accept tenant identity from request headers, query parameters, unverified
+claims, or model output.
+
+**Current decision:** keep R2c's OIDC function ownership work as a passing
+experimental security pattern; do not claim canonical R2c completion. The next
+gate is canonical migration/deployment ownership and production DDL review for
+`snarg_control`, followed by non-owner adversarial tests. No production
+migration, live database, or `main` branch is changed by this design note.
