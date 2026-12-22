@@ -1,11 +1,6 @@
 use std::{net::SocketAddr, str::FromStr};
 
-use axum::{
-    extract::State,
-    http::StatusCode,
-    routing::get,
-    Json, Router,
-};
+use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use serde_json::json;
 
 #[derive(Clone, Debug)]
@@ -18,9 +13,7 @@ impl RuntimeConfig {
         let bind_addr = match std::env::var("SNARG_PQ_BIND_ADDR") {
             Ok(value) => SocketAddr::from_str(&value)
                 .map_err(|_| "SNARG_PQ_BIND_ADDR must be a valid socket address".to_owned())?,
-            Err(std::env::VarError::NotPresent) => {
-                SocketAddr::from(([127, 0, 0, 1], 8080))
-            }
+            Err(std::env::VarError::NotPresent) => SocketAddr::from(([127, 0, 0, 1], 8080)),
             Err(std::env::VarError::NotUnicode(_)) => {
                 return Err("SNARG_PQ_BIND_ADDR must be valid UTF-8".to_owned());
             }
@@ -52,9 +45,7 @@ async fn liveness() -> Json<serde_json::Value> {
     Json(json!({ "status": "live", "service": "snarg-pq-runtime" }))
 }
 
-async fn readiness(
-    State(state): State<Readiness>,
-) -> (StatusCode, Json<serde_json::Value>) {
+async fn readiness(State(state): State<Readiness>) -> (StatusCode, Json<serde_json::Value>) {
     if state.dependencies_initialized {
         (
             StatusCode::OK,
@@ -80,7 +71,12 @@ mod tests {
     #[tokio::test]
     async fn liveness_is_available_without_external_dependencies() {
         let response = app()
-            .oneshot(Request::builder().uri("/health/live").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri("/health/live")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
 
@@ -90,7 +86,12 @@ mod tests {
     #[tokio::test]
     async fn readiness_fails_closed_until_dependencies_are_initialized() {
         let response = app()
-            .oneshot(Request::builder().uri("/health/ready").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri("/health/ready")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
 
