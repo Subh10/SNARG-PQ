@@ -48,10 +48,61 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$AUDIT_HASH_CHAIN_MIGRATION"
 
 OIDC_LOGIN_TX_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0018_oidc_login_transactions.sql"
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$OIDC_LOGIN_TX_MIGRATION"
+OIDC_BROKER_ROLE_MIGRATION="${ROOT_DIR}/experiments/rustls-hybrid-tls13/migrations/postgresql/0019_oidc_broker_role_and_function_ownership.sql"
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$OIDC_BROKER_ROLE_MIGRATION"
+
+# Verify the owner and capability boundaries before exercising the broker API.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-GRANT EXECUTE ON FUNCTION aegis_authority.store_oidc_login_transaction(bytea, bytea, bytea, integer) TO aegis_tenant_test;
-GRANT EXECUTE ON FUNCTION aegis_authority.consume_oidc_login_transaction(bytea, bytea) TO aegis_tenant_test;
+DO $
+DECLARE
+  table_owner name;
+  store_owner name;
+  consume_owner name;
+  store_config text[];
+  consume_config text[];
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_roles
+     WHERE rolname = 'snarg_authority_owner'
+       AND NOT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb
+       AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls
+  ) THEN RAISE EXCEPTION 'authority owner role attributes are unsafe'; END IF;
+
+  SELECT pg_catalog.pg_get_userbyid(c.relowner) INTO table_owner
+    FROM pg_catalog.pg_class c
+   WHERE c.oid = 'aegis_authority.oidc_login_transactions'::regclass;
+  SELECT pg_catalog.pg_get_userbyid(p.proowner), p.proconfig INTO store_owner, store_config
+    FROM pg_catalog.pg_proc p
+   WHERE p.oid = 'aegis_authority.store_oidc_login_transaction(bytea,bytea,bytea,integer)'::regprocedure;
+  SELECT pg_catalog.pg_get_userbyid(p.proowner), p.proconfig INTO consume_owner, consume_config
+    FROM pg_catalog.pg_proc p
+   WHERE p.oid = 'aegis_authority.consume_oidc_login_transaction(bytea,bytea)'::regprocedure;
+
+  IF table_owner <> 'snarg_authority_owner'
+     OR store_owner <> 'snarg_authority_owner'
+     OR consume_owner <> 'snarg_authority_owner' THEN
+    RAISE EXCEPTION 'OIDC objects are not owned by snarg_authority_owner';
+  END IF;
+  IF NOT ('search_path=pg_catalog' = ANY(store_config))
+     OR NOT ('search_path=pg_catalog' = ANY(consume_config)) THEN
+    RAISE EXCEPTION 'OIDC SECURITY DEFINER search_path is not pinned';
+  END IF;
+  IF has_table_privilege('snarg_oidc_broker', 'aegis_authority.oidc_login_transactions', 'SELECT')
+     OR has_table_privilege('snarg_oidc_broker', 'aegis_authority.oidc_login_transactions', 'INSERT')
+     OR has_table_privilege('snarg_oidc_broker', 'aegis_authority.oidc_login_transactions', 'UPDATE')
+     OR has_table_privilege('snarg_api_runtime', 'aegis_authority.oidc_login_transactions', 'SELECT')
+     OR has_function_privilege('snarg_api_runtime', 'aegis_authority.store_oidc_login_transaction(bytea,bytea,bytea,integer)', 'EXECUTE')
+     OR has_function_privilege('snarg_api_runtime', 'aegis_authority.consume_oidc_login_transaction(bytea,bytea)', 'EXECUTE')
+     OR has_function_privilege('snarg_worker_runtime', 'aegis_authority.store_oidc_login_transaction(bytea,bytea,bytea,integer)', 'EXECUTE')
+     OR NOT has_function_privilege('snarg_oidc_broker', 'aegis_authority.store_oidc_login_transaction(bytea,bytea,bytea,integer)', 'EXECUTE')
+     OR NOT has_function_privilege('snarg_oidc_broker', 'aegis_authority.consume_oidc_login_transaction(bytea,bytea)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'OIDC broker capability grants do not match least-privilege contract';
+  END IF;
+END;
+$;
 SQL
+
+# OIDC transaction storage: browser binding, expiry bounds, and single-use callback.
 
 # OIDC transaction storage: browser binding, expiry bounds, and single-use callback.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
