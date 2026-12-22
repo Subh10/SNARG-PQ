@@ -81,3 +81,25 @@ Only after these tests pass may the project add narrow controlled authority func
 - PostgreSQL 16/17 integration evidence for this path: **none**.
 - Runtime grants: **must remain absent**.
 - PR #255: keep draft and unmerged.
+
+
+## 7. Repository feasibility and CI gap (2026-12-23)
+
+A repository-level feasibility pass found:
+
+- The Rust workspace uses edition 2024 / Rust 1.87 and sets workspace `unsafe_code = "forbid"`.
+- The existing `snarg-pq-core` already pins `aws-lc-rs = 1.18.1` behind the `tenant-assertion-v1` feature, so the reference verifier dependency is available to a dedicated Rust component without introducing a second crypto library.
+- The workspace currently has no PostgreSQL extension crate, no pgrx dependency, and no pgrx-specific build/release workflow. Repository search also found no PostgreSQL 17 CI service declaration.
+- The current PostgreSQL contract job in `.github/workflows/ci.yml` provisions PostgreSQL 16 only. Therefore PostgreSQL 17 compatibility is not currently established by the main CI workflow.
+
+These facts mean the proposed extension is a new deployable component, not a small SQL migration change. Before implementation, the spike must explicitly resolve pgrx/toolchain compatibility with the workspace's Rust/MSRV policy and `unsafe_code = "forbid"`, extension packaging/install ownership, and PG16/PG17 build/test coverage. Do not weaken the workspace unsafe-code policy merely to make the prototype compile. If a separate extension crate requires a narrowly scoped lint exception, that exception needs security review and must not spread to the application workspace.
+
+### Immediate spike exit criteria
+
+1. A minimal extension crate builds independently against both PostgreSQL 16 and 17 using the supported Rust toolchain.
+2. The extension's dependency graph reuses the pinned AWS-LC version and has a reproducible lockfile/build artifact.
+3. A SQL function verifies the exact 199-byte Rust vector and rejects a one-byte tamper; no private key material is present in PostgreSQL.
+4. Extension install and upgrade are performed by a controlled deployment identity, while runtime identities cannot create, replace, or unload extension objects.
+5. CI runs the same vector tests on both PostgreSQL major versions.
+
+Until all five pass, the provider remains an unresolved blocker and no canonical SQL verifier should be authored against an assumed function signature.
