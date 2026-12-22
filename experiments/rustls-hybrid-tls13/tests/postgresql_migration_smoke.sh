@@ -161,7 +161,7 @@ fi
 # OIDC transaction storage: browser binding, expiry bounds, and single-use callback.
 psql "$OIDC_BROKER_DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
-SET LOCAL ROLE snarg_oidc_broker;
+SELECT current_user = 'snarg_oidc_broker_ci' AND session_user = 'snarg_oidc_broker_ci';
 SELECT aegis_authority.store_oidc_login_transaction(
   digest('oidc-state-basic', 'sha256'),
   digest('oidc-browser-a', 'sha256'),
