@@ -153,3 +153,29 @@ This milestone is complete only when:
 ## 7. Explicit limitations
 
 This document defines a lock protocol and test contract; it does not implement authorization functions, membership provisioning, OIDC, workload authentication, signing, external audit export, or production key custody. The canonical DDL baseline remains a foundation only. Keep the stacked PRs draft and unmerged until the implementation and security review gates are satisfied.
+
+
+## 8. Canonical DDL conformance audit (2026-12-23)
+
+A source-level review of `services/snarg-pq-migrator/migrations/0001_canonical_authority.sql` against this contract found that the current migration is **not yet concurrency-contract compliant**. This is a blocking implementation prerequisite, not a passing implementation.
+
+### Observed lock-order hazards
+
+1. `bump_tenant_epoch()` is an AFTER-row trigger on tenant, principal, membership, and membership-role changes. It updates `tenant_authority_state` only after PostgreSQL has already locked and changed the source row. For principal changes it discovers affected tenants through an unlocked membership query and updates the state rows through an unordered `WHERE tenant_id IN (...)` operation. This does not establish the required principal → sorted tenant → sorted membership → catalogue → sorted tenant-state acquisition sequence.
+2. `bump_catalogue_version()` is an AFTER-row trigger on roles, permissions, and role-permission rows. It updates `catalogue_state` after the source catalogue row is already locked. That is the reverse of the contract's catalogue-state-before-catalogue-source order unless the caller pre-acquires the complete required lock set.
+3. The migration deliberately exposes no controlled authorization or provisioning functions. Consequently, there is currently no canonical code path that pre-acquires the complete lock set, serializes principal revocation against concurrent membership creation, or guarantees that every mutation follows the contract.
+4. The existing PostgreSQL schema test exercises lifecycle updates as an administrator. Those checks establish trigger effects and constraints, but they do not prove lock ordering under the least-privilege runtime identity or under concurrent PostgreSQL sessions.
+
+### Required implementation approach
+
+- Keep all runtime table privileges absent while this work is incomplete.
+- Add controlled SECURITY DEFINER entry points only after their identity source is the protected, transaction-bound verifier binding. Never accept caller-provided issuer/subject/tenant as proof of the acting identity.
+- Each entry point must acquire every relevant lock in the contract's global order **before** the first authority/catalogue mutation. For principal revocation, lock the principal first, enumerate memberships only after that lock, then lock affected tenants and memberships in deterministic order, followed by catalogue state if required and tenant authority-state rows in deterministic order.
+- Catalogue mutation entry points must lock the singleton `catalogue_state` row before locking or changing catalogue source rows. The existing AFTER triggers may only be retained if the caller has already acquired the trigger-updated version row; otherwise replace them with an explicit, audited version-update mechanism.
+- Membership provisioning must lock the target principal before checking for a live episode or inserting a membership, so principal revocation cannot enumerate an incomplete membership set.
+- Add multi-session tests that prove lock acquisition order and both authorization-first/revocation-first outcomes on PostgreSQL 16 and 17. Include overlapping multi-tenant principal revocations, concurrent membership provisioning, catalogue mutation versus role assignment, rollback, cancellation, and pool-connection reuse.
+- Test the actual SECURITY DEFINER path under non-owner runtime roles. Administrator-only fixture DML is not acceptance evidence.
+
+### Gate status
+
+The schema and trigger definitions are a baseline only. No revocation or authorization function should be added by simply copying the experimental `aegis_authority`/PR #179 implementation. The PR #179 prototype is useful as a test-design reference, but its caller/identity and schema assumptions are not the canonical `snarg_control` implementation. The next implementation PR must first establish the controlled lock-acquisition layer and adversarial tests; runtime grants remain prohibited until those tests pass and the trusted transaction-bound identity integration is real.
