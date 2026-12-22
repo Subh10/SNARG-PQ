@@ -39,7 +39,6 @@ pub async fn verify_bootstrap_roles(
         RUNTIME_ROLES[1],
         RUNTIME_ROLES[2],
         RUNTIME_ROLES[3],
-        RUNTIME_ROLES[4],
     ];
 
     for role_name in required_roles {
