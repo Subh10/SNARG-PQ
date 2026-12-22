@@ -85,7 +85,7 @@ async fn sqlx_lock_wait_obeys_connection_statement_timeout() {
     let mut first_migration_observed = false;
     while tokio::time::Instant::now() < deadline {
         let active: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND state = 'active' AND query ILIKE '%pg_sleep%')"
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND datname = current_database() AND state = 'active' AND query ILIKE '%pg_sleep%')"
         )
         .fetch_one(&mut second)
         .await
