@@ -2,6 +2,12 @@ use std::str::FromStr;
 
 use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 
+const MIGRATOR_ROLE: &str = "snarg_control_migrator";
+const OWNER_ROLE: &str = "snarg_control_owner";
+const LEDGER_OWNER_ROLE: &str = "snarg_migration_ledger_owner";
+const LEDGER_SCHEMA: &str = "snarg_authority_migration_ledger";
+const TEST_PASSWORD: &str = "snarg_authority_test_only";
+
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 async fn admin_connection() -> Option<PgConnection> {
@@ -10,19 +16,21 @@ async fn admin_connection() -> Option<PgConnection> {
     PgConnection::connect_with(&options).await.ok()
 }
 
-async fn reset_fixture(admin: &mut PgConnection, ledger_schema: &str) {
+async fn cleanup(admin: &mut PgConnection) {
     let _ = sqlx::query("DROP SCHEMA IF EXISTS snarg_control CASCADE")
         .execute(&mut *admin)
         .await;
-    let _ = sqlx::query("DROP OWNED BY snarg_control_owner")
+    let _ = sqlx::query(&format!("DROP SCHEMA IF EXISTS {LEDGER_SCHEMA} CASCADE"))
         .execute(&mut *admin)
         .await;
-    let _ = sqlx::query("DROP ROLE IF EXISTS snarg_control_owner")
-        .execute(&mut *admin)
-        .await;
-    let _ = sqlx::query(&format!("DROP SCHEMA IF EXISTS \"{ledger_schema}\" CASCADE"))
-        .execute(&mut *admin)
-        .await;
+    for role in [MIGRATOR_ROLE, OWNER_ROLE, LEDGER_OWNER_ROLE] {
+        let _ = sqlx::query(&format!("DROP OWNED BY {role}"))
+            .execute(&mut *admin)
+            .await;
+        let _ = sqlx::query(&format!("DROP ROLE IF EXISTS {role}"))
+            .execute(&mut *admin)
+            .await;
+    }
 }
 
 #[tokio::test]
@@ -30,8 +38,7 @@ async fn canonical_authority_migration_enforces_ownership_lifecycle_and_audit_co
     let Some(mut admin) = admin_connection().await else {
         return;
     };
-    let ledger_schema = format!("snarg_authority_migration_{}", std::process::id());
-    reset_fixture(&mut admin, &ledger_schema).await;
+    cleanup(&mut admin).await;
 
     sqlx::query(
         "CREATE ROLE snarg_control_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
@@ -39,17 +46,94 @@ async fn canonical_authority_migration_enforces_ownership_lifecycle_and_audit_co
     .execute(&mut admin)
     .await
     .expect("create canonical schema owner");
-    sqlx::query(&format!("CREATE SCHEMA \"{ledger_schema}\""))
-        .execute(&mut admin)
-        .await
-        .expect("create isolated SQLx ledger schema");
-    sqlx::query(&format!("SET search_path TO \"{ledger_schema}\""))
-        .execute(&mut admin)
-        .await
-        .expect("isolate SQLx ledger");
+    sqlx::query(
+        "CREATE ROLE snarg_migration_ledger_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
+    )
+    .execute(&mut admin)
+    .await
+    .expect("create isolated ledger owner");
+    sqlx::query(
+        "CREATE ROLE snarg_control_migrator LOGIN PASSWORD 'snarg_authority_test_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
+    )
+    .execute(&mut admin)
+    .await
+    .expect("create separate non-superuser migration login");
+    sqlx::query(
+        "GRANT snarg_control_owner TO snarg_control_migrator WITH INHERIT FALSE, SET TRUE",
+    )
+    .execute(&mut admin)
+    .await
+    .expect("grant exact SET-only owner membership");
 
-    MIGRATOR.run(&mut admin).await.expect("apply canonical authority migration");
-    MIGRATOR.run(&mut admin).await.expect("idempotent migration rerun");
+    sqlx::query(&format!(
+        "CREATE SCHEMA {LEDGER_SCHEMA} AUTHORIZATION {LEDGER_OWNER_ROLE}"
+    ))
+    .execute(&mut admin)
+    .await
+    .expect("create separately owned SQLx ledger schema");
+    sqlx::query(&format!("SET ROLE {LEDGER_OWNER_ROLE}"))
+        .execute(&mut admin)
+        .await
+        .expect("assume ledger owner");
+    sqlx::query(&format!(
+        "CREATE TABLE {LEDGER_SCHEMA}._sqlx_migrations (
+            version BIGINT PRIMARY KEY,
+            description TEXT NOT NULL,
+            installed_on TIMESTAMPTZ NOT NULL DEFAULT now(),
+            success BOOLEAN NOT NULL,
+            checksum BYTEA NOT NULL,
+            execution_time BIGINT NOT NULL
+        )"
+    ))
+    .execute(&mut admin)
+    .await
+    .expect("create SQLx-compatible ledger as independent owner");
+    sqlx::query("RESET ROLE")
+        .execute(&mut admin)
+        .await
+        .expect("restore administrator role");
+    sqlx::query(&format!(
+        "GRANT USAGE, CREATE ON SCHEMA {LEDGER_SCHEMA} TO {MIGRATOR_ROLE}"
+    ))
+    .execute(&mut admin)
+    .await
+    .expect("grant SQLx ledger schema capability");
+    sqlx::query(&format!(
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON {LEDGER_SCHEMA}._sqlx_migrations TO {MIGRATOR_ROLE}"
+    ))
+    .execute(&mut admin)
+    .await
+    .expect("grant SQLx ledger DML");
+
+    let url = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL").unwrap();
+    let options = PgConnectOptions::from_str(&url)
+        .unwrap()
+        .username(MIGRATOR_ROLE)
+        .password(TEST_PASSWORD);
+    let mut migrator = PgConnection::connect_with(&options)
+        .await
+        .expect("connect as distinct non-superuser migrator");
+    sqlx::query(&format!("SET search_path TO {LEDGER_SCHEMA}, public"))
+        .execute(&mut migrator)
+        .await
+        .expect("select isolated SQLx ledger");
+
+    MIGRATOR
+        .run(&mut migrator)
+        .await
+        .expect("apply canonical authority migration as deployment migrator");
+    MIGRATOR
+        .run(&mut migrator)
+        .await
+        .expect("idempotent migration rerun");
+
+    let ledger_rows: i64 = sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM {LEDGER_SCHEMA}._sqlx_migrations WHERE version = 1 AND success"
+    ))
+    .fetch_one(&mut admin)
+    .await
+    .expect("verify SQLx ledger row");
+    assert_eq!(ledger_rows, 1, "SQLx ledger must be written by migrator");
 
     let schema_owner: String = sqlx::query_scalar(
         "SELECT r.rolname FROM pg_namespace n JOIN pg_roles r ON r.oid = n.nspowner WHERE n.nspname = 'snarg_control'",
@@ -57,15 +141,24 @@ async fn canonical_authority_migration_enforces_ownership_lifecycle_and_audit_co
     .fetch_one(&mut admin)
     .await
     .expect("read authority schema owner");
-    assert_eq!(schema_owner, "snarg_control_owner");
+    assert_eq!(schema_owner, OWNER_ROLE);
 
     let wrong_table_owners: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_roles r ON r.oid = c.relowner WHERE n.nspname = 'snarg_control' AND c.relkind IN ('r', 'p', 'S') AND r.rolname <> 'snarg_control_owner'",
+        "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_roles r ON r.oid = c.relowner WHERE n.nspname = 'snarg_control' AND c.relkind IN ('r', 'p', 'S') AND r.rolname <> $1",
     )
+    .bind(OWNER_ROLE)
     .fetch_one(&mut admin)
     .await
     .expect("inspect authority object ownership");
     assert_eq!(wrong_table_owners, 0, "all authority tables and sequences belong to the owner");
+
+    let ledger_owner: String = sqlx::query_scalar(
+        &format!("SELECT r.rolname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_roles r ON r.oid = c.relowner WHERE n.nspname = '{LEDGER_SCHEMA}' AND c.relname = '_sqlx_migrations'"),
+    )
+    .fetch_one(&mut admin)
+    .await
+    .expect("inspect SQLx ledger owner");
+    assert_eq!(ledger_owner, LEDGER_OWNER_ROLE);
 
     let public_schema_access: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM pg_namespace n, LATERAL aclexplode(COALESCE(n.nspacl, acldefault('n', n.nspowner))) a WHERE n.nspname = 'snarg_control' AND a.grantee = 0 AND a.privilege_type IN ('USAGE', 'CREATE'))",
@@ -74,6 +167,13 @@ async fn canonical_authority_migration_enforces_ownership_lifecycle_and_audit_co
     .await
     .expect("inspect PUBLIC schema ACL");
     assert!(!public_schema_access, "PUBLIC must have no authority schema privileges");
+
+    let direct_ddl = sqlx::query("CREATE TABLE snarg_control.migrator_must_not_own_ddl (id integer)")
+        .execute(&mut migrator)
+        .await;
+    assert!(direct_ddl.is_err(), "migrator LOGIN must not own authority DDL by default");
+    let _ = sqlx::query("ROLLBACK").execute(&mut migrator).await;
+    migrator.close().await.expect("close deployment migrator");
 
     sqlx::query(
         "INSERT INTO snarg_control.tenants (tenant_id, display_name, status) VALUES ('tenant-alpha', 'Tenant Alpha', 'active'), ('tenant-beta', 'Tenant Beta', 'active')",
@@ -200,13 +300,14 @@ async fn canonical_authority_migration_enforces_ownership_lifecycle_and_audit_co
     assert!(audit_mutation.is_err(), "authority audit must reject UPDATE");
 
     let definer_owner_mismatch: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_roles r ON r.oid = p.proowner WHERE n.nspname = 'snarg_control' AND p.prosecdef AND r.rolname <> 'snarg_control_owner'",
+        "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_roles r ON r.oid = p.proowner WHERE n.nspname = 'snarg_control' AND p.prosecdef AND r.rolname <> $1",
     )
+    .bind(OWNER_ROLE)
     .fetch_one(&mut admin)
     .await
     .expect("inspect SECURITY DEFINER function owners");
     assert_eq!(definer_owner_mismatch, 0, "SECURITY DEFINER functions must have the dedicated owner");
 
-    reset_fixture(&mut admin, &ledger_schema).await;
+    cleanup(&mut admin).await;
     admin.close().await.expect("close authority migration test connection");
 }
