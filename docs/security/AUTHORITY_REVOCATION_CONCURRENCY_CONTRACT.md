@@ -32,7 +32,8 @@ Every authorization or authority mutation path that touches more than one class 
 2. **Tenant rows**, ascending `tenant_id` using deterministic bytewise ordering.
 3. **Membership rows**, ascending `membership_id`.
 4. **Global catalogue state**, the singleton `catalogue_state` row, when the operation reads or changes role/permission catalogue state.
-5. **Tenant authority state rows**, ascending `tenant_id`.
+5. **Catalogue source rows**, in deterministic role/permission key order, when a catalogue mutation or role assignment needs to lock them.
+6. **Tenant authority state rows**, ascending `tenant_id`.
 
 Within a class, acquire all required locks in the stated deterministic order. Never acquire an earlier class after acquiring a later class. Do not rely on planner row order: issue explicit ordered lock queries (or lock one key at a time in sorted order) and verify the order in integration tests.
 
@@ -62,7 +63,7 @@ The principal, tenant, and membership locks prevent their corresponding lifecycl
 6. Apply the lifecycle/assignment change. The existing epoch trigger may update the already-locked state row in the same transaction.
 7. Append the required audit event in the same transaction. Audit failure rolls back both the mutation and epoch change.
 
-A role grant/removal must prove that the membership belongs to the locked tenant and must not bypass the canonical membership-role composite foreign key.
+A role grant/removal must, after locking the membership, acquire `catalogue_state` `FOR SHARE`, lock the target role row `FOR SHARE`, and only then lock the tenant-authority state row `FOR UPDATE`. This prevents a grant from racing role deactivation and keeps the lock order consistent with catalogue changes. It must prove that the membership belongs to the locked tenant and must not bypass the canonical membership-role composite foreign key.
 
 ### 3.3 Principal suspension/revocation across tenants
 
@@ -82,7 +83,7 @@ Lock the tenant row `FOR UPDATE`, then its tenant-authority state row `FOR UPDAT
 
 ### 3.5 Role/permission catalogue mutation
 
-Lock the affected catalogue source rows in deterministic key order, then lock `catalogue_state` `FOR UPDATE`, then mutate and audit. Authorization locks `catalogue_state` before evaluating catalogue rows. Catalogue mutation code must not acquire principal, tenant, or membership locks after taking the catalogue-state lock.
+Lock `catalogue_state` `FOR UPDATE` first, then lock the affected catalogue source rows in deterministic key order, then mutate and audit. Authorization locks `catalogue_state` `FOR SHARE` before evaluating catalogue rows. A role-assignment path locks `catalogue_state` `FOR SHARE` before locking its target role row. Catalogue mutation code must not acquire principal, tenant, or membership locks after taking the catalogue-state lock.
 
 ## 4. Trigger and schema implications
 
