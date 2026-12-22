@@ -76,15 +76,15 @@ pub async fn verify_bootstrap_roles(
         }
     }
 
-    let owner_membership: Option<(bool, bool)> = sqlx::query_as(
-        "SELECT m.inherit_option, m.set_option          FROM pg_auth_members m          JOIN pg_roles parent ON parent.oid = m.roleid          JOIN pg_roles member ON member.oid = m.member          WHERE parent.rolname = $1 AND member.rolname = $2",
+    let owner_membership: Option<(bool, bool, bool)> = sqlx::query_as(
+        "SELECT m.inherit_option, m.set_option, m.admin_option          FROM pg_auth_members m          JOIN pg_roles parent ON parent.oid = m.roleid          JOIN pg_roles member ON member.oid = m.member          WHERE parent.rolname = $1 AND member.rolname = $2",
     )
     .bind(OWNER_ROLE)
     .bind(MIGRATOR_ROLE)
     .fetch_optional(&mut *connection)
     .await?;
     match owner_membership {
-        Some((false, true)) => {}
+        Some((false, true, false)) => {}
         _ => return Err(
             "migrator must have non-inheriting SET-only membership in snarg_control_owner".into(),
         ),
@@ -112,6 +112,22 @@ pub async fn verify_bootstrap_roles(
     .await?;
     if ledger_owner_membership {
         return Err("migrator must not be a member of the ledger-owner role".into());
+    }
+
+    let unexpected_migrator_membership: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM pg_auth_members m
+             JOIN pg_roles parent ON parent.oid = m.roleid
+             JOIN pg_roles member ON member.oid = m.member
+             WHERE member.rolname = $1 AND parent.rolname <> $2
+         )",
+    )
+    .bind(MIGRATOR_ROLE)
+    .bind(OWNER_ROLE)
+    .fetch_one(&mut *connection)
+    .await?;
+    if unexpected_migrator_membership {
+        return Err("migrator has an unexpected role membership".into());
     }
 
     Ok(())
