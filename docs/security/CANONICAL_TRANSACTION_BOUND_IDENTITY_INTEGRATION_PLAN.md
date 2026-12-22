@@ -112,3 +112,38 @@ The integrated implementation is not accepted unless tests using distinct non-ow
 ## 7. Explicit exclusions
 
 This plan does not assert that the verifier, broker, KMS/HSM integration, complete RLS conversion, external immutable audit export, or provider certification already exists. It does not approve merging PR #179 or copying its experimental `aegis_authority` artifacts. Production readiness remains a separate release gate after independent testing.
+
+
+## 8. Day 2 implementation boundary (2026-12-23)
+
+A second source pass confirmed the exact Rust v1 wire contract in `crates/snarg-pq-core/src/tenant_assertion_v1.rs` on the experimental identity branch:
+
+- Eight-byte magic `SNARGTID`, followed by one-byte version `1` and one-byte algorithm `1`.
+- Six non-empty UTF-8 strings in fixed order, each prefixed by a two-byte big-endian length: tenant (max 128), subject (256), issuer (128), audience (128), key ID (64), operation scope (128). NUL bytes are rejected.
+- Actor type is one byte and must be 1, 2, or 3.
+- Issued-at and expiry are unsigned 64-bit big-endian values; expiry must be later and no more than 60 seconds after issue.
+- Backend PID is unsigned 32-bit big-endian; transaction ID and membership version are unsigned 64-bit big-endian.
+- The nonce is exactly 32 bytes and the decision ID exactly 16 bytes. Trailing bytes are rejected. Maximum payload is 939 bytes.
+- Detached Ed25519 verification is over the exact byte sequence `SNARG-PQ/TENANT-ASSERTION/v1\0 || payload`; the payload must not be decoded and re-serialized before signature verification.
+- The canonical positive vector is 199 bytes and has a matching public key/signature fixture in the Rust module.
+
+### Provider and trust-boundary decision
+
+The experimental SQL verifier calls `pgsodium.crypto_sign_verify_detached` and uses pgsodium for random challenge generation. The integration plan explicitly leaves pgsodium experimental pending provider approval. Therefore no production migration may depend on that extension or claim production signature verification until the provider is selected, installed/version-pinned, privilege-reviewed, and tested on PostgreSQL 16 and 17.
+
+The Rust module uses AWS-LC for Ed25519 verification, but the source review does not establish a trusted database call boundary or a complete verifier-to-authority transaction. A future implementation must choose and test one explicit model:
+1. an in-transaction trusted verifier component with a database role boundary that ordinary application roles cannot impersonate; or
+2. an approved database-side crypto provider with fixed ownership and narrowly scoped verifier entry points.
+
+A caller-provided boolean, arbitrary SQL parameter, custom GUC, or ordinary application-role call is not proof that signature verification occurred. The binding write must be reachable only through the selected trusted verifier boundary.
+
+### Day 2 gate status
+
+- Wire-format source contract: reconciled against Rust implementation.
+- Exact positive vector and domain separation: identified.
+- Production database crypto provider: **open / blocking**.
+- Protected challenge issue/consume and transaction binding in canonical schema: **not implemented**.
+- End-to-end least-privilege PostgreSQL 16/17 tests: **not implemented**.
+- Runtime authority grants: remain absent.
+
+Do not mark Day 2 complete until the provider/trust boundary is selected and the challenge, verification, and binding path is implemented and adversarially tested. This source-reconciliation update is documentation only and is not CI or implementation evidence.
