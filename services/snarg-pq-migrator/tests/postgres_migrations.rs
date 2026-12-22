@@ -12,10 +12,20 @@ static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./tests/fixtures/migr
 static FAILING_MIGRATOR: sqlx::migrate::Migrator =
     sqlx::migrate!("./tests/fixtures/failing_migrations");
 
-async fn run_migrations(
-    mut connection: PgConnection,
-) -> Result<(), sqlx::migrate::MigrateError> {
+async fn run_migrations(mut connection: PgConnection) -> Result<(), sqlx::migrate::MigrateError> {
     MIGRATOR.run(&mut connection).await
+}
+
+fn spawn_migrations(
+    connection: PgConnection,
+) -> tokio::task::JoinHandle<Result<(), sqlx::migrate::MigrateError>> {
+    tokio::task::spawn_blocking(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("migration test runtime");
+        runtime.block_on(run_migrations(connection))
+    })
 }
 
 async fn connection() -> Option<PgConnection> {
@@ -43,7 +53,9 @@ async fn isolated_connection() -> Option<(PgConnection, String)> {
 }
 
 async fn drop_schema(mut conn: PgConnection, schema: &str) {
-    let _ = sqlx::query("SET search_path TO public").execute(&mut conn).await;
+    let _ = sqlx::query("SET search_path TO public")
+        .execute(&mut conn)
+        .await;
     let _ = sqlx::query(&format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"))
         .execute(&mut conn)
         .await;
@@ -57,13 +69,16 @@ async fn clean_install_and_repeat_run_are_idempotent() {
     };
 
     MIGRATOR.run(&mut conn).await.expect("first migration run");
-    MIGRATOR.run(&mut conn).await.expect("idempotent repeat run");
+    MIGRATOR
+        .run(&mut conn)
+        .await
+        .expect("idempotent repeat run");
 
     let exists: bool =
         sqlx::query_scalar("SELECT to_regclass('migrator_fixture_probe') IS NOT NULL")
-    .fetch_one(&mut conn)
-    .await
-    .expect("probe table lookup");
+            .fetch_one(&mut conn)
+            .await
+            .expect("probe table lookup");
     assert!(exists);
 
     drop_schema(conn, &schema).await;
@@ -71,7 +86,7 @@ async fn clean_install_and_repeat_run_are_idempotent() {
 
 #[tokio::test]
 async fn sqlx_lock_wait_obeys_connection_statement_timeout() {
-    let Some((mut first, schema)) = isolated_connection().await else {
+    let Some((first, schema)) = isolated_connection().await else {
         return;
     };
     let url = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL").unwrap();
@@ -86,7 +101,7 @@ async fn sqlx_lock_wait_obeys_connection_statement_timeout() {
         .await
         .unwrap();
 
-    let first_run = tokio::spawn(run_migrations(first));
+    let first_run = spawn_migrations(first);
 
     // Observe the first migration executing its deliberate delay before testing contention.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -136,9 +151,9 @@ async fn migration_ledger_checksum_mismatch_is_rejected() {
     sqlx::query(
         "UPDATE _sqlx_migrations SET checksum = decode(repeat('00', 48), 'hex') WHERE version = 1",
     )
-        .execute(&mut conn)
-        .await
-        .expect("corrupt checksum fixture");
+    .execute(&mut conn)
+    .await
+    .expect("corrupt checksum fixture");
     assert!(MIGRATOR.run(&mut conn).await.is_err());
 
     drop_schema(conn, &schema).await;
@@ -149,7 +164,10 @@ async fn dirty_and_missing_migration_ledger_entries_are_rejected() {
     let Some((mut dirty_conn, dirty_schema)) = isolated_connection().await else {
         return;
     };
-    MIGRATOR.run(&mut dirty_conn).await.expect("initial migration");
+    MIGRATOR
+        .run(&mut dirty_conn)
+        .await
+        .expect("initial migration");
     sqlx::query("UPDATE _sqlx_migrations SET success = false WHERE version = 1")
         .execute(&mut dirty_conn)
         .await
@@ -160,7 +178,10 @@ async fn dirty_and_missing_migration_ledger_entries_are_rejected() {
     let Some((mut missing_conn, missing_schema)) = isolated_connection().await else {
         return;
     };
-    MIGRATOR.run(&mut missing_conn).await.expect("initial migration");
+    MIGRATOR
+        .run(&mut missing_conn)
+        .await
+        .expect("initial migration");
     sqlx::query(
         "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
          VALUES (99, 'missing source fixture', true, decode(repeat('00', 48), 'hex'), 0)",
@@ -181,9 +202,9 @@ async fn failed_transactional_migration_rolls_back_ddl_and_ledger_row() {
 
     let table_exists: bool =
         sqlx::query_scalar("SELECT to_regclass('migrator_rollback_probe') IS NOT NULL")
-    .fetch_one(&mut conn)
-    .await
-    .expect("inspect rolled-back table");
+            .fetch_one(&mut conn)
+            .await
+            .expect("inspect rolled-back table");
     assert!(
         !table_exists,
         "DDL before the intentional error must roll back"
@@ -191,9 +212,9 @@ async fn failed_transactional_migration_rolls_back_ddl_and_ledger_row() {
 
     let ledger_rows: i64 =
         sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations WHERE version = 1")
-    .fetch_one(&mut conn)
-    .await
-    .expect("inspect migration ledger");
+            .fetch_one(&mut conn)
+            .await
+            .expect("inspect migration ledger");
     assert_eq!(
         ledger_rows, 0,
         "failed migration must not be recorded as applied"
@@ -237,11 +258,14 @@ async fn cancelling_runner_drops_connection_and_releases_session_lock() {
         "runner must hold the lock before cancellation"
     );
 
-    first_run.abort();
-    assert!(first_run
-        .await
-        .expect_err("runner task should be cancelled")
-        .is_cancelled());
+    cancel_tx.send(()).expect("send migration cancellation");
+    assert!(
+        first_run
+            .await
+            .expect("blocking migration task")
+            .is_none(),
+        "cancellation must drop the in-flight migration future"
+    );
 
     // A new session must be able to acquire the same SQLx lock and finish the migration.
     MIGRATOR
