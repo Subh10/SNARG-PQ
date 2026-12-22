@@ -286,3 +286,5 @@ jobs:
         run: cargo test -p snarg-pq-migrator --test postgres_role_ownership sqlx_ledger_and_schema_owners_are_separated -- --exact --nocapture
       - name: Verify bootstrap role preflight and runtime privilege boundary
         run: cargo test -p snarg-pq-migrator --test postgres_bootstrap_preflight -- --nocapture
+      - name: Verify catalog ownership and effective runtime privileges
+        run: cargo test -p snarg-pq-migrator --test postgres_catalog_contract -- --nocapture
