@@ -103,3 +103,27 @@ These facts mean the proposed extension is a new deployable component, not a sma
 5. CI runs the same vector tests on both PostgreSQL major versions.
 
 Until all five pass, the provider remains an unresolved blocker and no canonical SQL verifier should be authored against an assumed function signature.
+
+
+## 8. pgrx toolchain compatibility finding (2026-12-23)
+
+The pgrx feasibility check resolves the immediate MSRV question:
+
+- pgrx 0.19 documents a Rust 1.96 minimum in current packaging guidance; its framework supports PostgreSQL 13–18.
+- pgrx 0.20.0 raises the minimum to Rust 1.99.1 and drops PostgreSQL 13/14, while retaining PostgreSQL 15–18 support. Its migration guide explicitly requires updating the Rust toolchain and matching `cargo-pgrx` to the pgrx release.
+- The root SNARG-PQ workspace remains Rust 1.87 with `unsafe_code = "forbid"`. Adding pgrx 0.20 as a root workspace dependency would violate the declared MSRV. The framework's lack of an MSRV policy is also a maintenance risk if the extension shares the root toolchain.
+
+### Recommended spike layout (not yet implemented)
+
+Use a separately versioned extension workspace under `extensions/snarg-pq-ed25519/`, with its own pinned `rust-toolchain.toml`, Cargo lockfile, and exact matching `cargo-pgrx`/pgrx versions. Keep it outside the root workspace member list and do not change the root MSRV or unsafe-code lint. Pin the extension toolchain to at least Rust 1.99.1 if selecting pgrx 0.20.0; validate that exact toolchain in CI before committing to the provider. Build PostgreSQL 16 and 17 explicitly, even though pgrx supports a wider major-version range.
+
+The extension should expose only a narrow Ed25519 verification function over caller-supplied public-key/message/signature bytes. It must not generate keys or accept private key material. Reuse the exact AWS-LC version and test vectors used by the Rust reference implementation. The extension's install artifacts must be provisioned separately from application deployment, with runtime roles unable to install, replace, or drop the extension.
+
+This resolves the architecture question only at the toolchain/layout level. It does **not** establish that the pgrx/AWS-LC combination builds, links, packages, or passes the PG16/17 vector tests. Those remain mandatory spike evidence. If the isolated toolchain or reproducible packaging cannot be maintained, stop and reassess a non-pgrx provider rather than weakening the root workspace policy.
+
+### Evidence reviewed
+
+- pgrx 0.20.0 migration guide: Rust 1.99.1 minimum, toolchain update, and PostgreSQL 13/14 removal.
+- pgrx 0.20.0 crate documentation: PostgreSQL 15–18 support.
+- pgrx 0.19 packaging guidance: Rust 1.96 minimum.
+
