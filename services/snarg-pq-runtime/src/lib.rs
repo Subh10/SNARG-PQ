@@ -101,7 +101,12 @@ mod tests {
     #[tokio::test]
     async fn readiness_reports_ready_only_after_dependency_initialization() {
         let response = app_with_readiness(true)
-            .oneshot(Request::builder().uri("/health/ready").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri("/health/ready")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
 
