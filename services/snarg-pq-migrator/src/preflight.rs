@@ -20,9 +20,10 @@ const RUNTIME_ROLES: &[&str] = &[
 pub async fn verify_bootstrap_roles(
     connection: &mut PgConnection,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let version_num: i32 = sqlx::query_scalar("SELECT current_setting('server_version_num')::integer")
-        .fetch_one(&mut *connection)
-        .await?;
+    let version_num: i32 =
+        sqlx::query_scalar("SELECT current_setting('server_version_num')::integer")
+            .fetch_one(&mut *connection)
+            .await?;
     if version_num < MIN_POSTGRES_VERSION_NUM {
         return Err(format!(
             "PostgreSQL {} is below the supported minimum 16",
@@ -59,20 +60,19 @@ pub async fn verify_bootstrap_roles(
         let inherit: bool = row.try_get("rolinherit")?;
 
         if is_superuser || can_create_db || can_create_role || can_replicate || bypass_rls {
-            return Err(format!("bootstrap role {role_name} has unsafe elevated attributes").into());
+            return Err(
+                format!("bootstrap role {role_name} has unsafe elevated attributes").into(),
+            );
         }
 
         if role_name == MIGRATOR_ROLE {
             if !can_login || inherit {
-                return Err(
-                    "deployment migrator must be LOGIN and NOINHERIT".into(),
-                );
+                return Err("deployment migrator must be LOGIN and NOINHERIT".into());
             }
         } else if can_login || inherit {
-            return Err(format!(
-                "owner/capability role {role_name} must be NOLOGIN and NOINHERIT"
-            )
-            .into());
+            return Err(
+                format!("owner/capability role {role_name} must be NOLOGIN and NOINHERIT").into(),
+            );
         }
     }
 
@@ -85,12 +85,18 @@ pub async fn verify_bootstrap_roles(
     .await?;
     match owner_membership {
         Some((false, true, false)) => {}
-        _ => return Err(
-            "migrator must have non-inheriting SET-only membership in snarg_control_owner".into(),
-        ),
+        _ => {
+            return Err(
+                "migrator must have non-inheriting SET-only membership in snarg_control_owner"
+                    .into(),
+            );
+        }
     }
 
-    let runtime_roles: Vec<String> = RUNTIME_ROLES.iter().map(|role| (*role).to_owned()).collect();
+    let runtime_roles: Vec<String> = RUNTIME_ROLES
+        .iter()
+        .map(|role| (*role).to_owned())
+        .collect();
     let unsafe_membership: bool = sqlx::query_scalar(
         "SELECT EXISTS (              SELECT 1 FROM pg_auth_members m              JOIN pg_roles parent ON parent.oid = m.roleid              JOIN pg_roles member ON member.oid = m.member              WHERE parent.rolname IN ($1, $2)                AND member.rolname = ANY($3)          )",
     )
