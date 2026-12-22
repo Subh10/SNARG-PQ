@@ -23,6 +23,9 @@ async fn cleanup(admin: &mut PgConnection) {
     let _ = sqlx::query(&format!("DROP SCHEMA IF EXISTS {LEDGER_SCHEMA} CASCADE"))
         .execute(&mut *admin)
         .await;
+    let _ = sqlx::query("REVOKE snarg_control_owner FROM snarg_control_migrator")
+        .execute(&mut *admin)
+        .await;
     for role in [MIGRATOR_ROLE, OWNER_ROLE, LEDGER_OWNER_ROLE] {
         let _ = sqlx::query(&format!("DROP OWNED BY {role}"))
             .execute(&mut *admin)
