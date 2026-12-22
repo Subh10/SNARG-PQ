@@ -1,0 +1,119 @@
+use sqlx::{PgConnection, Row};
+
+const MIN_POSTGRES_VERSION_NUM: i32 = 160_000;
+
+const OWNER_ROLE: &str = "snarg_control_owner";
+const LEDGER_OWNER_ROLE: &str = "snarg_migration_ledger_owner";
+const MIGRATOR_ROLE: &str = "snarg_control_migrator";
+
+const RUNTIME_ROLES: &[&str] = &[
+    "snarg_api_runtime",
+    "snarg_broker_runtime",
+    "snarg_worker_runtime",
+    "snarg_provisioning_runtime",
+    "snarg_audit_export",
+];
+
+/// Validate the bootstrap contract before any production migration is applied.
+///
+/// This deliberately validates provisioned identities; it never creates roles,
+/// changes attributes, grants memberships, or repairs an unsafe database.
+pub async fn verify_bootstrap_roles(
+    connection: &mut PgConnection,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let version_num: i32 = sqlx::query_scalar("SELECT current_setting('server_version_num')::integer")
+        .fetch_one(&mut *connection)
+        .await?;
+    if version_num < MIN_POSTGRES_VERSION_NUM {
+        return Err(format!(
+            "PostgreSQL {} is below the supported minimum 16",
+            version_num
+        )
+        .into());
+    }
+
+    let required_roles = [
+        OWNER_ROLE,
+        LEDGER_OWNER_ROLE,
+        MIGRATOR_ROLE,
+        RUNTIME_ROLES[0],
+        RUNTIME_ROLES[1],
+        RUNTIME_ROLES[2],
+        RUNTIME_ROLES[3],
+        RUNTIME_ROLES[4],
+    ];
+
+    for role_name in required_roles {
+        let row = sqlx::query(
+            "SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,                     rolreplication, rolbypassrls, rolinherit              FROM pg_roles WHERE rolname = $1",
+        )
+        .bind(role_name)
+        .fetch_optional(&mut *connection)
+        .await?
+        .ok_or_else(|| format!("required bootstrap role {role_name} is missing"))?;
+
+        let can_login: bool = row.try_get("rolcanlogin")?;
+        let is_superuser: bool = row.try_get("rolsuper")?;
+        let can_create_db: bool = row.try_get("rolcreatedb")?;
+        let can_create_role: bool = row.try_get("rolcreaterole")?;
+        let can_replicate: bool = row.try_get("rolreplication")?;
+        let bypass_rls: bool = row.try_get("rolbypassrls")?;
+        let inherit: bool = row.try_get("rolinherit")?;
+
+        if is_superuser || can_create_db || can_create_role || can_replicate || bypass_rls {
+            return Err(format!("bootstrap role {role_name} has unsafe elevated attributes").into());
+        }
+
+        if role_name == MIGRATOR_ROLE {
+            if !can_login || inherit {
+                return Err(
+                    "deployment migrator must be LOGIN and NOINHERIT".into(),
+                );
+            }
+        } else if can_login || inherit {
+            return Err(format!(
+                "owner/capability role {role_name} must be NOLOGIN and NOINHERIT"
+            )
+            .into());
+        }
+    }
+
+    let owner_membership: Option<(bool, bool)> = sqlx::query_as(
+        "SELECT m.inherit_option, m.set_option          FROM pg_auth_members m          JOIN pg_roles parent ON parent.oid = m.roleid          JOIN pg_roles member ON member.oid = m.member          WHERE parent.rolname = $1 AND member.rolname = $2",
+    )
+    .bind(OWNER_ROLE)
+    .bind(MIGRATOR_ROLE)
+    .fetch_optional(&mut *connection)
+    .await?;
+    match owner_membership {
+        Some((false, true)) => {}
+        _ => return Err(
+            "migrator must have non-inheriting SET-only membership in snarg_control_owner".into(),
+        ),
+    }
+
+    let unsafe_membership: bool = sqlx::query_scalar(
+        "SELECT EXISTS (              SELECT 1 FROM pg_auth_members m              JOIN pg_roles parent ON parent.oid = m.roleid              JOIN pg_roles member ON member.oid = m.member              WHERE parent.rolname IN ($1, $2)                AND member.rolname = ANY($3)          )",
+    )
+    .bind(OWNER_ROLE)
+    .bind(MIGRATOR_ROLE)
+    .bind(RUNTIME_ROLES)
+    .fetch_one(&mut *connection)
+    .await?;
+    if unsafe_membership {
+        return Err("a runtime role is a member of an owner or migrator role".into());
+    }
+
+    let ledger_owner_membership: bool = sqlx::query_scalar(
+        "SELECT EXISTS (              SELECT 1 FROM pg_auth_members m              JOIN pg_roles parent ON parent.oid = m.roleid              JOIN pg_roles member ON member.oid = m.member              WHERE parent.rolname = $1 AND member.rolname = $2          )",
+    )
+    .bind(LEDGER_OWNER_ROLE)
+    .bind(MIGRATOR_ROLE)
+    .fetch_one(&mut *connection)
+    .await?;
+    if ledger_owner_membership {
+        return Err("migrator must not be a member of the ledger-owner role".into());
+    }
+
+    Ok(())
+}
