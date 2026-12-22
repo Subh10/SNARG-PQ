@@ -1287,6 +1287,31 @@ SQL
 
 echo "Durable connector dispatch outbox and fenced worker lease checks passed."
 
+# The concurrency scenario needs its own approved workflow step: the earlier
+# lease-fencing scenario already created a dispatch intent for its approval step.
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx created
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.create_connector_approval_request(
+ 'tenant-a', 'workflow-a-approval-race-middle', '1.0.0', 'step-approve',
+ 'human:requester-a', 'approval-request-race-key-middle'
+);
+COMMIT;
+SQL
+
+psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx recorded
+BEGIN;
+SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL aegis.tenant_id = 'tenant-a';
+SELECT aegis_authority.record_connector_approval_decision(
+ 'tenant-a', 'workflow-a-approval-race-middle', '1.0.0', 'step-approve',
+ session_user, 'approved', 'Approved for independent outbox race test.',
+ 'approval-decision-race-key-middle'
+);
+COMMIT;
+SQL
+
 # Two independent PostgreSQL sessions contend for one pending outbox row.
 # The first transaction holds the row lock; SKIP LOCKED must prevent the
 # second worker from claiming the same execution concurrently.
@@ -2506,8 +2531,8 @@ BEGIN;
 SET LOCAL ROLE aegis_tenant_test;
 SET LOCAL aegis.tenant_id = 'tenant-a';
 SELECT aegis_authority.enqueue_approved_connector_dispatch(
- 'tenant-a', 'outbox-exec-race', 'workflow-a-approval-a-middle', '1.0.0',
- 'step-approve', 'ticket_draft', session_user, 'approval-decision-key-1-middle',
+ 'tenant-a', 'outbox-exec-race', 'workflow-a-approval-race-middle', '1.0.0',
+ 'step-approve', 'ticket_draft', session_user, 'approval-decision-race-key-middle',
  'outbox-dispatch-race-key', decode(repeat('57', 32), 'hex')
 );
 COMMIT;
