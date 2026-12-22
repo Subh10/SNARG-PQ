@@ -136,6 +136,32 @@ async fn bootstrap_preflight_accepts_least_privilege_roles_and_rejects_unsafe_me
         .await
         .expect("remove unexpected migrator membership");
 
+    sqlx::query(&format!("GRANT {EXTRA_ROLE} TO {}", RUNTIMES[1]))
+        .execute(&mut admin)
+        .await
+        .expect("introduce unexpected role membership into a runtime identity");
+    assert!(
+        verify_bootstrap_roles(&mut admin).await.is_err(),
+        "preflight must reject arbitrary role memberships involving runtime identities"
+    );
+    sqlx::query(&format!("REVOKE {EXTRA_ROLE} FROM {}", RUNTIMES[1]))
+        .execute(&mut admin)
+        .await
+        .expect("remove unexpected runtime membership");
+
+    sqlx::query(&format!("GRANT {EXTRA_ROLE} TO {OWNER}"))
+        .execute(&mut admin)
+        .await
+        .expect("introduce unexpected membership into the authority owner");
+    assert!(
+        verify_bootstrap_roles(&mut admin).await.is_err(),
+        "preflight must reject arbitrary memberships involving the authority owner"
+    );
+    sqlx::query(&format!("REVOKE {EXTRA_ROLE} FROM {OWNER}"))
+        .execute(&mut admin)
+        .await
+        .expect("remove unexpected owner membership");
+
     // Exercise every elevated role attribute checked by the preflight.
     // Restore the safe value after each case so failures are independently attributable.
     for (attribute, unsafe_value, safe_value) in [
