@@ -160,6 +160,10 @@ RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog, snarg_control
 AS $fn$
 BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'tenant records are retained; disable instead of deleting'
+            USING ERRCODE = '55000';
+    END IF;
     IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id THEN
         RAISE EXCEPTION 'tenant identity is immutable' USING ERRCODE = '55000';
     END IF;
@@ -171,7 +175,7 @@ BEGIN
 END
 $fn$;
 CREATE TRIGGER tenant_lifecycle_guard
-    BEFORE UPDATE ON snarg_control.tenants
+    BEFORE UPDATE OR DELETE ON snarg_control.tenants
     FOR EACH ROW EXECUTE FUNCTION snarg_control.guard_tenant_lifecycle();
 
 CREATE FUNCTION snarg_control.guard_principal_lifecycle()
@@ -179,6 +183,10 @@ RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog, snarg_control
 AS $fn$
 BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'principal records are retained; revoke instead of deleting'
+            USING ERRCODE = '55000';
+    END IF;
     IF NEW.issuer IS DISTINCT FROM OLD.issuer
        OR NEW.subject IS DISTINCT FROM OLD.subject
        OR NEW.principal_type IS DISTINCT FROM OLD.principal_type THEN
@@ -193,7 +201,7 @@ BEGIN
 END
 $fn$;
 CREATE TRIGGER principal_lifecycle_guard
-    BEFORE UPDATE ON snarg_control.principals
+    BEFORE UPDATE OR DELETE ON snarg_control.principals
     FOR EACH ROW EXECUTE FUNCTION snarg_control.guard_principal_lifecycle();
 
 CREATE FUNCTION snarg_control.guard_membership_lifecycle()
@@ -201,6 +209,10 @@ RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog, snarg_control
 AS $fn$
 BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'membership episodes are retained; revoke instead of deleting'
+            USING ERRCODE = '55000';
+    END IF;
     IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
        OR NEW.principal_id IS DISTINCT FROM OLD.principal_id THEN
         RAISE EXCEPTION 'membership tenant and principal are immutable'
@@ -213,7 +225,7 @@ BEGIN
 END
 $fn$;
 CREATE TRIGGER membership_lifecycle_guard
-    BEFORE UPDATE ON snarg_control.memberships
+    BEFORE UPDATE OR DELETE ON snarg_control.memberships
     FOR EACH ROW EXECUTE FUNCTION snarg_control.guard_membership_lifecycle();
 
 CREATE FUNCTION snarg_control.guard_membership_role_binding()
