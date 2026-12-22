@@ -53,7 +53,7 @@ psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file "$OIDC_BROKER_ROLE_MIGRATION"
 
 # Verify the owner and capability boundaries before exercising the broker API.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-DO $
+DO $verify$
 DECLARE
   table_owner name;
   store_owner name;
@@ -99,15 +99,33 @@ BEGIN
     RAISE EXCEPTION 'OIDC broker capability grants do not match least-privilege contract';
   END IF;
 END;
-$;
+$verify$;
 SQL
 
-# OIDC transaction storage: browser binding, expiry bounds, and single-use callback.
+# Broker can execute the narrow functions but cannot access the underlying table.
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+SET ROLE snarg_oidc_broker;
+SELECT * FROM aegis_authority.oidc_login_transactions;
+SQL
+then
+  echo "ERROR: OIDC broker unexpectedly read the transaction table directly" >&2
+  exit 1
+fi
+if psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
+SET ROLE snarg_api_runtime;
+SELECT aegis_authority.consume_oidc_login_transaction(
+  decode(repeat('00', 32), 'hex'), decode(repeat('00', 32), 'hex')
+);
+SQL
+then
+  echo "ERROR: API runtime unexpectedly executed an OIDC broker function" >&2
+  exit 1
+fi
 
 # OIDC transaction storage: browser binding, expiry bounds, and single-use callback.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
-SET LOCAL ROLE aegis_tenant_test;
+SET LOCAL ROLE snarg_oidc_broker;
 SELECT aegis_authority.store_oidc_login_transaction(
   digest('oidc-state-basic', 'sha256'),
   digest('oidc-browser-a', 'sha256'),
@@ -118,7 +136,7 @@ SQL
 
 # A different browser binding cannot consume the transaction.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx 0
-SET ROLE aegis_tenant_test;
+SET ROLE snarg_oidc_broker;
 SELECT count(*) FROM aegis_authority.consume_oidc_login_transaction(
   digest('oidc-state-basic', 'sha256'), digest('oidc-browser-b', 'sha256')
 );
@@ -126,7 +144,7 @@ SQL
 
 # Correct browser consumes once; replay returns no payload.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' | grep -qx aabbccdd
-SET ROLE aegis_tenant_test;
+SET ROLE snarg_oidc_broker;
 SELECT encode(encrypted_payload, 'hex')
   FROM aegis_authority.consume_oidc_login_transaction(
     digest('oidc-state-basic', 'sha256'), digest('oidc-browser-a', 'sha256')
@@ -141,7 +159,7 @@ SQL
 
 # Concurrent callbacks: exactly one session receives the encrypted payload.
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 <<'SQL'
-SET ROLE aegis_tenant_test;
+SET ROLE snarg_oidc_broker;
 SELECT aegis_authority.store_oidc_login_transaction(
   digest('oidc-state-race', 'sha256'),
   digest('oidc-browser-race', 'sha256'),
@@ -152,7 +170,7 @@ oidc_first="$(mktemp)"
 oidc_second="$(mktemp)"
 trap 'rm -f "$oidc_first" "$oidc_second"' EXIT
 psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --tuples-only --no-align <<'SQL' >"$oidc_first" &
-SET ROLE aegis_tenant_test;
+SET ROLE snarg_oidc_broker;
 SELECT CASE WHEN count(*) = 1 THEN 'consumed' ELSE 'rejected' END
   FROM aegis_authority.consume_oidc_login_transaction(
     digest('oidc-state-race', 'sha256'), digest('oidc-browser-race', 'sha256')
