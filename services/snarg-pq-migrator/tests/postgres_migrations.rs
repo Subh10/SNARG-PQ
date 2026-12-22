@@ -1,0 +1,113 @@
+use std::{str::FromStr, sync::atomic::{AtomicU64, Ordering}, time::Duration};
+
+use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
+use tokio::time::{sleep, timeout};
+
+static NEXT_SCHEMA: AtomicU64 = AtomicU64::new(1);
+static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./tests/fixtures/migrations");
+
+async fn connection() -> Option<PgConnection> {
+    let url = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL").ok()?;
+    let options = PgConnectOptions::from_str(&url).ok()?;
+    PgConnection::connect_with(&options).await.ok()
+}
+
+async fn isolated_connection() -> Option<(PgConnection, String)> {
+    let mut conn = connection().await?;
+    let schema = format!(
+        "snarg_migrator_test_{}_{}",
+        std::process::id(),
+        NEXT_SCHEMA.fetch_add(1, Ordering::Relaxed)
+    );
+    sqlx::query(&format!("CREATE SCHEMA \"{schema}\""))
+        .execute(&mut conn)
+        .await
+        .ok()?;
+    sqlx::query(&format!("SET search_path TO \"{schema}\""))
+        .execute(&mut conn)
+        .await
+        .ok()?;
+    Some((conn, schema))
+}
+
+async fn drop_schema(mut conn: PgConnection, schema: &str) {
+    let _ = sqlx::query("SET search_path TO public").execute(&mut conn).await;
+    let _ = sqlx::query(&format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"))
+        .execute(&mut conn)
+        .await;
+    let _ = conn.close().await;
+}
+
+#[tokio::test]
+async fn clean_install_and_repeat_run_are_idempotent() {
+    let Some((mut conn, schema)) = isolated_connection().await else {
+        return;
+    };
+
+    MIGRATOR.run(&mut conn).await.expect("first migration run");
+    MIGRATOR.run(&mut conn).await.expect("idempotent repeat run");
+
+    let exists: bool = sqlx::query_scalar(
+        "SELECT to_regclass('migrator_fixture_probe') IS NOT NULL"
+    )
+    .fetch_one(&mut conn)
+    .await
+    .expect("probe table lookup");
+    assert!(exists);
+
+    drop_schema(conn, &schema).await;
+}
+
+#[tokio::test]
+async fn sqlx_lock_wait_obeys_connection_statement_timeout() {
+    let Some((mut first, schema)) = isolated_connection().await else {
+        return;
+    };
+    let url = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL").unwrap();
+    let options = PgConnectOptions::from_str(&url).unwrap();
+    let mut second = PgConnection::connect_with(&options).await.unwrap();
+    sqlx::query(&format!("SET search_path TO \"{schema}\""))
+        .execute(&mut second)
+        .await
+        .unwrap();
+    sqlx::query("SELECT set_config('statement_timeout', '150ms', false)")
+        .execute(&mut second)
+        .await
+        .unwrap();
+
+    let first_run = tokio::spawn(async move {
+        let result = MIGRATOR.run(&mut first).await;
+        (first, result)
+    });
+
+    // The fixture migration holds SQLx's session advisory lock while sleeping.
+    sleep(Duration::from_millis(200)).await;
+    let second_result = timeout(
+        Duration::from_secs(2),
+        MIGRATOR.run(&mut second),
+    )
+    .await;
+    assert!(second_result.is_ok(), "statement timeout should bound lock wait");
+    assert!(second_result.unwrap().is_err(), "second runner must time out waiting for the lock");
+
+    let (first, first_result) = first_run.await.expect("first runner task");
+    first_result.expect("first migration should finish");
+    drop_schema(first, &schema).await;
+    let _ = second.close().await;
+}
+
+#[tokio::test]
+async fn migration_ledger_checksum_mismatch_is_rejected() {
+    let Some((mut conn, schema)) = isolated_connection().await else {
+        return;
+    };
+    MIGRATOR.run(&mut conn).await.expect("initial migration");
+
+    sqlx::query("UPDATE _sqlx_migrations SET checksum = decode(repeat('00', 48), 'hex') WHERE version = 1")
+        .execute(&mut conn)
+        .await
+        .expect("corrupt checksum fixture");
+    assert!(MIGRATOR.run(&mut conn).await.is_err());
+
+    drop_schema(conn, &schema).await;
+}
