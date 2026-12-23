@@ -1,6 +1,6 @@
 # PostgreSQL Ed25519 Extension Installation and Ownership Security Gate
 
-**Status: design and source audit only. This document does not certify the extension or change runtime privileges.**
+**Status: partial implementation and source audit. This document does not certify the extension or approve production use.**
 
 ## Scope
 
@@ -21,8 +21,10 @@ It does not establish identity, create a protected transaction binding, or make 
 - The control file also sets `relocatable = true`. Installation schema selection and function qualification must therefore be explicit in deployment instructions and tests.
 - The SQL-callable verifier is declared `STRICT`, `IMMUTABLE`, and `PARALLEL SAFE`; it accepts payload, public key, and signature bytes only.
 - The verifier source delegates parsing and signature verification to the shared `snarg-pq-core` implementation. It does not accept private-key material.
-- The pgrx integration tests prove a positive vector, payload tamper rejection, invalid key/signature length rejection, and least-privilege runtime execution with protected DDL denial. They do **not** yet prove fresh-database installation ownership or upgrade ownership.
-- The PostgreSQL 16/17 pgrx workflow now runs the least-privilege runtime test. It still has no fresh-database install/upgrade harness or SBOM publication step.
+- The pgrx integration tests prove a positive vector, payload tamper rejection, invalid key/signature length rejection, and least-privilege runtime execution with protected DDL denial.
+- `tests/test-extension-installation.sh` adds a separate fresh-database path: it installs as a designated superuser bootstrap role, asserts extension/function ownership and schema against a literal manifest, grants only schema `USAGE` and function `EXECUTE`, and verifies that the runtime role can execute the known vector but cannot install the superuser-only extension in a separate database or issue an extension update.
+- The installation harness is wired into the PostgreSQL 16/17 workflow after the pgrx verifier tests. It has not yet been verified by a completed workflow run on this commit.
+- A successful bootstrap upgrade from an older installed extension version is **not** yet tested; the repository has no versioned upgrade path at this point. SBOM publication is also still absent.
 
 ## Required ownership model
 
@@ -49,7 +51,7 @@ Run these tests against a fresh database for each PostgreSQL version, using dist
 | Runtime runs `ALTER EXTENSION` / `DROP EXTENSION` | Denied |
 | Runtime creates objects in extension schema | Denied |
 | Runtime changes extension owner or schema | Denied |
-| Bootstrap performs approved extension upgrade | Succeeds |
+| Bootstrap performs approved extension upgrade | Succeeds (pending a real versioned upgrade path) |
 | Runtime attempts extension upgrade | Denied |
 | Reconnect as runtime after denied DDL | Works; no partial catalog changes |
 
@@ -72,9 +74,12 @@ The negative tests must assert the PostgreSQL SQLSTATE and verify that the exten
 | Superuser-only extension install flag present | Source-confirmed |
 | Binary verifier vector and malformed-input tests | CI passed on PR #256 head at review time |
 | PG16 and PG17 verifier integration | CI passed on PR #256 head at review time |
-| Extension/function ownership catalog assertions | Partially implemented: test snapshots owner, schema, function owner and ACL before/after runtime DDL attempts; explicit approved-owner manifest assertion remains |
-| Runtime negative DDL tests | Implemented in pgrx test; exact-head PG16/17 CI passed |
-| Fresh-database install and upgrade tests | Not implemented |
+| Extension/function ownership catalog assertions | Harness asserts extension owner, function owner, and schema against the designated bootstrap-owner manifest; ACL before/after assertions remain covered by the pgrx privilege test |
+| Runtime negative DDL tests | Implemented in pgrx test; exact-head PG16/17 CI passed for prior code head |
+| Fresh-install harness workflow result | Pending for the new workflow commit |
+| Fresh-database installation and owner-manifest test | Implemented in `tests/test-extension-installation.sh`; PG16/17 workflow execution pending |
+| Bootstrap upgrade from a previous extension version | Pending: no versioned upgrade SQL path or positive upgrade test yet |
+| Runtime extension-install/update denial | Implemented in the new harness; PG16/17 workflow execution pending |
 | Least-privilege runtime execution test | Implemented in pgrx test; exact-head PG16/17 CI passed |
 | SBOM generation and artifact retention | Not implemented |
 | Reproducible package/build comparison | Not implemented |
