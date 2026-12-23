@@ -54,7 +54,7 @@ the extension's schema/functions.
 2. Confirm the extension and shared core resolve to the exact pinned
    aws-lc-rs = 1.18.1 dependency; keep the generated Cargo.lock committed.
    The PR workflow generates a CycloneDX 1.6 SBOM using pinned
-   cargo-cyclonedx 0.5.10 and retains it with the lockfile as a 90-day artifact.
+   cargo-cyclonedx 0.5.10 with verbose generator diagnostics and retains it with the lockfile as a 90-day artifact.
 3. Verify the 199-byte positive vector and one-byte tamper rejection through
    SQL on both PostgreSQL versions.
 4. Run `tests/test-extension-installation.sh pg16 pg16` or
