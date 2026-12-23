@@ -52,8 +52,8 @@ the extension's schema/functions.
 
 1. Build and execute the pgrx integration tests against PostgreSQL 16 and 17.
 2. Confirm the extension and shared core resolve to the exact pinned
-   aws-lc-rs = 1.18.1 dependency; capture a reproducible Cargo lockfile and
-   SBOM.
+   aws-lc-rs = 1.18.1 dependency; commit the generated Cargo.lock and capture
+   an SBOM before treating the provider as reproducible.
 3. Verify the 199-byte positive vector and one-byte tamper rejection through
    SQL on both PostgreSQL versions.
 4. Prove install/upgrade ownership and runtime inability to replace or unload
@@ -63,4 +63,10 @@ the extension's schema/functions.
 
 Until those gates pass, this spike is not a selected production provider.
 
-The dedicated pull-request workflow is `.github/workflows/tenant-assertion-pgrx.yml`; it builds and runs the SQL tests independently on PostgreSQL 16 and 17. Its generated dependency lock is currently an interim CI artifact and must be committed after the first successful resolution before the provider can be considered reproducible.
+The dedicated pull-request workflow is
+`.github/workflows/tenant-assertion-pgrx.yml`; it builds and runs the SQL tests
+independently on PostgreSQL 16 and 17. On a same-repository pull request, the
+successful PostgreSQL 16 job commits the generated Cargo.lock to the PR branch.
+The PostgreSQL 17 job independently verifies the same resolved dependency
+graph. Review the resulting lockfile commit and confirm both jobs pass on the
+updated head before considering this gate closed.
