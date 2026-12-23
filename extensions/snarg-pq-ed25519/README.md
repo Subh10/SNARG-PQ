@@ -67,8 +67,10 @@ The dedicated pull-request workflow is
 `.github/workflows/tenant-assertion-pgrx.yml`; it builds and runs the SQL tests
 independently on PostgreSQL 16 and 17. Pull-request jobs check out the exact PR
 head commit (rather than GitHub's synthetic merge ref). The successful
-PostgreSQL 16 job commits the generated Cargo.lock after fetching and rebasing
-onto the latest PR branch tip, avoiding stale-checkout non-fast-forward pushes.
+PostgreSQL 16 job publishes the generated Cargo.lock through a separate, dependent
+job. Build and test jobs receive only read access; the isolated publication job
+alone receives `contents: write`, and it does not execute repository build scripts.
+The publication job fetches and rebases onto the latest PR branch tip before pushing.
 The PostgreSQL 17 job independently verifies the same resolved dependency
 graph. Review the resulting lockfile commit and confirm both jobs pass on the
 updated head before considering this gate closed.
