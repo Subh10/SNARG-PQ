@@ -36,6 +36,8 @@ jobs:
             feature: pg17
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Install extension build prerequisites
         run: |
           sudo apt-get update
