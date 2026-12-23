@@ -20,7 +20,8 @@ permissions:
 
 concurrency:
   group: tenant-assertion-pgrx-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  # Do not cancel security-gate evidence when documentation or lockfile commits land.
+  cancel-in-progress: false
 
 jobs:
   pgrx-verifier:
