@@ -75,6 +75,99 @@ mod tests {
             payload, vector().1, short_signature
         ));
     }
+
+    // pgrx creates and installs the extension as the test database's bootstrap
+    // superuser. This test then proves that a separate non-owner runtime role
+    // can execute the verifier but cannot mutate its function, schema, or
+    // extension. The same test runs in the existing PG16/PG17 matrix.
+    #[pg_test]
+    fn least_privilege_runtime_can_verify_but_cannot_mutate_extension() {
+        const RUNTIME: &str = "snarg_pq_runtime_gate_test";
+
+        Spi::run(&format!("DROP ROLE IF EXISTS {RUNTIME}")).unwrap();
+        Spi::run(&format!("CREATE ROLE {RUNTIME} NOLOGIN")).unwrap();
+        Spi::run("CREATE SCHEMA IF NOT EXISTS snarg_runtime_target").unwrap();
+        Spi::run(&format!(
+            "REVOKE ALL ON FUNCTION public.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea) FROM PUBLIC;
+             GRANT USAGE ON SCHEMA public TO {RUNTIME};
+             GRANT EXECUTE ON FUNCTION public.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea) TO {RUNTIME}"
+        )).unwrap();
+
+        let before = Spi::get_one::<String>(
+            "SELECT e.extowner::regrole::text || '|' || n.nspname || '|' ||
+                    p.proowner::regrole::text || '|' || COALESCE(p.proacl::text, '')
+             FROM pg_extension e
+             JOIN pg_namespace n ON n.oid = e.extnamespace
+             JOIN pg_proc p ON p.pronamespace = n.oid
+             WHERE e.extname = 'snarg_pq_ed25519'
+               AND p.proname = 'snarg_pq_verify_tenant_assertion_v1'"
+        ).unwrap().expect("extension and verifier must be installed");
+
+        Spi::run(&format!("SET LOCAL ROLE {RUNTIME}")).unwrap();
+
+        let verified = Spi::get_one::<bool>(&format!(
+            "SELECT public.snarg_pq_verify_tenant_assertion_v1(
+                decode('{PAYLOAD_HEX}', 'hex'),
+                decode('{PUBLIC_KEY_HEX}', 'hex'),
+                decode('{SIGNATURE_HEX}', 'hex'))"
+        )).unwrap().expect("runtime verifier result");
+        assert!(verified, "least-privilege runtime must execute the granted verifier");
+
+        // Every block fails the test if the DDL unexpectedly succeeds. The
+        // expected PostgreSQL insufficient_privilege condition is SQLSTATE 42501.
+        Spi::run(
+            "DO $gate$
+             BEGIN
+               BEGIN
+                 EXECUTE 'CREATE OR REPLACE FUNCTION public.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea) RETURNS boolean LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS ''SELECT false''';
+                 RAISE EXCEPTION 'runtime unexpectedly replaced verifier';
+               EXCEPTION WHEN insufficient_privilege THEN NULL;
+               END;
+               BEGIN
+                 EXECUTE 'ALTER FUNCTION public.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea) IMMUTABLE';
+                 RAISE EXCEPTION 'runtime unexpectedly altered verifier';
+               EXCEPTION WHEN insufficient_privilege THEN NULL;
+               END;
+               BEGIN
+                 EXECUTE 'DROP FUNCTION public.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea)';
+                 RAISE EXCEPTION 'runtime unexpectedly dropped verifier';
+               EXCEPTION WHEN insufficient_privilege THEN NULL;
+               END;
+               BEGIN
+                 EXECUTE 'CREATE TABLE public.snarg_runtime_unauthorized (id integer)';
+                 RAISE EXCEPTION 'runtime unexpectedly created an object in public schema';
+               EXCEPTION WHEN insufficient_privilege THEN NULL;
+               END;
+               BEGIN
+                 EXECUTE 'ALTER EXTENSION snarg_pq_ed25519 SET SCHEMA snarg_runtime_target';
+                 RAISE EXCEPTION 'runtime unexpectedly relocated extension';
+               EXCEPTION WHEN insufficient_privilege THEN NULL;
+               END;
+               BEGIN
+                 EXECUTE 'DROP EXTENSION snarg_pq_ed25519';
+                 RAISE EXCEPTION 'runtime unexpectedly dropped extension';
+               EXCEPTION WHEN insufficient_privilege THEN NULL;
+               END;
+             END
+             $gate$"
+        ).unwrap();
+
+        Spi::run("RESET ROLE").unwrap();
+
+        let after = Spi::get_one::<String>(
+            "SELECT e.extowner::regrole::text || '|' || n.nspname || '|' ||
+                    p.proowner::regrole::text || '|' || COALESCE(p.proacl::text, '')
+             FROM pg_extension e
+             JOIN pg_namespace n ON n.oid = e.extnamespace
+             JOIN pg_proc p ON p.pronamespace = n.oid
+             WHERE e.extname = 'snarg_pq_ed25519'
+               AND p.proname = 'snarg_pq_verify_tenant_assertion_v1'"
+        ).unwrap().expect("extension and verifier must remain installed");
+        assert_eq!(before, after, "denied DDL must not change owner, schema, or function ACL");
+
+        Spi::run(&format!("DROP ROLE {RUNTIME}")).unwrap();
+        Spi::run("DROP SCHEMA IF EXISTS snarg_runtime_target").unwrap();
+    }
 }
 
 #[cfg(test)]
