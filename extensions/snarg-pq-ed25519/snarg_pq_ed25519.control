@@ -2,3 +2,4 @@ comment = 'SNARG-PQ Tenant Assertion v1 Ed25519 verifier (experimental)'
 default_version = '0.1.0'
 module_pathname = '$libdir/snarg_pq_ed25519'
 relocatable = true
+superuser = true
