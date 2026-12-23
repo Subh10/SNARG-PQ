@@ -86,6 +86,52 @@ jobs:
           bash extensions/snarg-pq-ed25519/tests/test-extension-installation.sh \
             ${{ matrix.pg-version }} ${{ matrix.feature }}
 
+
+  generate-sbom:
+    name: Generate and retain CycloneDX SBOM
+    needs: pgrx-verifier
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install isolated Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+      - name: Install pinned CycloneDX Cargo generator
+        run: cargo install cargo-cyclonedx --version 0.5.10 --locked
+      - name: Generate CycloneDX 1.6 SBOM from the locked dependency graph
+        working-directory: extensions/snarg-pq-ed25519
+        env:
+          SOURCE_DATE_EPOCH: ${{ github.event.pull_request.head.repo == github.repository && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          cargo metadata --locked --format-version 1 >/dev/null
+          cargo cyclonedx --all --format json --spec-version 1.6 \
+            --override-filename snarg-pq-ed25519-sbom
+          test -s snarg-pq-ed25519-sbom.cdx.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          bom = json.loads(Path("snarg-pq-ed25519-sbom.cdx.json").read_text())
+          assert bom.get("bomFormat") == "CycloneDX", "unexpected SBOM format"
+          assert bom.get("specVersion") == "1.6", "unexpected CycloneDX version"
+          assert bom.get("components"), "SBOM contains no dependency components"
+          print(f"Validated CycloneDX {bom['specVersion']} SBOM with {len(bom['components'])} components")
+          PY
+      - name: Retain SBOM and generation metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: snarg-pq-ed25519-cyclonedx-sbom
+          path: |
+            extensions/snarg-pq-ed25519/snarg-pq-ed25519-sbom.cdx.json
+            extensions/snarg-pq-ed25519/Cargo.lock
+          if-no-files-found: error
+          retention-days: 90
+
   publish-verified-lockfile:
     name: Publish verified dependency lockfile
     if: >-
