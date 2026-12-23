@@ -17,7 +17,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: tenant-assertion-pgrx-${{ github.workflow }}-${{ github.ref }}
+  group: tenant-assertion-pgrx-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
