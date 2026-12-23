@@ -55,7 +55,13 @@ jobs:
       - name: Generate and inspect reproducible dependency lock
         working-directory: extensions/snarg-pq-ed25519
         run: |
-          cargo generate-lockfile
+          if [ -f Cargo.lock ]; then
+            echo "Using committed dependency lockfile"
+            cargo metadata --locked --format-version 1 --no-deps >/dev/null
+          else
+            echo "No committed lockfile yet; generate an interim lock for first resolution"
+            cargo generate-lockfile
+          fi
           cargo tree --locked -i aws-lc-rs
           cargo tree --locked -i pgrx
       - name: Preserve generated dependency lock for review
