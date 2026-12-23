@@ -15,7 +15,12 @@ cargo pgrx run --manifest-path "$manifest" --install-only \
 cargo pgrx start "$pg_version"
 
 admin_user="$(id -un)"
-psql_base=(psql -X -h 127.0.0.1 -p "$port" -U "$admin_user" -v ON_ERROR_STOP=1)
+psql_bin="$(find "${PGRX_HOME:-$HOME/.pgrx}" -path "*/pgrx-install/bin/psql" -type f -print -quit)"
+if [[ -z "$psql_bin" ]]; then
+  echo "could not locate the pgrx-managed psql binary" >&2
+  exit 1
+fi
+psql_base=("$psql_bin" -X -h 127.0.0.1 -p "$port" -U "$admin_user" -v ON_ERROR_STOP=1)
 "${psql_base[@]}" -d postgres <<'SQL'
 DO $roles$
 BEGIN
