@@ -65,8 +65,9 @@ Until those gates pass, this spike is not a selected production provider.
 
 The dedicated pull-request workflow is
 `.github/workflows/tenant-assertion-pgrx.yml`; it builds and runs the SQL tests
-independently on PostgreSQL 16 and 17. On a same-repository pull request, the
-successful PostgreSQL 16 job commits the generated Cargo.lock to the PR branch.
-The PostgreSQL 17 job independently verifies the same resolved dependency
-graph. Review the resulting lockfile commit and confirm both jobs pass on the
-updated head before considering this gate closed.
+independently on PostgreSQL 16 and 17. Pull-request jobs check out the exact PR
+head commit (rather than GitHub's synthetic merge ref), so the successful
+PostgreSQL 16 job can commit the generated Cargo.lock as a fast-forward update
+to the PR branch. The PostgreSQL 17 job independently verifies the same
+resolved dependency graph. Review the resulting lockfile commit and confirm
+both jobs pass on the updated head before considering this gate closed.
