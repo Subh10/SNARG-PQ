@@ -81,6 +81,10 @@ jobs:
           cargo pgrx test --manifest-path extensions/snarg-pq-ed25519/Cargo.toml \
             ${{ matrix.pg-version }} --no-default-features --features ${{ matrix.feature }} \
             --cargo=--locked
+      - name: Verify fresh-database installation ownership and runtime restrictions
+        run: |
+          bash extensions/snarg-pq-ed25519/tests/test-extension-installation.sh \
+            ${{ matrix.pg-version }} ${{ matrix.feature }}
 
   publish-verified-lockfile:
     name: Publish verified dependency lockfile
