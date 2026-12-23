@@ -23,8 +23,8 @@ It does not establish identity, create a protected transaction binding, or make 
 - The verifier source delegates parsing and signature verification to the shared `snarg-pq-core` implementation. It does not accept private-key material.
 - The pgrx integration tests prove a positive vector, payload tamper rejection, invalid key/signature length rejection, and least-privilege runtime execution with protected DDL denial.
 - `tests/test-extension-installation.sh` adds a separate fresh-database path: it installs as a designated superuser bootstrap role, asserts extension/function ownership and schema against a literal manifest, grants only schema `USAGE` and function `EXECUTE`, and verifies that the runtime role can execute the known vector but cannot install the superuser-only extension in a separate database or issue an extension update.
-- The installation harness is wired into the PostgreSQL 16/17 workflow after the pgrx verifier tests. It has not yet been verified by a completed workflow run on this commit.
-- A successful bootstrap upgrade from an older installed extension version is **not** yet tested; the repository has no versioned upgrade path at this point. SBOM publication is also still absent.
+- The installation harness is wired into the PostgreSQL 16/17 workflow after the pgrx verifier tests. On PR head `3e314ce7e48dc97708a8b0e886a3c7f7f9506035`, both PostgreSQL 16 and 17 verifier and fresh-install ownership/runtime-restriction jobs completed successfully (workflow run 51442987847).
+- A successful bootstrap upgrade from an older installed extension version is **not** yet tested; the repository has no versioned upgrade path at this point. A CycloneDX 1.6 SBOM job using pinned `cargo-cyclonedx` 0.5.10 has now been added; artifact generation and retention remain pending successful execution on the updated PR head.
 
 ## Required ownership model
 
@@ -76,12 +76,12 @@ The negative tests must assert the PostgreSQL SQLSTATE and verify that the exten
 | PG16 and PG17 verifier integration | CI passed on PR #256 head at review time |
 | Extension/function ownership catalog assertions | Harness asserts extension owner, function owner, and schema against the designated bootstrap-owner manifest; ACL before/after assertions remain covered by the pgrx privilege test |
 | Runtime negative DDL tests | Implemented in pgrx test; exact-head PG16/17 CI passed for prior code head |
-| Fresh-install harness workflow result | Pending for the new workflow commit |
-| Fresh-database installation and owner-manifest test | Implemented in `tests/test-extension-installation.sh`; PG16/17 workflow execution pending |
+| Fresh-install harness workflow result | Passed on PG16/17 at head `3e314ce`; rerun required after subsequent workflow changes |
+| Fresh-database installation and owner-manifest test | Passed on PG16/17 at head `3e314ce`; rerun required after subsequent workflow changes |
 | Bootstrap upgrade from a previous extension version | Pending: no versioned upgrade SQL path or positive upgrade test yet |
-| Runtime extension-install/update denial | Implemented in the new harness; PG16/17 workflow execution pending |
+| Runtime extension-install/update denial | Passed on PG16/17 at head `3e314ce`; rerun required after subsequent workflow changes |
 | Least-privilege runtime execution test | Implemented in pgrx test; exact-head PG16/17 CI passed |
-| SBOM generation and artifact retention | Not implemented |
+| SBOM generation and artifact retention | Workflow step added (CycloneDX 1.6, cargo-cyclonedx 0.5.10, 90-day artifact); current-head run pending |
 | Reproducible package/build comparison | Not implemented |
 | Independent security review | Pending |
 
