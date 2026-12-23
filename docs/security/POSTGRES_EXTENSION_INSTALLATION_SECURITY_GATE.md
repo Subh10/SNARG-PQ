@@ -21,8 +21,8 @@ It does not establish identity, create a protected transaction binding, or make 
 - The control file also sets `relocatable = true`. Installation schema selection and function qualification must therefore be explicit in deployment instructions and tests.
 - The SQL-callable verifier is declared `STRICT`, `IMMUTABLE`, and `PARALLEL SAFE`; it accepts payload, public key, and signature bytes only.
 - The verifier source delegates parsing and signature verification to the shared `snarg-pq-core` implementation. It does not accept private-key material.
-- The current pgrx integration tests prove a positive vector, payload tamper rejection, and invalid key/signature length rejection. They do **not** prove extension installation ownership, runtime-role denial, or upgrade ownership.
-- The existing PostgreSQL 16/17 workflow runs the pgrx integration suite but has no separate least-privilege installation test or SBOM publication step.
+- The pgrx integration tests prove a positive vector, payload tamper rejection, invalid key/signature length rejection, and least-privilege runtime execution with protected DDL denial. They do **not** yet prove fresh-database installation ownership or upgrade ownership.
+- The PostgreSQL 16/17 pgrx workflow now runs the least-privilege runtime test. It still has no fresh-database install/upgrade harness or SBOM publication step.
 
 ## Required ownership model
 
@@ -72,10 +72,10 @@ The negative tests must assert the PostgreSQL SQLSTATE and verify that the exten
 | Superuser-only extension install flag present | Source-confirmed |
 | Binary verifier vector and malformed-input tests | CI passed on PR #256 head at review time |
 | PG16 and PG17 verifier integration | CI passed on PR #256 head at review time |
-| Extension/function ownership catalog assertions | Not implemented |
-| Runtime negative DDL tests | Not implemented |
+| Extension/function ownership catalog assertions | Partially implemented: test snapshots owner, schema, function owner and ACL before/after runtime DDL attempts; explicit approved-owner manifest assertion remains |
+| Runtime negative DDL tests | Implemented in pgrx test; exact-head PG16/17 CI passed |
 | Fresh-database install and upgrade tests | Not implemented |
-| Least-privilege runtime execution test | Not implemented |
+| Least-privilege runtime execution test | Implemented in pgrx test; exact-head PG16/17 CI passed |
 | SBOM generation and artifact retention | Not implemented |
 | Reproducible package/build comparison | Not implemented |
 | Independent security review | Pending |
