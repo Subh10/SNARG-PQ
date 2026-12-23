@@ -13,6 +13,7 @@ manifest="extensions/snarg-pq-ed25519/Cargo.toml"
 cargo pgrx run --manifest-path "$manifest" --install-only \
   --no-default-features --features "$feature" --cargo=--locked "$pg_version"
 cargo pgrx start "$pg_version"
+cargo pgrx status "$pg_version"
 
 admin_user="$(id -un)"
 psql_bin="$(find "${PGRX_HOME:-$HOME/.pgrx}" -path "*/pgrx-install/bin/psql" -type f -print -quit)"
@@ -21,6 +22,15 @@ if [[ -z "$psql_bin" ]]; then
   exit 1
 fi
 psql_base=("$psql_bin" -X -h 127.0.0.1 -p "$port" -U "$admin_user" -v ON_ERROR_STOP=1)
+if ! "$psql_bin" --version >/dev/null; then
+  echo "pgrx PostgreSQL client is unavailable" >&2
+  exit 1
+fi
+pg_isready_bin="$(dirname "$psql_bin")/pg_isready"
+if [[ ! -x "$pg_isready_bin" ]] || ! "$pg_isready_bin" -h 127.0.0.1 -p "$port" -t 30; then
+  echo "pgrx PostgreSQL server did not become ready on port $port" >&2
+  exit 1
+fi
 "${psql_base[@]}" -d postgres <<'SQL'
 DO $roles$
 BEGIN
