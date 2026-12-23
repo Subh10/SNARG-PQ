@@ -36,7 +36,7 @@ CREATE DATABASE snarg_pq_install_gate OWNER snarg_pq_bootstrap_gate;
 CREATE DATABASE snarg_pq_runtime_create_gate OWNER snarg_pq_runtime_install_gate;
 SQL
 
-psql_bootstrap=(psql -X -h 127.0.0.1 -p "$port" -U snarg_pq_bootstrap_gate -v ON_ERROR_STOP=1)
+psql_bootstrap=("$psql_bin" -X -h 127.0.0.1 -p "$port" -U snarg_pq_bootstrap_gate -v ON_ERROR_STOP=1)
 "${psql_bootstrap[@]}" -d snarg_pq_install_gate <<'SQL'
 CREATE EXTENSION snarg_pq_ed25519 WITH SCHEMA public;
 DO $ownership$
