@@ -7,12 +7,10 @@ on:
     paths:
       - "extensions/snarg-pq-ed25519/**"
       - "crates/snarg-pq-core/src/tenant_assertion_v1.rs"
-      - ".github/workflows/tenant-assertion-pgrx.yml"
   pull_request:
     paths:
       - "extensions/snarg-pq-ed25519/**"
       - "crates/snarg-pq-core/src/tenant_assertion_v1.rs"
-      - ".github/workflows/tenant-assertion-pgrx.yml"
   workflow_dispatch:
 
 permissions:
