@@ -46,7 +46,7 @@ jobs:
       - name: Install extension build prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang llvm libclang-dev libpq-dev pkg-config \\
+          sudo apt-get install -y build-essential clang llvm libclang-dev libpq-dev pkg-config \
             libreadline-dev zlib1g-dev flex bison libxml2-dev libxslt1-dev libssl-dev
       - name: Install isolated Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -78,8 +78,8 @@ jobs:
           retention-days: 7
       - name: Run PostgreSQL integration tests
         run: |
-          cargo pgrx test --manifest-path extensions/snarg-pq-ed25519/Cargo.toml \\
-            ${{ matrix.pg-version }} --no-default-features --features ${{ matrix.feature }} \\
+          cargo pgrx test --manifest-path extensions/snarg-pq-ed25519/Cargo.toml \
+            ${{ matrix.pg-version }} --no-default-features --features ${{ matrix.feature }} \
             --cargo=--locked
 
   publish-verified-lockfile:
