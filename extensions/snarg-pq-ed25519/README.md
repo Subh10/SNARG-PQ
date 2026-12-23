@@ -56,8 +56,10 @@ the extension's schema/functions.
    an SBOM before treating the provider as reproducible.
 3. Verify the 199-byte positive vector and one-byte tamper rejection through
    SQL on both PostgreSQL versions.
-4. Prove install/upgrade ownership and runtime inability to replace or unload
-   extension objects.
+4. Run `tests/test-extension-installation.sh pg16 pg16` or
+   `tests/test-extension-installation.sh pg17 pg17` to prove fresh-database
+   bootstrap ownership and runtime install/update restrictions. A positive
+   bootstrap upgrade test still requires a versioned upgrade SQL path.
 5. Review the generated SQL, exported symbols, build artifacts, panic behavior,
    and dependency update/CVE process.
 
@@ -72,5 +74,8 @@ job. Build and test jobs receive only read access; the isolated publication job
 alone receives `contents: write`, and it does not execute repository build scripts.
 The publication job fetches and rebases onto the latest PR branch tip before pushing.
 The PostgreSQL 17 job independently verifies the same resolved dependency
-graph. Review the resulting lockfile commit and confirm both jobs pass on the
-updated head before considering this gate closed.
+graph. The workflow also runs the fresh-database installation/ownership harness
+after the pgrx test suite on each PostgreSQL version. A real bootstrap upgrade
+path, SBOM artifact, reproducible-build comparison, and independent review
+remain outstanding. Review the resulting lockfile commit and confirm both
+PostgreSQL jobs pass on the updated head before considering this gate closed.
