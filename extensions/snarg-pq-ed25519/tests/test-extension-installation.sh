@@ -10,10 +10,12 @@ case "$pg_version:$feature" in
 esac
 
 manifest="extensions/snarg-pq-ed25519/Cargo.toml"
-cargo pgrx run --manifest-path "$manifest" --install-only \
+# Let pgrx perform its documented install + server-start sequence.  Feeding
+# \q closes the interactive psql session after startup while leaving the
+# managed PostgreSQL instance running for the privilege checks below.
+printf '\\q\n' | cargo pgrx run --manifest-path "$manifest" \
   --no-default-features --features "$feature" --cargo=--locked "$pg_version"
-cargo pgrx start "$pg_version"
-cargo pgrx status "$pg_version"
+cargo pgrx status all
 
 admin_user="$(id -un)"
 psql_bin="$(find "${PGRX_HOME:-$HOME/.pgrx}" -path "*/pgrx-install/bin/psql" -type f -print -quit)"
