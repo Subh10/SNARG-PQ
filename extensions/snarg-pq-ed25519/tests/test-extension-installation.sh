@@ -14,7 +14,8 @@ cargo pgrx run --manifest-path "$manifest" --install-only \
   --no-default-features --features "$feature" --cargo=--locked "$pg_version"
 cargo pgrx start "$pg_version"
 
-psql_base=(psql -X -h 127.0.0.1 -p "$port" -U postgres -v ON_ERROR_STOP=1)
+admin_user="$(id -un)"
+psql_base=(psql -X -h 127.0.0.1 -p "$port" -U "$admin_user" -v ON_ERROR_STOP=1)
 "${psql_base[@]}" -d postgres <<'SQL'
 DO $roles$
 BEGIN
@@ -27,7 +28,7 @@ BEGIN
 END
 $roles$;
 CREATE DATABASE snarg_pq_install_gate OWNER snarg_pq_bootstrap_gate;
-CREATE DATABASE snarg_pq_runtime_create_gate OWNER postgres;
+CREATE DATABASE snarg_pq_runtime_create_gate OWNER snarg_pq_runtime_install_gate;
 SQL
 
 psql_bootstrap=(psql -X -h 127.0.0.1 -p "$port" -U snarg_pq_bootstrap_gate -v ON_ERROR_STOP=1)
@@ -87,7 +88,6 @@ SQL
 
 # A second, clean database proves that a non-superuser cannot install this
 # superuser-only extension even when it owns the target database.
-"${psql_base[@]}" -d postgres -c "GRANT CONNECT ON DATABASE snarg_pq_runtime_create_gate TO snarg_pq_runtime_install_gate"
 "${psql_base[@]}" -d snarg_pq_runtime_create_gate <<'SQL'
 SET ROLE snarg_pq_runtime_install_gate;
 DO $install$
