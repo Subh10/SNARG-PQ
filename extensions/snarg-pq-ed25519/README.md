@@ -52,8 +52,9 @@ the extension's schema/functions.
 
 1. Build and execute the pgrx integration tests against PostgreSQL 16 and 17.
 2. Confirm the extension and shared core resolve to the exact pinned
-   aws-lc-rs = 1.18.1 dependency; commit the generated Cargo.lock and capture
-   an SBOM before treating the provider as reproducible.
+   aws-lc-rs = 1.18.1 dependency; keep the generated Cargo.lock committed.
+   The PR workflow generates a CycloneDX 1.6 SBOM using pinned
+   cargo-cyclonedx 0.5.10 and retains it with the lockfile as a 90-day artifact.
 3. Verify the 199-byte positive vector and one-byte tamper rejection through
    SQL on both PostgreSQL versions.
 4. Run `tests/test-extension-installation.sh pg16 pg16` or
@@ -75,7 +76,8 @@ alone receives `contents: write`, and it does not execute repository build scrip
 The publication job fetches and rebases onto the latest PR branch tip before pushing.
 The PostgreSQL 17 job independently verifies the same resolved dependency
 graph. The workflow also runs the fresh-database installation/ownership harness
-after the pgrx test suite on each PostgreSQL version. A real bootstrap upgrade
-path, SBOM artifact, reproducible-build comparison, and independent review
-remain outstanding. Review the resulting lockfile commit and confirm both
+after the pgrx test suite on each PostgreSQL version. A real bootstrap upgrade path, reproducible-build comparison, and independent
+review remain outstanding. SBOM generation and artifact retention are wired
+into the workflow but are not considered complete until a successful run on
+the current PR head produces and validates the artifact. Review the resulting lockfile commit and confirm both
 PostgreSQL jobs pass on the updated head before considering this gate closed.
