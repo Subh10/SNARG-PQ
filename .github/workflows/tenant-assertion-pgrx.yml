@@ -106,9 +106,8 @@ jobs:
         run: cargo install cargo-cyclonedx --version 0.5.10 --locked
       - name: Generate CycloneDX 1.6 SBOM from the locked dependency graph
         working-directory: extensions/snarg-pq-ed25519
-        env:
-          SOURCE_DATE_EPOCH: ${{ github.event.pull_request.head.repo == github.repository && github.event.pull_request.head.sha || github.sha }}
         run: |
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
           cargo metadata --locked --format-version 1 >/dev/null
           cargo cyclonedx --all --format json --spec-version 1.6 \
             --override-filename snarg-pq-ed25519-sbom
