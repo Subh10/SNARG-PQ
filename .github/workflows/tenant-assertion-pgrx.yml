@@ -58,6 +58,13 @@ jobs:
           cargo generate-lockfile
           cargo tree --locked -i aws-lc-rs
           cargo tree --locked -i pgrx
+      - name: Preserve generated dependency lock for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: tenant-assertion-cargo-lock-${{ matrix.pg-version }}
+          path: extensions/snarg-pq-ed25519/Cargo.lock
+          if-no-files-found: error
+          retention-days: 7
       - name: Run PostgreSQL integration tests
         run: |
           cargo pgrx test --manifest-path extensions/snarg-pq-ed25519/Cargo.toml \
