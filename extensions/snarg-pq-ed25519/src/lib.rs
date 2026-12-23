@@ -165,6 +165,10 @@ mod tests {
         ).unwrap().expect("extension and verifier must remain installed");
         assert_eq!(before, after, "denied DDL must not change owner, schema, or function ACL");
 
+        Spi::run(&format!(
+            "REVOKE ALL PRIVILEGES ON SCHEMA public FROM {RUNTIME};
+             REVOKE ALL PRIVILEGES ON FUNCTION public.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea) FROM {RUNTIME}"
+        )).unwrap();
         Spi::run(&format!("DROP ROLE {RUNTIME}")).unwrap();
         Spi::run("DROP SCHEMA IF EXISTS snarg_runtime_target").unwrap();
     }
