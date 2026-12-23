@@ -113,11 +113,11 @@ jobs:
           cargo metadata --locked --format-version 1 >/dev/null
           cargo cyclonedx --manifest-path Cargo.toml --all --format json --spec-version 1.6 -vvv \
             --override-filename snarg-pq-ed25519-sbom
-          test -s snarg-pq-ed25519-sbom.cdx.json
+          test -s snarg-pq-ed25519-sbom.json
           python3 - <<'PY'
           import json
           from pathlib import Path
-          bom = json.loads(Path("snarg-pq-ed25519-sbom.cdx.json").read_text())
+          bom = json.loads(Path("snarg-pq-ed25519-sbom.json").read_text())
           assert bom.get("bomFormat") == "CycloneDX", "unexpected SBOM format"
           assert bom.get("specVersion") == "1.6", "unexpected CycloneDX version"
           assert bom.get("components"), "SBOM contains no dependency components"
@@ -128,7 +128,7 @@ jobs:
         with:
           name: snarg-pq-ed25519-cyclonedx-sbom
           path: |
-            extensions/snarg-pq-ed25519/snarg-pq-ed25519-sbom.cdx.json
+            extensions/snarg-pq-ed25519/snarg-pq-ed25519-sbom.json
             extensions/snarg-pq-ed25519/Cargo.lock
           if-no-files-found: error
           retention-days: 90
