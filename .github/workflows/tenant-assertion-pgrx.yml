@@ -110,7 +110,7 @@ jobs:
         run: |
           export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
           cargo metadata --locked --format-version 1 >/dev/null
-          cargo cyclonedx --all --format json --spec-version 1.6 \
+          cargo cyclonedx --manifest-path Cargo.toml --all --format json --spec-version 1.6 -vvv \
             --override-filename snarg-pq-ed25519-sbom
           test -s snarg-pq-ed25519-sbom.cdx.json
           python3 - <<'PY'
