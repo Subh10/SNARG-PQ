@@ -12,16 +12,18 @@ crate-type = ["cdylib", "lib"]
 
 [features]
 default = ["pg16"]
-pg16 = ["pgrx/pg16"]
-pg17 = ["pgrx/pg17"]
-pg_test = []
+pg16 = ["pgrx/pg16", "pgrx-tests?/pg16"]
+pg17 = ["pgrx/pg17", "pgrx-tests?/pg17"]
+pg_test = ["dep:pgrx-tests"]
 
 [dependencies]
 pgrx = { version = "=0.20.0", default-features = false }
+pgrx-tests = { version = "=0.20.0", optional = true }
 snarg-pq-core = { path = "../../crates/snarg-pq-core", features = ["tenant-assertion-v1"] }
+hex = "=0.4.3"
 
 [dev-dependencies]
-hex = "=0.4.3"
+pgrx-tests = "=0.20.0"
 
 [profile.release]
 lto = "thin"
