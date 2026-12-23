@@ -89,4 +89,6 @@ jobs:
             exit 0
           fi
           git commit -m "build: pin PostgreSQL verifier dependency graph"
+          git fetch origin "${HEAD_REF}"
+          git rebase "origin/${HEAD_REF}"
           git push origin "HEAD:${HEAD_REF}"
