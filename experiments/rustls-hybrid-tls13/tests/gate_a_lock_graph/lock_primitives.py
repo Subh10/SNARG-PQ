@@ -405,9 +405,13 @@ def assert_preparatory_identity_tables_isolated(conn, challenge: sql.Composed,
             SELECT conname
               FROM pg_constraint
              WHERE contype = 'f'
-               AND (conrelid IN (%s, %s) OR confrelid = %s)
+               AND (
+                   conrelid IN (%s, %s, %s)
+                   OR confrelid IN (%s, %s, %s)
+               )
             """,
-            (challenge_oid, binding_oid, authority_oid),
+            (challenge_oid, binding_oid, authority_oid,
+             challenge_oid, binding_oid, authority_oid),
         )
         foreign_keys = [row[0] for row in cur.fetchall()]
         cur.execute(
