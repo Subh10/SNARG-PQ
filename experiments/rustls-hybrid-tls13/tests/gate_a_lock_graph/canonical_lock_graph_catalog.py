@@ -36,6 +36,9 @@ EXPECTED_FK_EDGES = {
     ("authorization_decisions", "memberships"),
     ("authority_audit", "tenants"),
     ("authority_audit_outbox", "authority_audit"),
+    ("role_permissions", "roles"),
+    ("role_permissions", "permissions"),
+    ("tenant_authority_state", "tenants"),
 }
 
 
@@ -117,8 +120,12 @@ def main() -> int:
             fk_rows = cur.fetchall()
             observed_edges = {(child, parent) for child, parent, _, _ in fk_rows}
             missing_edges = sorted(EXPECTED_FK_EDGES - observed_edges)
-            if missing_edges:
-                raise AssertionError(f"Missing expected FK lock edges: {missing_edges}")
+            unexpected_edges = sorted(observed_edges - EXPECTED_FK_EDGES)
+            if missing_edges or unexpected_edges:
+                raise AssertionError(
+                    f"Canonical FK lock graph changed: missing={missing_edges}, "
+                    f"unexpected={unexpected_edges}"
+                )
 
             cur.execute("""
                 SELECT count(*)
