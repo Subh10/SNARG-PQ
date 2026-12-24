@@ -7,10 +7,12 @@ on:
     paths:
       - "extensions/snarg-pq-ed25519/**"
       - "crates/snarg-pq-core/src/tenant_assertion_v1.rs"
+      - ".github/workflows/tenant-assertion-pgrx.yml"
   pull_request:
     paths:
       - "extensions/snarg-pq-ed25519/**"
       - "crates/snarg-pq-core/src/tenant_assertion_v1.rs"
+      - ".github/workflows/tenant-assertion-pgrx.yml"
   workflow_dispatch:
 
 # Tests run with read-only repository access. Only the isolated lockfile
@@ -20,7 +22,8 @@ permissions:
 
 concurrency:
   group: tenant-assertion-pgrx-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  # Do not cancel security-gate evidence when documentation or lockfile commits land.
+  cancel-in-progress: false
 
 jobs:
   pgrx-verifier:
@@ -43,6 +46,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - name: Install extension build prerequisites
         run: |
           sudo apt-get update
@@ -81,6 +85,61 @@ jobs:
           cargo pgrx test --manifest-path extensions/snarg-pq-ed25519/Cargo.toml \
             ${{ matrix.pg-version }} --no-default-features --features ${{ matrix.feature }} \
             --cargo=--locked
+      - name: Inspect generated SQL for the versioned provider metadata API
+        working-directory: extensions/snarg-pq-ed25519
+        run: |
+          cargo pgrx schema --manifest-path Cargo.toml --no-default-features --features "${{ matrix.pg-version }}" "${{ matrix.pg-version }}" > /tmp/snarg-pq-ed25519-schema.sql
+          grep -n -A8 -B2 "snarg_pq_ed25519_provider_version" /tmp/snarg-pq-ed25519-schema.sql
+          cat /tmp/snarg-pq-ed25519-schema.sql
+      - name: Verify real 0.1.0 upgrade, fresh install, ownership, and runtime restrictions
+        run: |
+          bash extensions/snarg-pq-ed25519/tests/test-extension-installation.sh \
+            ${{ matrix.pg-version }} ${{ matrix.feature }}
+
+
+  generate-sbom:
+    name: Generate and retain CycloneDX SBOM
+    needs: pgrx-verifier
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install isolated Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1
+      - name: Install pinned CycloneDX Cargo generator
+        run: cargo install cargo-cyclonedx --version 0.5.10 --locked
+      - name: Generate CycloneDX 1.6 SBOM from the locked dependency graph
+        working-directory: extensions/snarg-pq-ed25519
+        run: |
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          cargo metadata --locked --format-version 1 >/dev/null
+          cargo cyclonedx --manifest-path Cargo.toml --all --format json --spec-version 1.6 -vvv \
+            --override-filename snarg-pq-ed25519-sbom
+          test -s snarg-pq-ed25519-sbom.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          bom = json.loads(Path("snarg-pq-ed25519-sbom.json").read_text())
+          assert bom.get("bomFormat") == "CycloneDX", "unexpected SBOM format"
+          assert bom.get("specVersion") == "1.6", "unexpected CycloneDX version"
+          assert bom.get("components"), "SBOM contains no dependency components"
+          print(f"Validated CycloneDX {bom['specVersion']} SBOM with {len(bom['components'])} components")
+          PY
+      - name: Retain SBOM and generation metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: snarg-pq-ed25519-cyclonedx-sbom
+          path: |
+            extensions/snarg-pq-ed25519/snarg-pq-ed25519-sbom.json
+            extensions/snarg-pq-ed25519/Cargo.lock
+          if-no-files-found: error
+          retention-days: 90
 
   publish-verified-lockfile:
     name: Publish verified dependency lockfile
