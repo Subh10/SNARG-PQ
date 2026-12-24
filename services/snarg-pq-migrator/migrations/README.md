@@ -34,6 +34,29 @@ migrations in the initial production baseline. Deployment artifact digest,
 runner identity, deployment ID, target environment, and resulting migration
 version belong in a separate deployment attestation—not custom ledger columns.
 
+## Protected identity-owner prerequisite
+
+The deployment bootstrap contract includes a dedicated
+`snarg_identity_owner` role in addition to `snarg_control_owner` and
+`snarg_migration_ledger_owner`.
+
+- `snarg_identity_owner` must be NOLOGIN, NOINHERIT, non-superuser, and have
+  no database/role creation, replication, or BYPASSRLS attributes.
+- The deployment migrator `snarg_control_migrator` must receive an explicit
+  SET-only membership in both `snarg_control_owner` and
+  `snarg_identity_owner` (`INHERIT FALSE, SET TRUE, ADMIN FALSE`).
+- Runtime roles must not be members of either owner role, the migrator, or
+  the ledger owner.
+- The migrator preflight validates these memberships and fails closed; it
+  does not create roles, grant memberships, or repair an unsafe deployment.
+- The privileged provider installation remains a separate bootstrap stage.
+  The ordinary SQLx migrator must not install or upgrade the superuser-only
+  PostgreSQL extension.
+
+This is a prerequisite contract, not evidence that the production identity
+schema, trust-anchor registry, challenge store, verified-binding table, or
+SECURITY DEFINER verifier has been deployed.
+
 ## Required validation before production use
 
 Add PostgreSQL integration tests for clean install, idempotent rerun, checksum
