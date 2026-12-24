@@ -27,10 +27,11 @@ async fn admin_connection() -> Option<PgConnection> {
 }
 
 async fn cleanup(admin: &mut PgConnection) {
-    for role in RUNTIMES
-        .iter()
-        .copied()
-        .chain([EXTRA_ROLE, MIGRATOR, OWNER, IDENTITY_OWNER, LEDGER_OWNER])
+    for role in
+        RUNTIMES
+            .iter()
+            .copied()
+            .chain([EXTRA_ROLE, MIGRATOR, OWNER, IDENTITY_OWNER, LEDGER_OWNER])
     {
         let _ = sqlx::query(&format!("DROP ROLE IF EXISTS {role} CASCADE"))
             .execute(&mut *admin)
