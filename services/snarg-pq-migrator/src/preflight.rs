@@ -3,6 +3,7 @@ use sqlx::{PgConnection, Row};
 const MIN_POSTGRES_VERSION_NUM: i32 = 160_000;
 
 const OWNER_ROLE: &str = "snarg_control_owner";
+const IDENTITY_OWNER_ROLE: &str = "snarg_identity_owner";
 const LEDGER_OWNER_ROLE: &str = "snarg_migration_ledger_owner";
 const MIGRATOR_ROLE: &str = "snarg_control_migrator";
 
@@ -34,6 +35,7 @@ pub async fn verify_bootstrap_roles(
 
     let required_roles = [
         OWNER_ROLE,
+        IDENTITY_OWNER_ROLE,
         LEDGER_OWNER_ROLE,
         MIGRATOR_ROLE,
         RUNTIME_ROLES[0],
@@ -78,24 +80,26 @@ pub async fn verify_bootstrap_roles(
         }
     }
 
-    let owner_membership: Option<(bool, bool, bool)> = sqlx::query_as(
-        "SELECT m.inherit_option, m.set_option, m.admin_option
-         FROM pg_auth_members m
-         JOIN pg_roles parent ON parent.oid = m.roleid
-         JOIN pg_roles member ON member.oid = m.member
-         WHERE parent.rolname = $1 AND member.rolname = $2",
-    )
-    .bind(OWNER_ROLE)
-    .bind(MIGRATOR_ROLE)
-    .fetch_optional(&mut *connection)
-    .await?;
-    match owner_membership {
-        Some((false, true, false)) => {}
-        _ => {
-            return Err(
-                "migrator must have non-inheriting SET-only membership in snarg_control_owner"
-                    .into(),
-            );
+    for owner_role in [OWNER_ROLE, IDENTITY_OWNER_ROLE] {
+        let membership: Option<(bool, bool, bool)> = sqlx::query_as(
+            "SELECT m.inherit_option, m.set_option, m.admin_option
+             FROM pg_auth_members m
+             JOIN pg_roles parent ON parent.oid = m.roleid
+             JOIN pg_roles member ON member.oid = m.member
+             WHERE parent.rolname = $1 AND member.rolname = $2",
+        )
+        .bind(owner_role)
+        .bind(MIGRATOR_ROLE)
+        .fetch_optional(&mut *connection)
+        .await?;
+        match membership {
+            Some((false, true, false)) => {}
+            _ => {
+                return Err(format!(
+                    "migrator must have non-inheriting SET-only membership in {owner_role}"
+                )
+                .into());
+            }
         }
     }
 
@@ -108,12 +112,13 @@ pub async fn verify_bootstrap_roles(
              SELECT 1 FROM pg_auth_members m
              JOIN pg_roles parent ON parent.oid = m.roleid
              JOIN pg_roles member ON member.oid = m.member
-             WHERE parent.rolname IN ($1, $2)
-               AND member.rolname = ANY($3)
+             WHERE parent.rolname IN ($1, $2, $3)
+               AND member.rolname = ANY($4)
          )",
     )
     .bind(OWNER_ROLE)
     .bind(MIGRATOR_ROLE)
+    .bind(IDENTITY_OWNER_ROLE)
     .bind(runtime_roles)
     .fetch_one(&mut *connection)
     .await?;
@@ -142,11 +147,12 @@ pub async fn verify_bootstrap_roles(
              SELECT 1 FROM pg_auth_members m
              JOIN pg_roles parent ON parent.oid = m.roleid
              JOIN pg_roles member ON member.oid = m.member
-             WHERE member.rolname = $1 AND parent.rolname <> $2
+             WHERE member.rolname = $1 AND parent.rolname NOT IN ($2, $3)
          )",
     )
     .bind(MIGRATOR_ROLE)
     .bind(OWNER_ROLE)
+    .bind(IDENTITY_OWNER_ROLE)
     .fetch_one(&mut *connection)
     .await?;
     if unexpected_migrator_membership {
@@ -158,6 +164,7 @@ pub async fn verify_bootstrap_roles(
     // unintended SET ROLE path. The sole allowed edge is migrator -> owner.
     let protected_roles: Vec<String> = [
         OWNER_ROLE,
+        IDENTITY_OWNER_ROLE,
         LEDGER_OWNER_ROLE,
         RUNTIME_ROLES[0],
         RUNTIME_ROLES[1],
@@ -173,12 +180,16 @@ pub async fn verify_bootstrap_roles(
              JOIN pg_roles parent ON parent.oid = m.roleid
              JOIN pg_roles member ON member.oid = m.member
              WHERE (parent.rolname = ANY($1) OR member.rolname = ANY($1))
-               AND NOT (parent.rolname = $2 AND member.rolname = $3)
+               AND NOT (
+                 (parent.rolname = $2 AND member.rolname = $3)
+                 OR (parent.rolname = $4 AND member.rolname = $3)
+               )
          )",
     )
     .bind(protected_roles)
     .bind(OWNER_ROLE)
     .bind(MIGRATOR_ROLE)
+    .bind(IDENTITY_OWNER_ROLE)
     .fetch_one(&mut *connection)
     .await?;
     if unexpected_protected_membership {
