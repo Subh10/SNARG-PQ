@@ -1,0 +1,46 @@
+# Gate A lock-graph harness bootstrap
+
+This directory is the disposable PostgreSQL harness boundary. The current
+bootstrap is deliberately a **preflight and diagnostics tool**, not a passing
+concurrency suite and not Gate A acceptance.
+
+## Safety boundary
+
+- Requires `GATE_A_DATABASE_URL` (or `--dsn`) pointing to loopback PostgreSQL.
+- Refuses database names that do not start with `snarg_gate_a_`.
+- Accepts PostgreSQL 16 or 17 only.
+- Does not create/drop databases, apply migrations, alter roles, issue grants,
+  or modify production data.
+- Records the canonical migration SHA-256, server version, role, commit,
+  backend PID, transaction ID (when assigned), `pg_locks`, and
+  `pg_stat_activity` snapshot.
+- Emits JSON with explicit BLOCKED/NOT_RUN statuses. `acceptance` is always
+  false in this bootstrap.
+
+## Local disposable invocation
+
+Install the test-only dependency and create a disposable local database whose
+name begins with `snarg_gate_a_`:
+
+```sh
+python3 -m pip install psycopg2-binary
+export GATE_A_DATABASE_URL='postgresql://USER:PASSWORD@127.0.0.1:5432/snarg_gate_a_local'
+python3 experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/harness.py \
+  --commit "$(git rev-parse HEAD)" --output gate-a-preflight.json
+```
+
+Do not point this at a shared, staging, or production database. Do not use
+PgBouncer for lock-graph diagnostics.
+
+## Current scenario status
+
+The canonical authority migration is inspected and checksummed, but the
+repository does not yet contain the reviewed production identity schema and
+controlled authorization/provisioning API required to test the complete
+identity/authority races. Scenario files must not simulate those APIs and
+claim production acceptance. The next implementation step is a canonical
+migration-backed, disposable fixture plus deterministic barrier-driven
+PostgreSQL 16/17 schedules after the production interfaces are approved.
+
+See
+`docs/security/GATE_A_DETERMINISTIC_CONCURRENCY_HARNESS_CONTRACT.md`.
