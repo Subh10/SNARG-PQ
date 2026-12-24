@@ -48,21 +48,16 @@ deployment/bootstrap identity. Application runtime identities must not receive
 CREATE on the database, extension-management privileges, or ownership of
 the extension's schema/functions.
 
-## Acceptance still required
+## Acceptance status and remaining work
 
-1. Build and execute the pgrx integration tests against PostgreSQL 16 and 17.
-2. Confirm the extension and shared core resolve to the exact pinned
-   aws-lc-rs = 1.18.1 dependency; keep the generated Cargo.lock committed.
-   The PR workflow generates a CycloneDX 1.6 SBOM using pinned
-   cargo-cyclonedx 0.5.10 with verbose generator diagnostics and retains it with the lockfile as a 90-day artifact.
-3. Verify the 199-byte positive vector and one-byte tamper rejection through
-   SQL on both PostgreSQL versions.
-4. Run `tests/test-extension-installation.sh pg16 pg16` or
-   `tests/test-extension-installation.sh pg17 pg17` to prove fresh-database
-   bootstrap ownership and runtime install/update restrictions. A positive
-   bootstrap upgrade test still requires a versioned upgrade SQL path.
-5. Review the generated SQL, exported symbols, build artifacts, panic behavior,
-   and dependency update/CVE process.
+The current exact PR head `86e8ea3d62dc7f89b7d3384aa14ea507a404016b` passed the PostgreSQL 16 and 17 pgrx verifier suites and fresh-database installation/ownership/runtime-restriction harness. The workflow also generated and validated a CycloneDX 1.6 SBOM with pinned `cargo-cyclonedx` 0.5.10 and retained it with `Cargo.lock` as a 90-day artifact (workflow run `51467601061`).
+
+Still required before this provider can be considered for production:
+
+1. Add a genuine versioned extension upgrade path and prove bootstrap upgrade success from an installed prior version; no upgrade SQL path exists yet.
+2. Compare clean-runner builds and document whether normalized package metadata and binary hashes are reproducible; do not claim bit-for-bit reproducibility until measured.
+3. Review generated SQL, exported symbols, build artifacts, panic behavior, the complete transitive/native dependency graph, and the dependency advisory/CVE ownership process.
+4. Obtain independent security review and resolve findings.
 
 Until those gates pass, this spike is not a selected production provider.
 
@@ -77,7 +72,7 @@ The publication job fetches and rebases onto the latest PR branch tip before pus
 The PostgreSQL 17 job independently verifies the same resolved dependency
 graph. The workflow also runs the fresh-database installation/ownership harness
 after the pgrx test suite on each PostgreSQL version. A real bootstrap upgrade path, reproducible-build comparison, and independent
-review remain outstanding. SBOM generation and artifact retention are wired
-into the workflow but are not considered complete until a successful run on
-the current PR head produces and validates the artifact. Review the resulting lockfile commit and confirm both
-PostgreSQL jobs pass on the updated head before considering this gate closed.
+review remain outstanding. SBOM generation and 90-day artifact retention
+passed on exact head `86e8ea3` (workflow run `51467601061`). The workflow also
+re-runs when its own YAML changes, so changes to the gate definition are
+covered by pull-request CI.
