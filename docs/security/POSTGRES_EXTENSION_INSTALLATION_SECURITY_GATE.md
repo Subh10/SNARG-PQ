@@ -23,7 +23,7 @@ It does not establish identity, create a protected transaction binding, or make 
 - The verifier source delegates parsing and signature verification to the shared `snarg-pq-core` implementation. It does not accept private-key material.
 - The pgrx integration tests prove a positive vector, payload tamper rejection, invalid key/signature length rejection, and least-privilege runtime execution with protected DDL denial.
 - `tests/test-extension-installation.sh` adds a separate fresh-database path: it installs as a designated superuser bootstrap role, asserts extension/function ownership and schema against a literal manifest, grants only schema `USAGE` and function `EXECUTE`, and verifies that the runtime role can execute the known vector but cannot install the superuser-only extension in a separate database or issue an extension update.
-- The installation harness is wired into the PostgreSQL 16/17 workflow after the pgrx verifier tests. On PR head `82d4c972c78475aa861023cb718f0a29f8a1c760`, all eight pull-request workflows completed successfully. The dedicated PostgreSQL verifier workflow passed its PostgreSQL 16 and 17 verifier and fresh-install ownership/runtime-restriction jobs, and generated, validated, and retained the CycloneDX SBOM artifact for 90 days (workflow run `51470233947`).
+- The installation harness is wired into the PostgreSQL 16/17 workflow after the pgrx verifier tests. On PR head `2068c579debbee1ef42342e2aae248d636245bad`, all eight pull-request workflows completed successfully. The dedicated PostgreSQL verifier workflow passed its PostgreSQL 16 and 17 verifier and fresh-install ownership/runtime-restriction jobs, and generated, validated, and retained the CycloneDX SBOM artifact for 90 days (workflow run `51477036120`).
 - A successful bootstrap upgrade from an older installed extension version is **not** yet tested; the repository has no versioned upgrade path at this point. The CycloneDX 1.6 SBOM job uses pinned `cargo-cyclonedx` 0.5.10 and retains the validated SBOM plus Cargo.lock for 90 days.
 
 ## Required ownership model
@@ -72,16 +72,16 @@ The negative tests must assert the PostgreSQL SQLSTATE and verify that the exten
 | Gate | Status |
 |---|---|
 | Superuser-only extension install flag present | Source-confirmed |
-| Binary verifier vector and malformed-input tests | Passed on current PR #257 head `86e8ea3` |
-| PG16 and PG17 verifier integration | Passed on current PR #257 head `86e8ea3` |
+| Binary verifier vector and malformed-input tests | Passed on current PR #257 head `2068c57` |
+| PG16 and PG17 verifier integration | Passed on current PR #257 head `2068c57` |
 | Extension/function ownership catalog assertions | Harness asserts extension owner, function owner, and schema against the designated bootstrap-owner manifest; ACL before/after assertions remain covered by the pgrx privilege test |
-| Runtime negative DDL tests | Passed in exact-head PG16/17 pgrx tests on `86e8ea3` |
-| Fresh-install harness workflow result | Passed on PG16/17 at exact head `86e8ea3` (run `51470233947`) |
-| Fresh-database installation and owner-manifest test | Passed on PG16/17 at exact head `86e8ea3` (run `51470233947`) |
+| Runtime negative DDL tests | Passed in exact-head PG16/17 pgrx tests on `2068c57` |
+| Fresh-install harness workflow result | Passed on PG16/17 at exact head `2068c57` (run `51477036120`) |
+| Fresh-database installation and owner-manifest test | Passed on PG16/17 at exact head `2068c57` (run `51477036120`) |
 | Bootstrap upgrade from a previous extension version | Pending: no versioned upgrade SQL path or positive upgrade test yet |
-| Runtime extension-install/update denial | Passed on PG16/17 at exact head `86e8ea3` (run `51470233947`) |
-| Least-privilege runtime execution test | Passed on PG16/17 at exact head `86e8ea3` (run `51470233947`) |
-| SBOM generation and artifact retention | Passed: CycloneDX 1.6, cargo-cyclonedx 0.5.10, artifact retained for 90 days on exact head `86e8ea3` (run `51470233947`) |
+| Runtime extension-install/update denial | Passed on PG16/17 at exact head `2068c57` (run `51477036120`) |
+| Least-privilege runtime execution test | Passed on PG16/17 at exact head `2068c57` (run `51477036120`) |
+| SBOM generation and artifact retention | Passed: CycloneDX 1.6, cargo-cyclonedx 0.5.10, artifact retained for 90 days on exact head `2068c57` (run `51477036120`) |
 | Reproducible package/build comparison | Not implemented |
 | Independent security review | Pending |
 
