@@ -1,16 +1,16 @@
 # Gate A Review Note — Challenge Creation and Trust-Anchor Lock Ordering
 
-Status: blocking review finding for PR #262. This note does not select or approve a production protocol.
+Status: superseded by `GATE_A_POSTGRESQL_CHALLENGE_LOCK_SEMANTICS_CORRECTION.md`. The INSERT-only lock-inversion conclusion below is withdrawn; retain this file only as historical review context. No production protocol is approved.
 
-## Finding
+## Historical finding — withdrawn
 
-The proposed combined order in the reconciliation document is trust anchor → challenge → binding → canonical authority. However, the current phase matrix creates the challenge row before the broker signs, then later asks the verifier to lock the trust-anchor row.
+The earlier assertion that challenge INSERT necessarily creates a conflicting lock in a later global class before the verifier locks the trust anchor was incorrect. PostgreSQL relation-lock compatibility and the fact that the INSERTed challenge tuple and trust-anchor tuple are different rows mean that INSERT followed by trust-anchor `FOR SHARE` does not, by itself, prove a lock-order inversion. See `GATE_A_POSTGRESQL_CHALLENGE_LOCK_SEMANTICS_CORRECTION.md` for the corrected analysis.
 
-In PostgreSQL, the transaction that inserts a challenge retains the relevant row/table locks until the top-level transaction ends. A later SELECT FOR SHARE on the trust-anchor row therefore acquires an earlier lock class after the transaction has already written/locked a later class. The document's own no-backward-lock rule is not satisfied by the proposed phase sequence.
+## Historical candidate paths — not mandatory resolutions
 
-This is not merely a wording issue. It means the combined order cannot be declared consistent until challenge issuance is reconciled with trust-anchor selection and revocation.
+The following paths were listed before the lock-semantics correction. They are not required merely to address the withdrawn INSERT-only finding; evaluate them only if the actual FK, trigger, cleanup, or lifecycle lock graph demonstrates a need.
 
-## Required resolution paths to evaluate
+### Previously listed paths
 
 1. **Preselect and lock the trust anchor before challenge insertion.** The challenge API would need a trusted way to resolve the intended issuer/key/audience before the broker signs. Any caller-supplied key selector must be treated only as an untrusted lookup hint, then checked against the signed assertion and broker-authenticated context. Evaluate whether this leaks trust-anchor state, permits denial-of-service lock contention, or creates an unsafe signing-key oracle. The shared lock must be held through the protected transaction if it is the revocation serialization point.
 
@@ -31,4 +31,4 @@ The analysis must enumerate every row, table, advisory, and implicit FK/trigger 
 
 ## Gate A disposition
 
-Until this issue is resolved, neither staged identity writes nor combined verifier-authorizer orchestration is approved. PR #262's combined lock order is provisional only. No verifier DDL or runtime grants should be implemented. Update PR #252/#253 and PR #260/#261 contracts only after a single coherent lock protocol has been reviewed against PostgreSQL 16 and 17.
+The INSERT-only inversion claim is withdrawn. The actual PostgreSQL 16/17 lock graph still requires review across trust-anchor verification/revocation, challenge cleanup, all foreign keys, triggers, and audit/outbox paths. Neither staged identity writes nor combined verifier-authorizer orchestration is approved. No verifier DDL or runtime grants should be implemented until deterministic concurrency tests establish the final protocol.
