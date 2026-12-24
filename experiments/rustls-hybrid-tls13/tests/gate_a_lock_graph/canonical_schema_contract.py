@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import psycopg2
+from psycopg2 import sql
 
 MIGRATION = Path(__file__).resolve().parents[4] / "services/snarg-pq-migrator/migrations/0001_canonical_authority.sql"
 EXPECTED_TABLES = {
@@ -79,12 +80,28 @@ def main() -> int:
                 END
                 $role$;
             """)
+            # The migration switches to snarg_control_owner before CREATE SCHEMA.
+            # Grant only the database CREATE privilege needed in this disposable
+            # test, then revoke it immediately after the migration commits.
+            cur.execute(
+                sql.SQL("GRANT CREATE ON DATABASE {} TO snarg_control_owner").format(
+                    sql.Identifier(dbname)
+                )
+            )
 
         conn.autocommit = False
         with conn.cursor() as cur:
             # SET LOCAL ROLE in the migration is scoped to this one transaction.
             cur.execute(sql_text)
         conn.commit()
+        conn.autocommit = True
+        with conn.cursor() as cur:
+            cur.execute(
+                sql.SQL("REVOKE CREATE ON DATABASE {} FROM snarg_control_owner").format(
+                    sql.Identifier(dbname)
+                )
+            )
+        conn.autocommit = False
 
         with conn.cursor() as cur:
             cur.execute("""
