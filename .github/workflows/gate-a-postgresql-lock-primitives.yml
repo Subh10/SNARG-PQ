@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/gate-a-postgresql-lock-primitives.yml"
       - "experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/**"
+      - "services/snarg-pq-migrator/migrations/0001_canonical_authority.sql"
   workflow_dispatch:
 
 permissions:
@@ -48,3 +49,7 @@ jobs:
         env:
           GATE_A_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/snarg_gate_a_ci
         run: python experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/lock_primitives.py
+      - name: Apply and inspect canonical authority migration
+        env:
+          GATE_A_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/snarg_gate_a_ci
+        run: python experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/canonical_schema_contract.py
