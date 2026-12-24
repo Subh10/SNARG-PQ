@@ -154,6 +154,55 @@ def run_key_share_compatibility_test(dsn: str, table: sql.Composed) -> dict:
             thread.join(timeout=1)
 
 
+
+def run_revocation_first_test(dsn: str, table: sql.Composed) -> dict:
+    revoker = connect(dsn, "gate-a-revocation-winner")
+    verifier_pid = queue.Queue()
+    finished = threading.Event()
+    outcome: queue.Queue = queue.Queue()
+    with revoker.cursor() as cur:
+        cur.execute(sql.SQL("UPDATE {} SET status = 'revoked' WHERE id = 1").format(table))
+    revoker_pid = revoker.get_backend_pid()
+
+    def verify():
+        conn = connect(dsn, "gate-a-verifier-after-revocation")
+        try:
+            verifier_pid.put(conn.get_backend_pid())
+            with conn.cursor() as cur:
+                cur.execute(sql.SQL("SELECT status FROM {} WHERE id = 1 FOR SHARE").format(table))
+                outcome.put(cur.fetchone()[0])
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            outcome.put(exc)
+        finally:
+            conn.close()
+            finished.set()
+
+    thread = threading.Thread(target=verify, daemon=True)
+    thread.start()
+    try:
+        pid = verifier_pid.get(timeout=5)
+        observed = wait_for_blocker(dsn, pid, revoker_pid)
+        revoker.commit()
+        if not finished.wait(8):
+            raise AssertionError("Verifier did not resume after revocation committed")
+        thread.join(timeout=1)
+        result = outcome.get_nowait()
+        if isinstance(result, Exception):
+            raise result
+        if result != "revoked":
+            raise AssertionError(f"Verifier observed unexpected lifecycle state: {result!r}")
+        return {"test": "revocation lock winner makes waiting verifier observe revoked",
+                "result": "PASS", "lock_wait": observed, "observed_status": result}
+    finally:
+        if revoker.status != psycopg2.extensions.STATUS_READY:
+            revoker.rollback()
+        revoker.close()
+        if thread.is_alive():
+            thread.join(timeout=1)
+
+
 def main() -> int:
     dsn = os.environ.get("GATE_A_DATABASE_URL")
     if not dsn:
@@ -168,11 +217,12 @@ def main() -> int:
         with admin.cursor() as cur:
             cur.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema_name)))
             cur.execute(sql.SQL(
-                "CREATE TABLE {} (id integer PRIMARY KEY, value integer NOT NULL)"
+                "CREATE TABLE {} (id integer PRIMARY KEY, value integer NOT NULL, status text NOT NULL DEFAULT 'active')"
             ).format(table))
             cur.execute(sql.SQL("INSERT INTO {} (id, value) VALUES (1, 0)").format(table))
         results.append(run_blocking_share_test(dsn, table))
         results.append(run_key_share_compatibility_test(dsn, table))
+        results.append(run_revocation_first_test(dsn, table))
         with admin.cursor() as cur:
             cur.execute("SHOW server_version_num")
             version = int(cur.fetchone()[0])
