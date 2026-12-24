@@ -21,7 +21,7 @@ try:
 except ImportError as exc:
     raise SystemExit("Missing dependency: install psycopg2-binary") from exc
 
-MIGRATION = Path(__file__).resolve().parents[6] / "services/snarg-pq-migrator/migrations/0001_canonical_authority.sql"
+MIGRATION = Path(__file__).resolve().parents[4] / "services/snarg-pq-migrator/migrations/0001_canonical_authority.sql"
 ALLOWED_DB_PREFIX = "snarg_gate_a_"
 
 
