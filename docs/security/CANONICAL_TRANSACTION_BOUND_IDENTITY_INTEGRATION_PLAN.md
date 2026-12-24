@@ -147,3 +147,37 @@ A caller-provided boolean, arbitrary SQL parameter, custom GUC, or ordinary appl
 - Runtime authority grants: remain absent.
 
 Do not mark Day 2 complete until the provider/trust boundary is selected and the challenge, verification, and binding path is implemented and adversarially tested. This source-reconciliation update is documentation only and is not CI or implementation evidence.
+
+
+## 9. PostgreSQL verifier-provider spike evidence (2026-12-24)
+
+The isolated pgrx provider work in PR #257 reached an exact-head CI result on commit `7061bd7a1042cda6380b23d3d814ba80266adc89`:
+
+- All 8 repository workflows completed successfully.
+- The dedicated provider workflow passed on PostgreSQL 16 and PostgreSQL 17.
+- Both database targets passed the binary verifier integration tests, generated-SQL inspection, a real extension upgrade from 0.1.0 to 0.1.1, fresh 0.1.1 installation, extension/function ownership assertions, and least-privilege runtime restrictions.
+- CycloneDX 1.6 SBOM generation and artifact retention passed; the verified dependency lockfile publication job also passed.
+
+This closes the isolated extension packaging/upgrade/ownership test gate for that exact PR #257 head. It does **not** certify the provider for production or implement the canonical identity trust path.
+
+### What remains open
+
+- The extension's current verifier accepts payload, public key, and signature as arguments. The canonical integration must obtain the public key only from a protected trust-anchor registry; the application caller must not choose the trust anchor.
+- A protected verifier entry point must parse the signed key ID and identity fields from the original binary payload, check challenge/backend/top-level-transaction binding, atomically consume the challenge, and create the protected binding only after signature verification.
+- The verifier function must be inaccessible to ordinary runtime roles except through the narrowly scoped trusted entry point. Extension installation and object ownership remain controlled by the deployment/bootstrap boundary.
+- The current passing tests do not cover challenge issuance, trust-anchor lookup, binding creation, canonical authority decisions, or the end-to-end flow under a non-owner runtime identity.
+- pgrx/AWS-LC is now a tested implementation candidate on PostgreSQL 16/17, not an approved production provider. Independent review, reproducible-build evidence review, upgrade/CVE policy, and a complete trust-boundary test remain required.
+
+### Updated gate status
+
+- Binary v1 verification primitive and exact vector: **implemented experimentally; PG16/17 tested**.
+- Extension 0.1.0 → 0.1.1 upgrade and fresh installation: **passed on PG16/17**.
+- Extension ownership and ordinary-runtime privilege restrictions: **passed on PG16/17**.
+- CycloneDX SBOM and dependency-lock retention: **passed for the exact PR #257 head**.
+- Protected trust-anchor lookup and challenge issuance/consumption: **not implemented**.
+- Verifier-owned backend/transaction binding: **not implemented**.
+- Canonical authority decision and adversarial end-to-end tests: **not implemented**.
+- Production provider approval and independent security review: **open**.
+- Runtime authority grants: **remain absent**.
+
+The next implementation step is the protected verifier boundary and its trust-anchor/challenge data model. Do not grant application roles direct access to the verifier, trust-anchor, challenge, or binding tables while that work is incomplete.
