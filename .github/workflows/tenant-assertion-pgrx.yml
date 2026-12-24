@@ -46,6 +46,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - name: Install extension build prerequisites
         run: |
           sudo apt-get update
