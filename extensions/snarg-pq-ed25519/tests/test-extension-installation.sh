@@ -78,7 +78,7 @@ psql_bootstrap=("$psql_bin" -X -h 127.0.0.1 -p "$port" -U snarg_pq_bootstrap_gat
 # Install 0.1.0 from its own generated SQL before replacing the extension
 # binary with 0.1.1. The version-specific function must not exist yet.
 "${psql_bootstrap[@]}" -d snarg_pq_upgrade_gate <<'SQL'
-CREATE EXTENSION snarg_pq_ed25519 VERSION '0.1.0' WITH SCHEMA public;
+CREATE EXTENSION snarg_pq_ed25519 WITH SCHEMA public VERSION '0.1.0';
 DO $old_version$
 BEGIN
   IF (SELECT extversion FROM pg_extension WHERE extname = 'snarg_pq_ed25519') <> '0.1.0' THEN
