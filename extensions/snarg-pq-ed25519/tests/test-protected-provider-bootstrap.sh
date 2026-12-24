@@ -42,6 +42,7 @@ $roles$;
 GRANT snarg_identity_owner TO snarg_identity_migrator
   WITH INHERIT FALSE, SET TRUE;
 CREATE DATABASE snarg_identity_bootstrap_gate;
+GRANT CONNECT ON DATABASE snarg_identity_bootstrap_gate TO snarg_identity_migrator;
 SQL
 
 # Prove the actual migration LOGIN can assume the NOLOGIN owner only through
