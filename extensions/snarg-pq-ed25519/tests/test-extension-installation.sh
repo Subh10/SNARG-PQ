@@ -66,6 +66,10 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'snarg_pq_runtime_install_gate') THEN
     CREATE ROLE snarg_pq_runtime_install_gate NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'snarg_identity_owner') THEN
+    CREATE ROLE snarg_identity_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+      NOREPLICATION NOBYPASSRLS NOINHERIT;
+  END IF;
 END
 $roles$;
 CREATE DATABASE snarg_pq_upgrade_gate OWNER snarg_pq_bootstrap_gate;
@@ -107,6 +111,15 @@ if ! "$pg_isready_bin" -h 127.0.0.1 -p "$port" -t 30; then
   exit 1
 fi
 
+# Transfer the existing verifier primitive to the protected identity owner before
+# upgrading the extension. The upgrade must preserve this ownership and ACL.
+"${psql_bootstrap[@]}" -d snarg_pq_upgrade_gate <<'SQL'
+ALTER FUNCTION public.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea)
+  OWNER TO snarg_identity_owner;
+REVOKE ALL ON FUNCTION public.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea)
+  FROM PUBLIC;
+SQL
+
 # Execute the genuine PostgreSQL extension upgrade as the bootstrap owner.
 "${psql_bootstrap[@]}" -d snarg_pq_upgrade_gate <<'SQL'
 ALTER EXTENSION snarg_pq_ed25519 UPDATE TO '0.1.1';
@@ -138,7 +151,7 @@ BEGIN
 
   IF ext_version IS DISTINCT FROM '0.1.1'
      OR ext_owner IS DISTINCT FROM 'snarg_pq_bootstrap_gate'
-     OR verifier_owner IS DISTINCT FROM 'snarg_pq_bootstrap_gate'
+     OR verifier_owner IS DISTINCT FROM 'snarg_identity_owner'
      OR metadata_owner IS DISTINCT FROM 'snarg_pq_bootstrap_gate' THEN
     RAISE EXCEPTION 'upgrade ownership/version mismatch: version=%, extension owner=%, verifier owner=%, metadata owner=%',
       ext_version, ext_owner, verifier_owner, metadata_owner;
@@ -146,6 +159,17 @@ BEGIN
 
   IF public.snarg_pq_ed25519_provider_version() IS DISTINCT FROM '0.1.1' THEN
     RAISE EXCEPTION 'upgraded metadata function did not resolve to the 0.1.1 binary';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a
+    WHERE n.nspname = 'public'
+      AND p.proname = 'snarg_pq_verify_tenant_assertion_v1'
+      AND a.grantee = 0 AND a.privilege_type = 'EXECUTE'
+  ) THEN
+    RAISE EXCEPTION 'extension upgrade restored PUBLIC verifier execution';
   END IF;
 END
 $upgrade$;
