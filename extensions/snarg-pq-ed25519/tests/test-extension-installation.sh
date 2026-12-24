@@ -92,11 +92,10 @@ $old_version$;
 SQL
 
 # Install the current 0.1.1 binary and both its install and upgrade SQL.
-# pgrx's --install-only path may stop the managed server; explicitly start it
-# again before using psql so the upgrade test always targets the same PGDATA.
-cargo pgrx run --manifest-path "$manifest" --install-only \
+# Use the normal pgrx run lifecycle (and immediately quit its psql client):
+# unlike --install-only, this leaves the managed PostgreSQL server running.
+printf '\\q\\n' | cargo pgrx run --manifest-path "$manifest" \
   --no-default-features --features "$feature" --cargo=--locked "$pg_version"
-cargo pgrx start "$pg_version"
 extension_dir="$("$pg_config_bin" --sharedir)/extension"
 migration="$extension_dir/snarg_pq_ed25519--0.1.0--0.1.1.sql"
 if [[ ! -s "$migration" ]]; then
