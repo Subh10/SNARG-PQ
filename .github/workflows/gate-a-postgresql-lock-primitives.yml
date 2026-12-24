@@ -44,7 +44,7 @@ jobs:
           python-version: "3.12"
       - name: Install test-only PostgreSQL driver
         run: python -m pip install --disable-pip-version-check psycopg2-binary
-      - name: Prove row-lock conflict and KEY SHARE compatibility
+      - name: Prove row-lock compatibility and both revocation lock orders
         env:
           GATE_A_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/snarg_gate_a_ci
         run: python experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/lock_primitives.py
