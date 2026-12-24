@@ -388,6 +388,122 @@ def run_challenge_winner_rollback(dsn: str, challenge: sql.Composed, binding: sq
             thread.join(timeout=1)
 
 
+def assert_preparatory_identity_tables_isolated(conn, challenge: sql.Composed,
+                                                 binding: sql.Composed,
+                                                 authority: sql.Composed) -> None:
+    """Fixture guard: identity tables have no triggers/FKs crossing into authority."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT to_regclass(%s)::oid, to_regclass(%s)::oid, to_regclass(%s)::oid",
+            (challenge.as_string(conn), binding.as_string(conn), authority.as_string(conn)),
+        )
+        challenge_oid, binding_oid, authority_oid = cur.fetchone()
+        if not all((challenge_oid, binding_oid, authority_oid)):
+            raise AssertionError("Expected all isolated fixture tables to exist")
+        cur.execute(
+            """
+            SELECT conname
+              FROM pg_constraint
+             WHERE contype = 'f'
+               AND (conrelid IN (%s, %s) OR confrelid = %s)
+            """,
+            (challenge_oid, binding_oid, authority_oid),
+        )
+        foreign_keys = [row[0] for row in cur.fetchall()]
+        cur.execute(
+            """
+            SELECT tgname
+              FROM pg_trigger
+             WHERE NOT tgisinternal
+               AND tgrelid IN (%s, %s)
+            """,
+            (challenge_oid, binding_oid),
+        )
+        triggers = [row[0] for row in cur.fetchall()]
+        if foreign_keys or triggers:
+            raise AssertionError(
+                f"Preparatory identity fixture is not isolated: {foreign_keys=}, {triggers=}"
+            )
+
+
+def assert_no_authority_relation_lock(conn, authority: sql.Composed) -> None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT to_regclass(%s)::oid", (authority.as_string(conn),))
+        authority_oid = cur.fetchone()[0]
+        cur.execute(
+            "SELECT locktype, mode, granted FROM pg_locks "
+            "WHERE pid = pg_backend_pid() AND relation = %s",
+            (authority_oid,),
+        )
+        locks = cur.fetchall()
+        if locks:
+            raise AssertionError(f"Preparatory identity write acquired authority relation locks: {locks!r}")
+
+
+def run_challenge_issuance_isolation(dsn: str, challenge: sql.Composed,
+                                     binding: sql.Composed, authority: sql.Composed) -> dict:
+    conn = connect(dsn, "gate-a-challenge-issuance-isolation")
+    try:
+        assert_preparatory_identity_tables_isolated(conn, challenge, binding, authority)
+        with conn.cursor() as cur:
+            cur.execute(sql.SQL(
+                "INSERT INTO {} (challenge_id, consumed) VALUES (3, FALSE)"
+            ).format(challenge))
+        assert_no_authority_relation_lock(conn, authority)
+        with conn.cursor() as cur:
+            cur.execute(sql.SQL("SELECT value FROM {} WHERE id = 1").format(authority))
+            authority_value = cur.fetchone()[0]
+        if authority_value != 0:
+            raise AssertionError("Challenge issuance changed canonical authority fixture state")
+        conn.commit()
+        return {
+            "test": "Model A challenge issuance has no authority-side effects",
+            "result": "PASS",
+            "trigger_and_foreign_key_isolation": True,
+            "authority_relation_locks": 0,
+            "authority_fixture_unchanged": True,
+        }
+    finally:
+        if conn.status != psycopg2.extensions.STATUS_READY:
+            conn.rollback()
+        conn.close()
+
+
+def run_binding_creation_isolation(dsn: str, challenge: sql.Composed,
+                                   binding: sql.Composed, authority: sql.Composed) -> dict:
+    conn = connect(dsn, "gate-a-binding-creation-isolation")
+    try:
+        assert_preparatory_identity_tables_isolated(conn, challenge, binding, authority)
+        with conn.cursor() as cur:
+            cur.execute(sql.SQL(
+                "UPDATE {} SET consumed = TRUE "
+                "WHERE challenge_id = 3 AND consumed = FALSE RETURNING challenge_id"
+            ).format(challenge))
+            if cur.fetchone() is None:
+                raise AssertionError("Binding fixture requires one successfully consumed challenge")
+            cur.execute(sql.SQL(
+                "INSERT INTO {} (challenge_id, consumer) VALUES (3, 'verified-binding')"
+            ).format(binding))
+        assert_no_authority_relation_lock(conn, authority)
+        with conn.cursor() as cur:
+            cur.execute(sql.SQL("SELECT value FROM {} WHERE id = 1").format(authority))
+            authority_value = cur.fetchone()[0]
+        if authority_value != 0:
+            raise AssertionError("Verified-binding creation changed canonical authority fixture state")
+        conn.commit()
+        return {
+            "test": "Model A verified-binding creation is isolated from authority",
+            "result": "PASS",
+            "trigger_and_foreign_key_isolation": True,
+            "authority_relation_locks": 0,
+            "authority_fixture_unchanged": True,
+        }
+    finally:
+        if conn.status != psycopg2.extensions.STATUS_READY:
+            conn.rollback()
+        conn.close()
+
+
 def main() -> int:
     dsn = os.environ.get("GATE_A_DATABASE_URL")
     if not dsn:
@@ -407,16 +523,21 @@ def main() -> int:
             cur.execute(sql.SQL("INSERT INTO {} (id, value) VALUES (1, 0)").format(table))
         challenge = sql.SQL("{}.fixture_challenge").format(sql.Identifier(schema_name))
         binding = sql.SQL("{}.fixture_challenge_binding").format(sql.Identifier(schema_name))
+        authority = sql.SQL("{}.fixture_authority").format(sql.Identifier(schema_name))
         with admin.cursor() as cur:
             cur.execute(sql.SQL("CREATE TABLE {} (challenge_id integer PRIMARY KEY, consumed boolean NOT NULL DEFAULT FALSE)").format(challenge))
             cur.execute(sql.SQL("CREATE TABLE {} (challenge_id integer NOT NULL, consumer text NOT NULL)").format(binding))
+            cur.execute(sql.SQL("CREATE TABLE {} (id integer PRIMARY KEY, value integer NOT NULL)").format(authority))
             cur.execute(sql.SQL("INSERT INTO {} (challenge_id) VALUES (1), (2)").format(challenge))
+            cur.execute(sql.SQL("INSERT INTO {} (id, value) VALUES (1, 0)").format(authority))
         results.append(run_blocking_share_test(dsn, table))
         results.append(run_key_share_compatibility_test(dsn, table))
         results.append(run_verifier_first_test(dsn, table))
         results.append(run_revocation_first_test(dsn, table))
         results.append(run_challenge_single_use_race(dsn, challenge, binding))
         results.append(run_challenge_winner_rollback(dsn, challenge, binding))
+        results.append(run_challenge_issuance_isolation(dsn, challenge, binding, authority))
+        results.append(run_binding_creation_isolation(dsn, challenge, binding, authority))
         with admin.cursor() as cur:
             cur.execute("SHOW server_version_num")
             version = int(cur.fetchone()[0])
