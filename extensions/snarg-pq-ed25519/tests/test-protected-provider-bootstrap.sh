@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-pg_version="\${1:?usage: test-protected-provider-bootstrap.sh pg16|pg17}"
-feature="\${2:?usage: test-protected-provider-bootstrap.sh pg16|pg17}"
+pg_version="${1:?usage: test-protected-provider-bootstrap.sh pg16|pg17}"
+feature="${2:?usage: test-protected-provider-bootstrap.sh pg16|pg17}"
 case "$pg_version:$feature" in
   pg16:pg16) port=28816 ;;
   pg17:pg17) port=28817 ;;
   *) echo "unsupported PostgreSQL target: $pg_version/$feature" >&2; exit 2 ;;
 esac
 
-psql_bin="$(find "\${PGRX_HOME:-$HOME/.pgrx}" -path "*/pgrx-install/bin/psql" -type f -print -quit)"
+psql_bin="$(find "${PGRX_HOME:-$HOME/.pgrx}" -path "*/pgrx-install/bin/psql" -type f -print -quit)"
 if [[ -z "$psql_bin" ]]; then
   echo "could not locate pgrx-managed PostgreSQL client" >&2
   exit 1
@@ -22,7 +22,7 @@ if [[ ! -x "$pg_isready_bin" ]] || ! "$pg_isready_bin" -h 127.0.0.1 -p "$port" -
 fi
 
 psql_admin=("$psql_bin" -X -h 127.0.0.1 -p "$port" -U "$admin_user" -v ON_ERROR_STOP=1)
-"\${psql_admin[@]}" -d postgres <<'SQL'
+"${psql_admin[@]}" -d postgres <<'SQL'
 DO $roles$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'snarg_identity_owner') THEN
@@ -44,7 +44,7 @@ SQL
 
 # Privileged stage: install outside public. Application and migration roles
 # never receive bootstrap credentials or extension ownership.
-"\${psql_admin[@]}" -d snarg_identity_bootstrap_gate <<'SQL'
+"${psql_admin[@]}" -d snarg_identity_bootstrap_gate <<'SQL'
 CREATE SCHEMA snarg_provider AUTHORIZATION snarg_identity_owner;
 CREATE EXTENSION snarg_pq_ed25519 WITH SCHEMA snarg_provider VERSION '0.1.1';
 
@@ -145,11 +145,11 @@ $no_extension_ddl$;
 RESET ROLE;
 SQL
 
-"\${psql_admin[@]}" -d postgres <<'SQL'
+"${psql_admin[@]}" -d postgres <<'SQL'
 CREATE DATABASE snarg_identity_migrator_gate OWNER snarg_identity_migrator;
 SQL
 psql_migrator=("$psql_bin" -X -h 127.0.0.1 -p "$port" -U snarg_identity_migrator -v ON_ERROR_STOP=1)
-"\${psql_migrator[@]}" -d snarg_identity_migrator_gate <<'SQL'
+"${psql_migrator[@]}" -d snarg_identity_migrator_gate <<'SQL'
 DO $install$
 BEGIN
   BEGIN
