@@ -155,6 +155,56 @@ def run_key_share_compatibility_test(dsn: str, table: sql.Composed) -> dict:
 
 
 
+
+def run_verifier_first_test(dsn: str, table: sql.Composed) -> dict:
+    verifier = connect(dsn, "gate-a-verifier-winner")
+    revoker_pid = queue.Queue()
+    finished = threading.Event()
+    errors: queue.Queue = queue.Queue()
+    with verifier.cursor() as cur:
+        cur.execute(sql.SQL("SELECT status FROM {} WHERE id = 1 FOR SHARE").format(table))
+        initial_status = cur.fetchone()[0]
+    if initial_status != "active":
+        verifier.close()
+        raise AssertionError(f"Expected active trust anchor before verifier-first test, got {initial_status!r}")
+    verifier_pid = verifier.get_backend_pid()
+
+    def revoke():
+        conn = connect(dsn, "gate-a-revocation-after-verifier")
+        try:
+            revoker_pid.put(conn.get_backend_pid())
+            with conn.cursor() as cur:
+                cur.execute(sql.SQL("UPDATE {} SET status = 'revoked' WHERE id = 1").format(table))
+            conn.commit()
+        except Exception as exc:
+            conn.rollback()
+            errors.put(repr(exc))
+        finally:
+            conn.close()
+            finished.set()
+
+    thread = threading.Thread(target=revoke, daemon=True)
+    thread.start()
+    try:
+        pid = revoker_pid.get(timeout=5)
+        observed = wait_for_blocker(dsn, pid, verifier_pid)
+        verifier.commit()
+        if not finished.wait(8):
+            raise AssertionError("Revocation did not resume after verifier transaction committed")
+        thread.join(timeout=1)
+        if not errors.empty():
+            raise AssertionError(errors.get())
+        return {"test": "verifier lock winner completes before waiting revocation",
+                "result": "PASS", "lock_wait": observed,
+                "verified_status": initial_status, "revocation_committed_after_verifier": True}
+    finally:
+        if verifier.status != psycopg2.extensions.STATUS_READY:
+            verifier.rollback()
+        verifier.close()
+        if thread.is_alive():
+            thread.join(timeout=1)
+
+
 def run_revocation_first_test(dsn: str, table: sql.Composed) -> dict:
     revoker = connect(dsn, "gate-a-revocation-winner")
     verifier_pid = queue.Queue()
@@ -222,6 +272,7 @@ def main() -> int:
             cur.execute(sql.SQL("INSERT INTO {} (id, value) VALUES (1, 0)").format(table))
         results.append(run_blocking_share_test(dsn, table))
         results.append(run_key_share_compatibility_test(dsn, table))
+        results.append(run_verifier_first_test(dsn, table))
         results.append(run_revocation_first_test(dsn, table))
         with admin.cursor() as cur:
             cur.execute("SHOW server_version_num")
