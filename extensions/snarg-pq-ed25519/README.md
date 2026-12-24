@@ -9,15 +9,20 @@ root workspace lint policy.
 
 ## Scope
 
-The extension exposes one SQL function:
+The extension exposes two SQL functions:
 
-`snarg_pq_verify_tenant_assertion_v1(payload bytea, public_key bytea, signature bytea) returns boolean`
+- `snarg_pq_verify_tenant_assertion_v1(payload bytea, public_key bytea, signature bytea) returns boolean`
+- `snarg_pq_ed25519_provider_version() returns text`
 
-It delegates all envelope parsing and Ed25519 verification to the shared
-snarg-pq-core::tenant_assertion_v1 implementation. The signed message is the
-exact 29-byte domain prefix followed by the original payload bytes. Invalid
-payloads, public keys, or signatures return false; parser and crypto details
-are not surfaced as SQL errors.
+The verifier delegates all envelope parsing and Ed25519 verification to the
+shared `snarg-pq-core::tenant_assertion_v1` implementation. The signed message
+is the exact 29-byte domain prefix followed by the original payload bytes.
+Invalid payloads, public keys, or signatures return false; parser and crypto
+details are not surfaced as SQL errors.
+
+The metadata function returns the compiled extension version. It was introduced
+in 0.1.1 and is added to an existing 0.1.0 installation by the versioned
+`sql/snarg_pq_ed25519--0.1.0--0.1.1.sql` migration.
 
 The extension has no key-generation API, accepts no private key material, and
 does not issue challenges, establish identity, authorize operations, or create
@@ -48,29 +53,51 @@ deployment/bootstrap identity. Application runtime identities must not receive
 CREATE on the database, extension-management privileges, or ownership of
 the extension's schema/functions.
 
-## Acceptance still required
+## Acceptance status and remaining work
 
-1. Build and execute the pgrx integration tests against PostgreSQL 16 and 17.
-2. Confirm the extension and shared core resolve to the exact pinned
-   aws-lc-rs = 1.18.1 dependency; commit the generated Cargo.lock and capture
-   an SBOM before treating the provider as reproducible.
-3. Verify the 199-byte positive vector and one-byte tamper rejection through
-   SQL on both PostgreSQL versions.
-4. Prove install/upgrade ownership and runtime inability to replace or unload
-   extension objects.
-5. Review the generated SQL, exported symbols, build artifacts, panic behavior,
-   and dependency update/CVE process.
+The last fully green exact PR head before the upgrade-path change was
+`2a8c82d81de1f224bb866d4b3274f0222cb9500e`. All eight pull-request workflows
+completed successfully on that exact head (dedicated provider workflow run
+`51484444170`). PostgreSQL 16 and 17 verifier integration tests, generated SQL
+inspection, and fresh-database installation/ownership/runtime-restriction
+checks passed. The workflow also generated and validated a CycloneDX 1.6 SBOM
+with pinned `cargo-cyclonedx` 0.5.10 and retained it with Cargo.lock as a
+90-day artifact.
+
+The current change adds a real versioned migration and extends the PG16/PG17
+installation harness. It archives the actual 0.1.0 source commit
+`3df14c6f2ddbda6580f1275a54c84c003659a9a0`, builds and installs that version,
+creates a database with extension version 0.1.0, installs the 0.1.1 binary and
+migration, and runs `ALTER EXTENSION ... UPDATE TO '0.1.1'`. It then checks
+the resulting extension version, metadata function result, extension/function
+owners, runtime execution, runtime update denial, and a separate fresh 0.1.1
+installation. **This new test is not yet verified green on the current head.**
+
+Still required before this provider can be considered for production:
+
+1. Pass the real 0.1.0-to-0.1.1 upgrade and fresh-install harness on PostgreSQL
+   16 and 17 at the same exact PR head.
+2. Compare clean-runner builds and document whether normalized package metadata
+   and binary hashes are reproducible; do not claim bit-for-bit reproducibility
+   until measured.
+3. Review generated SQL, exported symbols, build artifacts, panic behavior,
+   the complete transitive/native dependency graph, and the dependency
+   advisory/CVE ownership process.
+4. Obtain independent security review and resolve findings.
 
 Until those gates pass, this spike is not a selected production provider.
 
 The dedicated pull-request workflow is
 `.github/workflows/tenant-assertion-pgrx.yml`; it builds and runs the SQL tests
 independently on PostgreSQL 16 and 17. Pull-request jobs check out the exact PR
-head commit (rather than GitHub's synthetic merge ref). The successful
-PostgreSQL 16 job publishes the generated Cargo.lock through a separate, dependent
-job. Build and test jobs receive only read access; the isolated publication job
-alone receives `contents: write`, and it does not execute repository build scripts.
-The publication job fetches and rebases onto the latest PR branch tip before pushing.
-The PostgreSQL 17 job independently verifies the same resolved dependency
-graph. Review the resulting lockfile commit and confirm both jobs pass on the
-updated head before considering this gate closed.
+head commit with full history so the test can build the historical 0.1.0
+baseline. The successful PostgreSQL 16 job publishes the generated Cargo.lock
+through a separate, dependent job. Build and test jobs receive only read
+access; the isolated publication job alone receives `contents: write`, and it
+does not execute repository build scripts. The publication job fetches and
+rebases onto the latest PR branch tip before pushing. The PostgreSQL 17 job
+independently verifies the same resolved dependency graph. The workflow also
+runs the versioned upgrade, fresh-install ownership, and runtime-restriction
+harness after the pgrx verifier tests on each PostgreSQL version. The workflow
+re-runs when its own YAML changes, so changes to the gate definition are
+covered by pull-request CI.
