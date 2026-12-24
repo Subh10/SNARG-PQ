@@ -253,6 +253,141 @@ def run_revocation_first_test(dsn: str, table: sql.Composed) -> dict:
             thread.join(timeout=1)
 
 
+
+def run_challenge_single_use_race(dsn: str, challenge: sql.Composed, binding: sql.Composed) -> dict:
+    winner = connect(dsn, "gate-a-challenge-winner")
+    with winner.cursor() as cur:
+        cur.execute(sql.SQL("UPDATE {} SET consumed = TRUE WHERE challenge_id = 1 AND consumed = FALSE RETURNING challenge_id").format(challenge))
+        if cur.fetchone() is None:
+            raise AssertionError("Initial challenge consumption unexpectedly failed")
+        cur.execute(sql.SQL("INSERT INTO {} (challenge_id, consumer) VALUES (1, 'winner')").format(binding))
+    winner_pid = winner.get_backend_pid()
+    waiter_pid = queue.Queue()
+    outcome: queue.Queue = queue.Queue()
+    finished = threading.Event()
+
+    def consume():
+        conn = connect(dsn, "gate-a-challenge-loser")
+        try:
+            waiter_pid.put(conn.get_backend_pid())
+            with conn.cursor() as cur:
+                cur.execute(sql.SQL("UPDATE {} SET consumed = TRUE WHERE challenge_id = 1 AND consumed = FALSE RETURNING challenge_id").format(challenge))
+                won = cur.fetchone() is not None
+                if won:
+                    cur.execute(sql.SQL("INSERT INTO {} (challenge_id, consumer) VALUES (1, 'loser')").format(binding))
+            conn.commit()
+            outcome.put(won)
+        except Exception as exc:
+            conn.rollback()
+            outcome.put(exc)
+        finally:
+            conn.close()
+            finished.set()
+
+    thread = threading.Thread(target=consume, daemon=True)
+    thread.start()
+    try:
+        pid = waiter_pid.get(timeout=5)
+        observed = wait_for_blocker(dsn, pid, winner_pid)
+        winner.commit()
+        if not finished.wait(8):
+            raise AssertionError("Second challenge consumer did not resume after winner commit")
+        thread.join(timeout=1)
+        loser_won = outcome.get_nowait()
+        if isinstance(loser_won, Exception):
+            raise loser_won
+        if loser_won:
+            raise AssertionError("Both consumers committed the same challenge")
+        check = connect(dsn, "gate-a-challenge-result-check")
+        try:
+            with check.cursor() as cur:
+                cur.execute(sql.SQL("SELECT count(*) FROM {} WHERE challenge_id = 1").format(binding))
+                binding_count = cur.fetchone()[0]
+                cur.execute(sql.SQL("SELECT consumed FROM {} WHERE challenge_id = 1").format(challenge))
+                consumed = cur.fetchone()[0]
+            check.commit()
+        finally:
+            check.close()
+        if binding_count != 1 or not consumed:
+            raise AssertionError(f"Expected one committed binding and consumed challenge; got {binding_count=}, {consumed=}")
+        return {"test": "concurrent challenge single-use: exactly one committed consumer",
+                "result": "PASS", "lock_wait": observed, "committed_bindings": binding_count,
+                "loser_consumed": loser_won}
+    finally:
+        if winner.status != psycopg2.extensions.STATUS_READY:
+            winner.rollback()
+        winner.close()
+        if thread.is_alive():
+            thread.join(timeout=1)
+
+
+def run_challenge_winner_rollback(dsn: str, challenge: sql.Composed, binding: sql.Composed) -> dict:
+    winner = connect(dsn, "gate-a-challenge-rollback-winner")
+    with winner.cursor() as cur:
+        cur.execute(sql.SQL("UPDATE {} SET consumed = TRUE WHERE challenge_id = 2 AND consumed = FALSE RETURNING challenge_id").format(challenge))
+        if cur.fetchone() is None:
+            raise AssertionError("Rollback scenario initial consumption unexpectedly failed")
+        cur.execute(sql.SQL("INSERT INTO {} (challenge_id, consumer) VALUES (2, 'rollback-winner')").format(binding))
+    winner_pid = winner.get_backend_pid()
+    waiter_pid = queue.Queue()
+    outcome: queue.Queue = queue.Queue()
+    finished = threading.Event()
+
+    def consume_after_rollback():
+        conn = connect(dsn, "gate-a-challenge-after-rollback")
+        try:
+            waiter_pid.put(conn.get_backend_pid())
+            with conn.cursor() as cur:
+                cur.execute(sql.SQL("UPDATE {} SET consumed = TRUE WHERE challenge_id = 2 AND consumed = FALSE RETURNING challenge_id").format(challenge))
+                won = cur.fetchone() is not None
+                if won:
+                    cur.execute(sql.SQL("INSERT INTO {} (challenge_id, consumer) VALUES (2, 'retry')").format(binding))
+            conn.commit()
+            outcome.put(won)
+        except Exception as exc:
+            conn.rollback()
+            outcome.put(exc)
+        finally:
+            conn.close()
+            finished.set()
+
+    thread = threading.Thread(target=consume_after_rollback, daemon=True)
+    thread.start()
+    try:
+        pid = waiter_pid.get(timeout=5)
+        observed = wait_for_blocker(dsn, pid, winner_pid)
+        winner.rollback()
+        if not finished.wait(8):
+            raise AssertionError("Retry consumer did not resume after winner rollback")
+        thread.join(timeout=1)
+        retry_won = outcome.get_nowait()
+        if isinstance(retry_won, Exception):
+            raise retry_won
+        if not retry_won:
+            raise AssertionError("Second consumer did not acquire challenge after first transaction rolled back")
+        check = connect(dsn, "gate-a-challenge-rollback-result-check")
+        try:
+            with check.cursor() as cur:
+                cur.execute(sql.SQL("SELECT count(*) FROM {} WHERE challenge_id = 2").format(binding))
+                binding_count = cur.fetchone()[0]
+                cur.execute(sql.SQL("SELECT consumed FROM {} WHERE challenge_id = 2").format(challenge))
+                consumed = cur.fetchone()[0]
+            check.commit()
+        finally:
+            check.close()
+        if binding_count != 1 or not consumed:
+            raise AssertionError(f"Expected only retry binding after rollback; got {binding_count=}, {consumed=}")
+        return {"test": "challenge consumption and binding roll back atomically; waiter may consume",
+                "result": "PASS", "lock_wait": observed, "committed_bindings": binding_count,
+                "retry_won_after_rollback": retry_won}
+    finally:
+        if winner.status != psycopg2.extensions.STATUS_READY:
+            winner.rollback()
+        winner.close()
+        if thread.is_alive():
+            thread.join(timeout=1)
+
+
 def main() -> int:
     dsn = os.environ.get("GATE_A_DATABASE_URL")
     if not dsn:
@@ -270,10 +405,18 @@ def main() -> int:
                 "CREATE TABLE {} (id integer PRIMARY KEY, value integer NOT NULL, status text NOT NULL DEFAULT 'active')"
             ).format(table))
             cur.execute(sql.SQL("INSERT INTO {} (id, value) VALUES (1, 0)").format(table))
+        challenge = sql.SQL("{}.fixture_challenge").format(sql.Identifier(schema_name))
+        binding = sql.SQL("{}.fixture_challenge_binding").format(sql.Identifier(schema_name))
+        with admin.cursor() as cur:
+            cur.execute(sql.SQL("CREATE TABLE {} (challenge_id integer PRIMARY KEY, consumed boolean NOT NULL DEFAULT FALSE)").format(challenge))
+            cur.execute(sql.SQL("CREATE TABLE {} (challenge_id integer NOT NULL, consumer text NOT NULL)").format(binding))
+            cur.execute(sql.SQL("INSERT INTO {} (challenge_id) VALUES (1), (2)").format(challenge))
         results.append(run_blocking_share_test(dsn, table))
         results.append(run_key_share_compatibility_test(dsn, table))
         results.append(run_verifier_first_test(dsn, table))
         results.append(run_revocation_first_test(dsn, table))
+        results.append(run_challenge_single_use_race(dsn, challenge, binding))
+        results.append(run_challenge_winner_rollback(dsn, challenge, binding))
         with admin.cursor() as cur:
             cur.execute("SHOW server_version_num")
             version = int(cur.fetchone()[0])
