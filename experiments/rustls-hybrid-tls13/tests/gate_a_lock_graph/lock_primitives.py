@@ -508,6 +508,69 @@ def run_binding_creation_isolation(dsn: str, challenge: sql.Composed,
         conn.close()
 
 
+
+def run_preparatory_identity_rollback(dsn: str, challenge: sql.Composed,
+                                      binding: sql.Composed, authority: sql.Composed) -> dict:
+    """Prove preparatory identity writes roll back without authority effects."""
+    issuance = connect(dsn, "gate-a-challenge-issuance-rollback")
+    try:
+        assert_preparatory_identity_tables_isolated(issuance, challenge, binding, authority)
+        with issuance.cursor() as cur:
+            cur.execute(sql.SQL(
+                "INSERT INTO {} (challenge_id, consumed) VALUES (4, FALSE)"
+            ).format(challenge))
+        assert_no_authority_relation_lock(issuance, authority)
+        issuance.rollback()
+    finally:
+        issuance.close()
+
+    binding_tx = connect(dsn, "gate-a-binding-creation-rollback")
+    try:
+        assert_preparatory_identity_tables_isolated(binding_tx, challenge, binding, authority)
+        with binding_tx.cursor() as cur:
+            cur.execute(sql.SQL(
+                "UPDATE {} SET consumed = TRUE WHERE challenge_id = 5 AND consumed = FALSE RETURNING challenge_id"
+            ).format(challenge))
+            if cur.fetchone() is None:
+                raise AssertionError("Binding rollback fixture challenge was not available")
+            cur.execute(sql.SQL(
+                "INSERT INTO {} (challenge_id, consumer) VALUES (5, 'rollback-only-binding')"
+            ).format(binding))
+        assert_no_authority_relation_lock(binding_tx, authority)
+        binding_tx.rollback()
+    finally:
+        binding_tx.close()
+
+    check = connect(dsn, "gate-a-preparatory-rollback-result-check")
+    try:
+        with check.cursor() as cur:
+            cur.execute(sql.SQL("SELECT count(*) FROM {} WHERE challenge_id = 4").format(challenge))
+            issuance_rows = cur.fetchone()[0]
+            cur.execute(sql.SQL("SELECT consumed FROM {} WHERE challenge_id = 5").format(challenge))
+            challenge_consumed = cur.fetchone()[0]
+            cur.execute(sql.SQL("SELECT count(*) FROM {} WHERE challenge_id = 5").format(binding))
+            binding_rows = cur.fetchone()[0]
+            cur.execute(sql.SQL("SELECT value FROM {} WHERE id = 1").format(authority))
+            authority_value = cur.fetchone()[0]
+        check.commit()
+    finally:
+        check.close()
+
+    if issuance_rows != 0 or challenge_consumed or binding_rows != 0 or authority_value != 0:
+        raise AssertionError(
+            f"Preparatory rollback leaked state: {issuance_rows=}, {challenge_consumed=}, "
+            f"{binding_rows=}, {authority_value=}"
+        )
+    return {
+        "test": "challenge issuance and verified-binding creation roll back atomically",
+        "result": "PASS",
+        "issuance_rows_after_rollback": issuance_rows,
+        "challenge_consumed_after_binding_rollback": challenge_consumed,
+        "bindings_after_rollback": binding_rows,
+        "authority_fixture_unchanged": True,
+    }
+
+
 def main() -> int:
     dsn = os.environ.get("GATE_A_DATABASE_URL")
     if not dsn:
@@ -532,7 +595,7 @@ def main() -> int:
             cur.execute(sql.SQL("CREATE TABLE {} (challenge_id integer PRIMARY KEY, consumed boolean NOT NULL DEFAULT FALSE)").format(challenge))
             cur.execute(sql.SQL("CREATE TABLE {} (challenge_id integer NOT NULL, consumer text NOT NULL)").format(binding))
             cur.execute(sql.SQL("CREATE TABLE {} (id integer PRIMARY KEY, value integer NOT NULL)").format(authority))
-            cur.execute(sql.SQL("INSERT INTO {} (challenge_id) VALUES (1), (2)").format(challenge))
+            cur.execute(sql.SQL("INSERT INTO {} (challenge_id) VALUES (1), (2), (5)").format(challenge))
             cur.execute(sql.SQL("INSERT INTO {} (id, value) VALUES (1, 0)").format(authority))
         results.append(run_blocking_share_test(dsn, table))
         results.append(run_key_share_compatibility_test(dsn, table))
@@ -542,6 +605,7 @@ def main() -> int:
         results.append(run_challenge_winner_rollback(dsn, challenge, binding))
         results.append(run_challenge_issuance_isolation(dsn, challenge, binding, authority))
         results.append(run_binding_creation_isolation(dsn, challenge, binding, authority))
+        results.append(run_preparatory_identity_rollback(dsn, challenge, binding, authority))
         with admin.cursor() as cur:
             cur.execute("SHOW server_version_num")
             version = int(cur.fetchone()[0])
