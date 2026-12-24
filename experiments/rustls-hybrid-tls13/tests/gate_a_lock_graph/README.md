@@ -6,7 +6,7 @@ concurrency suite and not Gate A acceptance.
 
 ## Safety boundary
 
-- Requires `GATE_A_DATABASE_URL` (or `--dsn`) pointing to loopback PostgreSQL.
+- Requires `GATE_A_DATABASE_URL` (or `--dsn`) to be a PostgreSQL URL (`postgres://` or `postgresql://`) with an explicit host, pointing to loopback PostgreSQL. Libpq keyword/value DSNs and hostless URLs are rejected.
 - Refuses database names that do not start with `snarg_gate_a_`.
 - Accepts PostgreSQL 16 or 17 only.
 - Does not create/drop databases, apply migrations, alter roles, issue grants,
@@ -20,7 +20,8 @@ concurrency suite and not Gate A acceptance.
 ## Local disposable invocation
 
 Install the test-only dependency and create a disposable local database whose
-name begins with `snarg_gate_a_`:
+name begins with `snarg_gate_a_`. Use an explicit loopback host (`127.0.0.1`,
+`::1`, or `localhost`) in the connection URL:
 
 ```sh
 python3 -m pip install psycopg2-binary
@@ -30,7 +31,9 @@ python3 experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/harness.py \
 ```
 
 Do not point this at a shared, staging, or production database. Do not use
-PgBouncer for lock-graph diagnostics.
+PgBouncer for lock-graph diagnostics. The activity snapshot is limited by the
+connecting role's PostgreSQL monitoring privileges; it does not elevate the
+role or grant `pg_read_all_stats`.
 
 ## Current scenario status
 
