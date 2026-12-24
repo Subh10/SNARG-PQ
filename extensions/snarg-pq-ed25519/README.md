@@ -50,7 +50,7 @@ the extension's schema/functions.
 
 ## Acceptance status and remaining work
 
-The current exact PR head `86e8ea3d62dc7f89b7d3384aa14ea507a404016b` passed the PostgreSQL 16 and 17 pgrx verifier suites and fresh-database installation/ownership/runtime-restriction harness. The workflow also generated and validated a CycloneDX 1.6 SBOM with pinned `cargo-cyclonedx` 0.5.10 and retained it with `Cargo.lock` as a 90-day artifact (workflow run `51467601061`).
+The current exact PR head `82d4c972c78475aa861023cb718f0a29f8a1c760` passed the PostgreSQL 16 and 17 pgrx verifier suites and fresh-database installation/ownership/runtime-restriction harness. The workflow also generated and validated a CycloneDX 1.6 SBOM with pinned `cargo-cyclonedx` 0.5.10 and retained it with `Cargo.lock` as a 90-day artifact (workflow run `51470233947`).
 
 Still required before this provider can be considered for production:
 
@@ -73,6 +73,6 @@ The PostgreSQL 17 job independently verifies the same resolved dependency
 graph. The workflow also runs the fresh-database installation/ownership harness
 after the pgrx test suite on each PostgreSQL version. A real bootstrap upgrade path, reproducible-build comparison, and independent
 review remain outstanding. SBOM generation and 90-day artifact retention
-passed on exact head `86e8ea3` (workflow run `51467601061`). The workflow also
+passed on exact head `86e8ea3` (workflow run `51470233947`). The workflow also
 re-runs when its own YAML changes, so changes to the gate definition are
 covered by pull-request CI.
