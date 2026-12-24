@@ -10,17 +10,40 @@ case "$pg_version:$feature" in
 esac
 
 manifest="extensions/snarg-pq-ed25519/Cargo.toml"
-# Let pgrx perform its documented install + server-start sequence.  Feeding
-# \q closes the interactive psql session after startup while leaving the
-# managed PostgreSQL instance running for the privilege checks below.
-printf '\\q\n' | cargo pgrx run --manifest-path "$manifest" \
+baseline_commit="3df14c6f2ddbda6580f1275a54c84c003659a9a0"
+old_root="$(mktemp -d)"
+trap 'rm -rf "$old_root"' EXIT
+
+# Build the actual 0.1.0 source from the provider-spike base commit. This
+# commit predates the provider-version SQL function added in 0.1.1.
+git cat-file -e "${baseline_commit}^{commit}"
+git archive "$baseline_commit" | tar -x -C "$old_root"
+old_manifest="$old_root/extensions/snarg-pq-ed25519/Cargo.toml"
+old_lock="$(dirname "$old_manifest")/Cargo.lock"
+cp extensions/snarg-pq-ed25519/Cargo.lock "$old_lock"
+python3 - "$old_lock" <<'PY'
+from pathlib import Path
+import sys
+
+lock = Path(sys.argv[1])
+text = lock.read_text()
+old = 'name = "snarg-pq-ed25519"\nversion = "0.1.1"'
+new = 'name = "snarg-pq-ed25519"\nversion = "0.1.0"'
+if text.count(old) != 1:
+    raise SystemExit("could not safely adapt the pinned extension lockfile to the 0.1.0 source")
+lock.write_text(text.replace(old, new))
+PY
+
+# Install the real 0.1.0 source and start the managed PostgreSQL instance.
+printf '\\q\n' | cargo pgrx run --manifest-path "$old_manifest" \
   --no-default-features --features "$feature" --cargo=--locked "$pg_version"
 cargo pgrx status all
 
 admin_user="$(id -un)"
 psql_bin="$(find "${PGRX_HOME:-$HOME/.pgrx}" -path "*/pgrx-install/bin/psql" -type f -print -quit)"
-if [[ -z "$psql_bin" ]]; then
-  echo "could not locate the pgrx-managed psql binary" >&2
+pg_config_bin="$(find "${PGRX_HOME:-$HOME/.pgrx}" -path "*/pgrx-install/bin/pg_config" -type f -print -quit)"
+if [[ -z "$psql_bin" || -z "$pg_config_bin" ]]; then
+  echo "could not locate pgrx-managed PostgreSQL client/config tools" >&2
   exit 1
 fi
 psql_base=("$psql_bin" -X -h 127.0.0.1 -p "$port" -U "$admin_user" -v ON_ERROR_STOP=1)
@@ -33,6 +56,7 @@ if [[ ! -x "$pg_isready_bin" ]] || ! "$pg_isready_bin" -h 127.0.0.1 -p "$port" -
   echo "pgrx PostgreSQL server did not become ready on port $port" >&2
   exit 1
 fi
+
 "${psql_base[@]}" -d postgres <<'SQL'
 DO $roles$
 BEGIN
@@ -44,17 +68,111 @@ BEGIN
   END IF;
 END
 $roles$;
+CREATE DATABASE snarg_pq_upgrade_gate OWNER snarg_pq_bootstrap_gate;
 CREATE DATABASE snarg_pq_install_gate OWNER snarg_pq_bootstrap_gate;
 CREATE DATABASE snarg_pq_runtime_create_gate OWNER snarg_pq_runtime_install_gate;
 SQL
 
 psql_bootstrap=("$psql_bin" -X -h 127.0.0.1 -p "$port" -U snarg_pq_bootstrap_gate -v ON_ERROR_STOP=1)
+
+# Install 0.1.0 from its own generated SQL before replacing the extension
+# binary with 0.1.1. The version-specific function must not exist yet.
+"${psql_bootstrap[@]}" -d snarg_pq_upgrade_gate <<'SQL'
+CREATE EXTENSION snarg_pq_ed25519 VERSION '0.1.0' WITH SCHEMA public;
+DO $old_version$
+BEGIN
+  IF (SELECT extversion FROM pg_extension WHERE extname = 'snarg_pq_ed25519') <> '0.1.0' THEN
+    RAISE EXCEPTION 'expected the actual 0.1.0 extension installation';
+  END IF;
+  IF to_regprocedure('public.snarg_pq_ed25519_provider_version()') IS NOT NULL THEN
+    RAISE EXCEPTION '0.1.0 unexpectedly contains the 0.1.1 provider metadata function';
+  END IF;
+END
+$old_version$;
+SQL
+
+# Install the current 0.1.1 binary and both its install and upgrade SQL while
+# retaining the already-running database that contains the 0.1.0 extension.
+cargo pgrx run --manifest-path "$manifest" --install-only \
+  --no-default-features --features "$feature" --cargo=--locked "$pg_version"
+extension_dir="$("$pg_config_bin" --sharedir)/extension"
+migration="$extension_dir/snarg_pq_ed25519--0.1.0--0.1.1.sql"
+if [[ ! -s "$migration" ]]; then
+  echo "pgrx did not install the versioned 0.1.0-to-0.1.1 migration: $migration" >&2
+  exit 1
+fi
+
+# Execute the genuine PostgreSQL extension upgrade as the bootstrap owner.
+"${psql_bootstrap[@]}" -d snarg_pq_upgrade_gate <<'SQL'
+ALTER EXTENSION snarg_pq_ed25519 UPDATE TO '0.1.1';
+DO $upgrade$
+DECLARE
+  ext_version text;
+  ext_owner name;
+  verifier_owner name;
+  metadata_owner name;
+  metadata_value text;
+BEGIN
+  SELECT e.extversion, pg_get_userbyid(e.extowner)
+    INTO ext_version, ext_owner
+  FROM pg_extension e
+  WHERE e.extname = 'snarg_pq_ed25519';
+
+  SELECT pg_get_userbyid(p.proowner) INTO verifier_owner
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'public'
+    AND p.proname = 'snarg_pq_verify_tenant_assertion_v1';
+
+  SELECT pg_get_userbyid(p.proowner), p.prosrc
+    INTO metadata_owner, metadata_value
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'public'
+    AND p.proname = 'snarg_pq_ed25519_provider_version';
+
+  IF ext_version IS DISTINCT FROM '0.1.1'
+     OR ext_owner IS DISTINCT FROM 'snarg_pq_bootstrap_gate'
+     OR verifier_owner IS DISTINCT FROM 'snarg_pq_bootstrap_gate'
+     OR metadata_owner IS DISTINCT FROM 'snarg_pq_bootstrap_gate' THEN
+    RAISE EXCEPTION 'upgrade ownership/version mismatch: version=%, extension owner=%, verifier owner=%, metadata owner=%',
+      ext_version, ext_owner, verifier_owner, metadata_owner;
+  END IF;
+
+  IF public.snarg_pq_ed25519_provider_version() IS DISTINCT FROM '0.1.1' THEN
+    RAISE EXCEPTION 'upgraded metadata function did not resolve to the 0.1.1 binary';
+  END IF;
+END
+$upgrade$;
+REVOKE ALL ON FUNCTION public.snarg_pq_ed25519_provider_version() FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO snarg_pq_runtime_install_gate;
+GRANT EXECUTE ON FUNCTION public.snarg_pq_ed25519_provider_version()
+  TO snarg_pq_runtime_install_gate;
+SET ROLE snarg_pq_runtime_install_gate;
+DO $runtime_upgrade$
+BEGIN
+  IF public.snarg_pq_ed25519_provider_version() <> '0.1.1' THEN
+    RAISE EXCEPTION 'least-privilege runtime cannot execute the upgraded metadata API';
+  END IF;
+  BEGIN
+    EXECUTE 'ALTER EXTENSION snarg_pq_ed25519 UPDATE TO ''0.1.1''';
+    RAISE EXCEPTION 'runtime unexpectedly managed to update the extension';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+END
+$runtime_upgrade$;
+RESET ROLE;
+SQL
+
+# Fresh installation is separately checked against the current 0.1.1 default.
 "${psql_bootstrap[@]}" -d snarg_pq_install_gate <<'SQL'
 CREATE EXTENSION snarg_pq_ed25519 WITH SCHEMA public;
 DO $ownership$
 DECLARE
   extension_owner name;
-  function_owner name;
+  verifier_owner name;
+  metadata_owner name;
   extension_schema name;
 BEGIN
   SELECT pg_get_userbyid(e.extowner), n.nspname
@@ -63,24 +181,33 @@ BEGIN
   JOIN pg_namespace n ON n.oid = e.extnamespace
   WHERE e.extname = 'snarg_pq_ed25519';
 
-  SELECT pg_get_userbyid(p.proowner)
-    INTO function_owner
+  SELECT pg_get_userbyid(p.proowner) INTO verifier_owner
   FROM pg_proc p
   JOIN pg_namespace n ON n.oid = p.pronamespace
   WHERE n.nspname = 'public'
     AND p.proname = 'snarg_pq_verify_tenant_assertion_v1';
 
+  SELECT pg_get_userbyid(p.proowner) INTO metadata_owner
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'public'
+    AND p.proname = 'snarg_pq_ed25519_provider_version';
+
   IF extension_owner IS DISTINCT FROM 'snarg_pq_bootstrap_gate'
-     OR function_owner IS DISTINCT FROM 'snarg_pq_bootstrap_gate'
+     OR verifier_owner IS DISTINCT FROM 'snarg_pq_bootstrap_gate'
+     OR metadata_owner IS DISTINCT FROM 'snarg_pq_bootstrap_gate'
      OR extension_schema IS DISTINCT FROM 'public' THEN
-    RAISE EXCEPTION 'extension ownership manifest mismatch: extension=%, function=%, schema=%',
-      extension_owner, function_owner, extension_schema;
+    RAISE EXCEPTION 'fresh-install ownership manifest mismatch: extension=%, verifier=%, metadata=%, schema=%',
+      extension_owner, verifier_owner, metadata_owner, extension_schema;
   END IF;
 END
 $ownership$;
 REVOKE ALL ON FUNCTION public.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.snarg_pq_ed25519_provider_version() FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO snarg_pq_runtime_install_gate;
 GRANT EXECUTE ON FUNCTION public.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea)
+  TO snarg_pq_runtime_install_gate;
+GRANT EXECUTE ON FUNCTION public.snarg_pq_ed25519_provider_version()
   TO snarg_pq_runtime_install_gate;
 SET ROLE snarg_pq_runtime_install_gate;
 DO $runtime$
@@ -91,6 +218,9 @@ BEGIN
     decode('d0d142a796a594ca68a991e4270ac86b0bdf5e91a27a791d70a0ff17938b8f9c6da6d01a4762676f99d69be8f9a813462716cf9d12c39f6f4d7685d116569d01', 'hex')
   ) THEN
     RAISE EXCEPTION 'least-privilege runtime verifier vector failed';
+  END IF;
+  IF public.snarg_pq_ed25519_provider_version() <> '0.1.1' THEN
+    RAISE EXCEPTION 'least-privilege runtime metadata function failed';
   END IF;
   BEGIN
     EXECUTE 'ALTER EXTENSION snarg_pq_ed25519 UPDATE';
