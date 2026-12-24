@@ -41,9 +41,16 @@ The canonical authority migration is inspected and checksummed, but the
 repository does not yet contain the reviewed production identity schema and
 controlled authorization/provisioning API required to test the complete
 identity/authority races. Scenario files must not simulate those APIs and
-claim production acceptance. The next implementation step is a canonical
-migration-backed, disposable fixture plus deterministic barrier-driven
-PostgreSQL 16/17 schedules after the production interfaces are approved.
+claim production acceptance. The current `lock_primitives.py` target exercises three PostgreSQL row-lock facts
+on an isolated disposable fixture: `FOR SHARE` blocks a non-key update,
+`FOR KEY SHARE` does not, and a verifier waiting behind a revocation update
+observes the committed revoked state. The separate CI workflow runs this target
+on PostgreSQL 16 and 17. These are database primitive tests only; they do not
+exercise production identity APIs or establish Gate A acceptance.
+
+The next implementation step is a canonical migration-backed fixture and
+barrier-driven schedules for the reviewed production interfaces after those
+interfaces exist. Until then, do not report identity/authority race acceptance.
 
 See
 `docs/security/GATE_A_DETERMINISTIC_CONCURRENCY_HARNESS_CONTRACT.md`.
