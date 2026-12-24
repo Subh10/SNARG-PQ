@@ -91,7 +91,7 @@ jobs:
           cargo pgrx schema --manifest-path Cargo.toml --no-default-features --features "${{ matrix.pg-version }}" "${{ matrix.pg-version }}" > /tmp/snarg-pq-ed25519-schema.sql
           grep -n -A8 -B2 "snarg_pq_ed25519_provider_version" /tmp/snarg-pq-ed25519-schema.sql
           cat /tmp/snarg-pq-ed25519-schema.sql
-      - name: Verify fresh-database installation ownership and runtime restrictions
+      - name: Verify real 0.1.0 upgrade, fresh install, ownership, and runtime restrictions
         run: |
           bash extensions/snarg-pq-ed25519/tests/test-extension-installation.sh \
             ${{ matrix.pg-version }} ${{ matrix.feature }}
