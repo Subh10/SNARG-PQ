@@ -1,6 +1,6 @@
 # Transaction-Bound Identity and Canonical Authority Lock Reconciliation
 
-Status: blocking design reconciliation. No production DDL, runtime grants, or authorization API is approved.
+Status: Model A selected by project owner for design reconciliation only. No production DDL, runtime grants, or authorization API is approved.
 
 Stacked on PR #261 and the canonical authority concurrency work in PRs #252/#253. This document identifies the transaction phases, lock classes, and a contract ambiguity that must be resolved before executable verifier functions are designed.
 
@@ -22,7 +22,7 @@ The identity design additionally requires trust-anchor revocation serialization,
 8. Catalogue source rows in deterministic primary-key order.
 9. Tenant authority-state rows, ascending tenant ID.
 
-Within each class, acquire every required row lock in deterministic order. No function may acquire an earlier class after acquiring a later class. This proposed combined order supersedes neither PR #252 nor #253 until explicitly reconciled and approved.
+Within each class, acquire every required row lock in deterministic order. No function may acquire an earlier class after acquiring a later class. The selected Model A permits only the explicitly enumerated preparatory identity writes below; it does not permit authority writes before the complete canonical authority lock set. This proposed combined order still requires reconciliation into PRs #252/#253 before executable implementation.
 
 ## 3. Transaction phases and lock matrix
 
@@ -42,17 +42,31 @@ PR #252/#253 require a controlled operation to acquire its complete relevant loc
 
 This discrepancy must be resolved explicitly; it must not be silently ignored.
 
-### Model A — staged identity writes with a narrow exception
+### Model A — selected: staged identity writes with a narrow exception
 
-Treat challenge and binding inserts as preparatory writes in earlier identity lock classes, not as authority mutations. Permit them before canonical authority locks only if:
-- challenge and binding tables have no trigger or FK action that locks or mutates canonical authority rows;
-- identity writes acquire no lock in a later class;
-- challenge/binding rows are inaccessible to runtime roles;
-- verifier locks trust anchor then challenge, and establishes binding before principal/tenant/membership/catalogue locks;
-- all authority source mutations still acquire their complete canonical lock set before the first authority mutation;
-- rollback, cancellation, backend termination, and pool reuse atomically remove or invalidate all uncommitted identity state.
+**Decision:** Model A is selected for design work. This is not approval of production DDL, SECURITY DEFINER functions, runtime grants, deployment, release, or merge.
 
-This preserves the split verifier/authority architecture but requires an explicit amendment to the blanket pre-write rule.
+The exception is deliberately limited to preparatory writes in the isolated identity subsystem. It covers:
+1. Challenge issuance before broker signing, inserting only the backend/xact-bound challenge.
+2. Challenge consumption after assertion verification, using a conditional single-use transition while the trust-anchor lock is held.
+3. Verified-binding creation after successful verification and challenge consumption, before canonical authority locks are acquired.
+
+These are identity-state writes, not canonical authority mutations. They remain in the same explicit top-level transaction and on the same pinned backend as the protected operation. They must never be committed separately.
+
+Conditions:
+- Challenge and binding tables have no trigger, FK action, or other side effect that locks or mutates canonical authority rows.
+- Preparatory identity writes acquire no lock in a later class and never touch principal, tenant, membership, catalogue, tenant-state, authorization-decision, or authority-audit rows.
+- Challenge/binding tables are inaccessible to application runtime roles; only narrowly owned protected functions may access them.
+- Assertion verification locks the exact trust-anchor row first, then the challenge row; it checks live backend/xact/scope/expiry/key state after the locks are acquired.
+- Challenge consumption is conditional and single-use. Binding creation follows successful verification and consumption, and binding identity is bound to the same backend and top-level transaction.
+- The verifier/binding boundary completes before any principal, tenant, membership, catalogue, or tenant-authority-state lock is acquired.
+- Every canonical authority mutation still acquires its complete canonical lock set in the approved order **before its first authority write**. The exception does not weaken this rule.
+- No preparatory identity write may cause a cross-class trigger, FK cascade, audit/outbox insert, or hidden authority lock.
+- All challenge, consumption, binding, protected-operation, decision, and required evidence effects remain atomic at top-level commit/rollback. Cancellation, timeout, backend termination, and pool reuse must not leave committed reusable identity state.
+
+The blanket statement “all identity and authority locks before the first write” is therefore amended only for these three isolated preparatory identity-state writes. It is not a general permission to write early. The full combined lock order remains mandatory for lock acquisition; no later operation may request an earlier lock class.
+
+This preserves the split verifier/authority architecture while keeping the exception auditable and testable.
 
 ### Model B — combined verifier-authorizer orchestration
 
@@ -78,13 +92,13 @@ Key-management audit must not acquire a canonical authority lock and then reques
 
 ## 7. Decisions required before implementation
 
-1. Approve Model A with a precise amendment to the pre-write rule, or select Model B.
-2. Define whether challenge/binding tables may have triggers or FK actions; default is no cross-class side effects.
+1. Model A is selected for design work; reconcile its narrowly enumerated preparatory-write exception into PR #252/#253 and PR #260/#261.
+2. Define and prove that challenge/binding tables have no triggers or FK actions with cross-class side effects.
 3. Specify exact lock modes for trust-anchor verification versus revocation and challenge/binding consumption.
 4. Specify key lifecycle audit storage and prove no lock inversion.
 5. Confirm catalogue mapping is resolved only after canonical principal/tenant/membership locks.
 6. Define rollback/cancellation behavior for every phase and prove no committed reusable identity state.
-7. Update PR #252/#253 and PR #260/#261 consistently before writing executable DDL.
+7. Complete the PG16/17 adversarial tests before executable DDL or runtime grants.
 
 ## 8. Mandatory adversarial tests
 
