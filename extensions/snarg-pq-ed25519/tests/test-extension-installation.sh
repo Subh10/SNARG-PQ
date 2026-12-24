@@ -91,14 +91,20 @@ END
 $old_version$;
 SQL
 
-# Install the current 0.1.1 binary and both its install and upgrade SQL while
-# retaining the already-running database that contains the 0.1.0 extension.
+# Install the current 0.1.1 binary and both its install and upgrade SQL.
+# pgrx's --install-only path may stop the managed server; explicitly start it
+# again before using psql so the upgrade test always targets the same PGDATA.
 cargo pgrx run --manifest-path "$manifest" --install-only \
   --no-default-features --features "$feature" --cargo=--locked "$pg_version"
+cargo pgrx start "$pg_version"
 extension_dir="$("$pg_config_bin" --sharedir)/extension"
 migration="$extension_dir/snarg_pq_ed25519--0.1.0--0.1.1.sql"
 if [[ ! -s "$migration" ]]; then
   echo "pgrx did not install the versioned 0.1.0-to-0.1.1 migration: $migration" >&2
+  exit 1
+fi
+if ! "$pg_isready_bin" -h 127.0.0.1 -p "$port" -t 30; then
+  echo "pgrx PostgreSQL server did not restart on port $port after extension installation" >&2
   exit 1
 fi
 
