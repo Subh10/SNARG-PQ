@@ -1,23 +1,33 @@
 name: Tenant assertion PostgreSQL verifier spike
 
 on:
+  push:
+    branches:
+      - security/ed25519-pgrx-provider-spike
+    paths:
+      - "extensions/snarg-pq-ed25519/**"
+      - "crates/snarg-pq-core/src/tenant_assertion_v1.rs"
   pull_request:
     paths:
       - "extensions/snarg-pq-ed25519/**"
       - "crates/snarg-pq-core/src/tenant_assertion_v1.rs"
   workflow_dispatch:
 
+# Tests run with read-only repository access. Only the isolated lockfile
+# publication job below receives contents: write.
 permissions:
   contents: read
 
 concurrency:
-  group: tenant-assertion-pgrx-${{ github.workflow }}-${{ github.ref }}
+  group: tenant-assertion-pgrx-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
   pgrx-verifier:
     name: pgrx verifier on ${{ matrix.pg-version }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -30,6 +40,9 @@ jobs:
             feature: pg17
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - name: Install extension build prerequisites
         run: |
           sudo apt-get update
@@ -44,14 +57,62 @@ jobs:
         run: cargo install cargo-pgrx --version 0.20.0 --locked
       - name: Initialize PostgreSQL target
         run: cargo pgrx init ${{ matrix.pg-init-flag }} download
-      - name: Generate and inspect dependency lock
+      - name: Generate and inspect reproducible dependency lock
         working-directory: extensions/snarg-pq-ed25519
         run: |
-          cargo generate-lockfile
+          if [ -f Cargo.lock ]; then
+            echo "Using committed dependency lockfile"
+            cargo metadata --locked --format-version 1 --no-deps >/dev/null
+          else
+            echo "No committed lockfile yet; generate an interim lock for first resolution"
+            cargo generate-lockfile
+          fi
           cargo tree --locked -i aws-lc-rs
           cargo tree --locked -i pgrx
+      - name: Preserve generated dependency lock for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: tenant-assertion-cargo-lock-${{ matrix.pg-version }}
+          path: extensions/snarg-pq-ed25519/Cargo.lock
+          if-no-files-found: error
+          retention-days: 7
       - name: Run PostgreSQL integration tests
         run: |
           cargo pgrx test --manifest-path extensions/snarg-pq-ed25519/Cargo.toml \
             ${{ matrix.pg-version }} --no-default-features --features ${{ matrix.feature }} \
             --cargo=--locked
+
+  publish-verified-lockfile:
+    name: Publish verified dependency lockfile
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    needs: pgrx-verifier
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+      - name: Download PostgreSQL 16 verified lockfile
+        uses: actions/download-artifact@v4
+        with:
+          name: tenant-assertion-cargo-lock-pg16
+          path: /tmp/tenant-assertion-lock
+      - name: Commit verified lockfile to the PR branch
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          install -D /tmp/tenant-assertion-lock/Cargo.lock extensions/snarg-pq-ed25519/Cargo.lock
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add extensions/snarg-pq-ed25519/Cargo.lock
+          if git diff --cached --quiet; then
+            echo "Lockfile already committed; nothing to do"
+            exit 0
+          fi
+          git commit -m "build: pin PostgreSQL verifier dependency graph"
+          git fetch origin "${HEAD_REF}"
+          git rebase "origin/${HEAD_REF}"
+          git push origin "HEAD:${HEAD_REF}"
