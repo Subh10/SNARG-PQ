@@ -28,6 +28,14 @@ fn snarg_pq_verify_tenant_assertion_v1(
     tenant_assertion_v1::verify_detached(&payload, &public_key, &signature).is_ok()
 }
 
+/// Return the SQL-visible version of the installed verifier provider.
+/// This is intentionally a small, stable metadata API that can be added by
+/// the 0.1.0-to-0.1.1 extension migration and checked after ALTER EXTENSION.
+#[pg_extern(immutable, strict, parallel_safe)]
+fn snarg_pq_ed25519_provider_version() -> &'static str {
+    "0.1.1"
+}
+
 #[cfg(any(test, feature = "pg_test"))]
 #[pg_schema]
 mod tests {
