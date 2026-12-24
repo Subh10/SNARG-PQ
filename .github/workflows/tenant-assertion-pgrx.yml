@@ -87,7 +87,7 @@ jobs:
       - name: Inspect generated SQL for the versioned provider metadata API
         working-directory: extensions/snarg-pq-ed25519
         run: |
-          cargo pgrx schema --manifest-path Cargo.toml --no-default-features --features pg16 pg16 > /tmp/snarg-pq-ed25519-schema.sql
+          cargo pgrx schema --manifest-path Cargo.toml --no-default-features --features "${{ matrix.pg_version }}" "${{ matrix.pg_version }}" > /tmp/snarg-pq-ed25519-schema.sql
           grep -n -A8 -B2 "snarg_pq_ed25519_provider_version" /tmp/snarg-pq-ed25519-schema.sql
           cat /tmp/snarg-pq-ed25519-schema.sql
       - name: Verify fresh-database installation ownership and runtime restrictions
