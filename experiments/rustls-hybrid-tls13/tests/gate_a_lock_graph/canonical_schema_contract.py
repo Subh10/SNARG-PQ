@@ -74,7 +74,7 @@ def main() -> int:
                 DO $role$
                 BEGIN
                     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'snarg_control_owner') THEN
-                        CREATE ROLE snarg_control_owner NOLOGIN;
+                        EXECUTE 'CREATE ROLE snarg_control_owner NOLOGIN';
                     END IF;
                 END
                 $role$;
