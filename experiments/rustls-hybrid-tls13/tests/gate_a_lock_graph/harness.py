@@ -44,7 +44,11 @@ def main() -> int:
     if not args.dsn:
         parser.error("--dsn or GATE_A_DATABASE_URL is required")
     parsed = urlparse(args.dsn)
-    host = parsed.hostname or "localhost"
+    if parsed.scheme not in ("postgres", "postgresql") or not parsed.hostname:
+        raise SystemExit(
+            "DSN must be a PostgreSQL URL with an explicit host; libpq keyword DSNs are not accepted"
+        )
+    host = parsed.hostname
     if not loopback(host):
         raise SystemExit("Refusing non-loopback PostgreSQL host; Gate A harness is disposable-CI-only")
 
