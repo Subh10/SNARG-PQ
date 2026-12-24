@@ -181,3 +181,45 @@ This closes the isolated extension packaging/upgrade/ownership test gate for tha
 - Runtime authority grants: **remain absent**.
 
 The next implementation step is the protected verifier boundary and its trust-anchor/challenge data model. Do not grant application roles direct access to the verifier, trust-anchor, challenge, or binding tables while that work is incomplete.
+
+
+## 10. Protected verifier boundary design decision (2026-12-24)
+
+The PR #257 provider is a **cryptographic primitive**, not the application-facing verifier API. Its SQL signature accepts a public key as an argument, so it must never be exposed directly as an authorization interface.
+
+The next implementation is split into two privilege layers:
+
+1. **Provider primitive (extension-owned):** the pgrx function verifies the exact binary payload and detached Ed25519 signature. It has no authority to create identity bindings, consume challenges, or decide permissions.
+2. **Trusted database verifier (canonical owner):** a fixed-search-path `SECURITY DEFINER` function in a separately protected `snarg_identity` schema obtains the public key from the protected trust-anchor registry, calls the provider primitive, validates transaction/challenge context, consumes the challenge, and writes the verifier-owned binding atomically.
+
+### Required privilege arrangement
+
+- Revoke provider primitive EXECUTE from PUBLIC immediately after extension installation.
+- Grant EXECUTE on the primitive only to the dedicated non-login identity-function owner (or the exact canonical owner role selected by the migration); do not grant it to application runtime roles.
+- Own `snarg_identity` tables and SECURITY DEFINER functions with a dedicated NOLOGIN role. The deployment migrator may assume that owner only through the existing narrowly scoped SET-only membership arrangement.
+- Revoke all schema/table/function privileges from PUBLIC. Runtime roles receive EXECUTE only on the minimal challenge/request and protected-operation entry points after the full end-to-end gate passes.
+- The trusted verifier must not accept a caller-selected public key, issuer, subject, tenant, actor type, audience, permission, or authorization epoch as independent trusted inputs. It accepts the signed assertion bytes and signature plus only the minimum challenge handle needed to locate server-created state.
+- The verifier parses the key ID and signed claims from the original payload for lookup and policy checks, but verifies the signature over the original payload bytes without re-serialization.
+- The trust-anchor row supplies the public key and exact allowed issuer/audience/key lifecycle. The assertion's key ID is a lookup selector, never proof of trust by itself.
+- The challenge row binds nonce, backend PID, top-level transaction ID, exact expected operation scope, issue/expiry window, and single-use state. The verifier checks these against both the assertion and live PostgreSQL transaction context.
+- Challenge consumption, binding insertion, and later canonical authority decision must share the same pinned backend and explicit top-level transaction. Any error rolls back the complete unit.
+- The binding table is not directly selectable or writable by application roles. Only the canonical authority decision function may consume it.
+
+### Implementation gates before any runtime grant
+
+A disposable PostgreSQL 16/17 integration harness must prove:
+
+1. The ordinary runtime cannot execute the raw provider primitive or provide its own public key through any callable authorization route.
+2. The ordinary runtime cannot read or mutate trust anchors, challenges, or verified bindings.
+3. A valid assertion succeeds only with a matching active trust anchor and matching one-time challenge.
+4. Wrong key ID, issuer, audience, tenant, subject, actor type, scope, backend PID, transaction ID, nonce, expiry, signature, or stale authority epoch fails closed.
+5. Replay fails; rollback restores challenge usability only when the whole transaction rolled back; a committed challenge cannot be consumed twice.
+6. A binding cannot be reused on a different backend or top-level transaction, including after pool reuse.
+7. The trusted verifier cannot be called with arbitrary caller-supplied identity claims or a caller-supplied public key.
+8. All lock acquisition follows the PR #252/#253 order and authorization/revocation race tests pass.
+9. Audit/decision evidence is atomic with the protected operation.
+10. The complete path passes under distinct non-owner, non-superuser, non-`BYPASSRLS` runtime roles on PostgreSQL 16 and 17.
+
+### Explicit non-decision
+
+This design does not yet select production signing-key custody, authorize a KMS/HSM integration, approve the extension for production, or grant runtime privileges. It is the boundary design for the next isolated implementation PR. The provider primitive's 8/8 CI result is not evidence that this trusted wrapper or end-to-end authorization path exists.
