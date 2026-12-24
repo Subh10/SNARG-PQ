@@ -120,6 +120,19 @@ The audit enqueue trigger inserts an outbox row referencing the audit event. Tes
 
 Test broker timeout, client cancellation, statement timeout, lock timeout, backend termination, network disconnect, transaction rollback, and pool reuse. Every failed path must release row/relation/advisory locks and leave no committed challenge consumption, binding, protected operation, or audit evidence inconsistent with the outcome. The next borrower of a pooled backend must not inherit transaction identity.
 
+
+### H. Model A staged identity-write boundary
+
+Model A is selected for design work only. These tests must prove the narrow preparatory-write exception without weakening the canonical authority pre-write rule.
+
+- Challenge issuance may insert only the backend/xact-bound challenge before broker signing. Prove the insert has no trigger, FK action, audit/outbox side effect, or hidden lock on any canonical authority object.
+- After assertion verification, challenge consumption must be a conditional single-use transition while the exact trust-anchor lock is held. Prove a concurrent verifier loses cleanly and cannot create a binding.
+- Verified-binding creation may occur only after successful trust-anchor verification and challenge consumption, and before any principal, tenant, membership, catalogue, or tenant-authority-state lock is acquired.
+- Prove challenge and binding operations never acquire a later lock class, and no preparatory identity write touches authorization decisions or authority audit/outbox.
+- Prove every canonical authority mutation acquires its complete canonical lock set before its first authority write; the preparatory identity exception must not be callable as a general early-write bypass.
+- Prove challenge issuance, challenge consumption, binding creation, protected operation, authorization decision, and required evidence remain in one explicit top-level transaction on one pinned backend. Force rollback, cancellation, timeout, backend termination, and connection loss at each phase; assert no committed challenge consumption, reusable binding, protected operation, or partial evidence remains.
+- Run these schedules on PostgreSQL 16 and 17 under the intended least-privilege role boundary. Capture the actual lock graph and confirm the identity-to-authority class order is never inverted.
+
 ## 4. Test harness requirements
 
 Run the same deterministic scenarios on PostgreSQL 16 and 17.
