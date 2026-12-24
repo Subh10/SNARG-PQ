@@ -223,3 +223,30 @@ A disposable PostgreSQL 16/17 integration harness must prove:
 ### Explicit non-decision
 
 This design does not yet select production signing-key custody, authorize a KMS/HSM integration, approve the extension for production, or grant runtime privileges. It is the boundary design for the next isolated implementation PR. The provider primitive's 8/8 CI result is not evidence that this trusted wrapper or end-to-end authorization path exists.
+
+
+## 11. Extension bootstrap and owner-boundary reconciliation (2026-12-24)
+
+A source review of the canonical authority migration (PR #251) and the pgrx extension control/installation harness (PR #257) establishes an additional deployment constraint:
+
+- The provider control file declares `superuser = true`. A normal `snarg_control_migrator` LOGIN is explicitly non-superuser and must remain so. Therefore the provider cannot be installed by simply adding `CREATE EXTENSION` to the ordinary SQLx authority migration.
+- The provider installation harness creates the extension as a bootstrap superuser. The extension and its SQL functions are initially owned by that installer. The test harness demonstrates that a separate runtime role can be granted primitive EXECUTE, but that test grant is not the production privilege arrangement.
+- The extension currently defaults to the `public` schema. The canonical verifier must schema-qualify the primitive and the deployment must revoke PUBLIC EXECUTE before any application connection can use it. Do not rely on the default function ACL.
+- PR #251 creates `snarg_control_owner`, `snarg_control_migrator`, and `snarg_migration_ledger_owner`; it does not provision a dedicated `snarg_identity_owner`. The identity owner and its exact SET-only migrator membership must be explicitly designed and tested rather than assumed to exist.
+
+### Required two-stage deployment boundary
+
+1. **Privileged bootstrap stage (separate from application/migration runtime):** install the pinned provider extension on PostgreSQL 16 and 17, verify the expected extension version and object ownership, immediately revoke PUBLIC EXECUTE on every provider function, and grant the raw verifier primitive only to the dedicated NOLOGIN identity-function owner. Bootstrap credentials must not be present in the application runtime.
+2. **Non-superuser migration stage:** using the existing deployment migrator's narrowly scoped SET-only membership, create/own the `snarg_identity` schema, trust-anchor/challenge/binding tables, and fixed-search-path SECURITY DEFINER functions as `snarg_identity_owner`. The migrator itself must not own these objects or retain direct table privileges after migration.
+3. **Runtime stage (still gated):** grant no direct provider, trust-anchor, challenge, binding, or authority-table access. Runtime entry points remain withheld until the integrated PostgreSQL 16/17 adversarial test matrix passes.
+
+### Acceptance additions
+
+- Prove that the non-superuser migrator cannot install, update, relocate, or drop the superuser-only extension.
+- Prove that bootstrap installation leaves the extension and provider functions with the intended controlled owner and schema on both supported PostgreSQL versions.
+- Prove PUBLIC and all ordinary runtime roles lack EXECUTE on the raw primitive; only `snarg_identity_owner` can call it.
+- Prove the SECURITY DEFINER verifier can call the primitive without granting the application runtime any primitive privilege.
+- Prove the migration cannot accidentally create identity objects as the migrator LOGIN or canonical control owner.
+- Exercise clean installation and provider upgrade with the bootstrap stage followed by the non-superuser migration stage; test failure and rerun behavior at each boundary.
+
+This is a deployment/privilege constraint, not implementation completion. No extension bootstrap credentials, runtime grants, or production provider approval are introduced by this design note.
