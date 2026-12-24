@@ -95,6 +95,10 @@ jobs:
         run: |
           bash extensions/snarg-pq-ed25519/tests/test-extension-installation.sh \
             ${{ matrix.pg-version }} ${{ matrix.feature }}
+      - name: Verify privileged provider bootstrap and protected function ownership
+        run: |
+          bash extensions/snarg-pq-ed25519/tests/test-protected-provider-bootstrap.sh \
+            ${{ matrix.pg-version }} ${{ matrix.feature }}
 
 
   generate-sbom:
