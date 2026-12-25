@@ -242,7 +242,9 @@ def run_order_race(dsn: str, admin, first: str, suffix: str) -> dict:
     else:
         if final["memberships"] or waiter_result["outcome"] != "rejected_principal_not_active":
             raise AssertionError(f"revocation-first outcome mismatch: {final!r}, {waiter_result!r}")
-        expected_epoch = initial_epoch + 1
+        # No membership exists in this schedule, so the canonical principal
+        # trigger has no tenant row to fan out to; the epoch stays unchanged.
+        expected_epoch = initial_epoch
     if final["authorization_epoch"] != expected_epoch:
         raise AssertionError(
             f"unexpected authorization epoch: {final['authorization_epoch']} != {expected_epoch}"
