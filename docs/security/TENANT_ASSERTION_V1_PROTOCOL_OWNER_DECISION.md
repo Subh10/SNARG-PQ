@@ -56,6 +56,22 @@ The protocol owner and reviewers must resolve and record each item. A selection 
 8. **Independent conformance:** require an independently implemented encoder/decoder to reproduce the approved bytes and pass the same positive and negative corpus; the current Rust/PostgreSQL spike is not independent proof.
 9. **Alternative disposition:** explicitly reject/supersede PR #206 for v1 or reserve it for a separately versioned protocol. No mixed or dual v1 interpretation.
 
+### Condition 4 — PostgreSQL `xid8` mapping analysis (proposed; not yet approved)
+
+The PR #255 field is an unsigned 64-bit integer encoded as eight big-endian bytes. PostgreSQL's `pg_current_xact_id()` returns the top-level transaction ID as `xid8`; PostgreSQL documents `xid8` as a 64-bit full transaction ID that includes the 32-bit wraparound epoch and does not wrap during an installation's lifetime. The function also returns the top-level transaction ID when called inside a subtransaction. See the PostgreSQL 16 and 17 transaction-ID documentation.
+
+**Proposed canonical mapping for review:**
+
+1. The trusted challenge-issuance function obtains the value from `pg_current_xact_id()` on the same pinned backend and top-level transaction that will perform the protected operation. This intentionally assigns an XID if one has not yet been assigned; do not substitute `pg_current_xact_id_if_assigned()` if the protocol requires an unconditional transaction binding.
+2. At the broker boundary, represent the `xid8` value as its canonical unsigned decimal string, never as a JavaScript/JSON floating-point number or signed 64-bit `bigint`. Parse that decimal string with checked unsigned-64-bit parsing.
+3. Serialize the resulting value into the assertion's existing `transaction_id` field as exactly eight unsigned big-endian bytes.
+4. In the trusted verifier, decode those eight bytes as an unsigned 64-bit value and compare it to the live `pg_current_xact_id()` using a conversion path proven to preserve the complete unsigned range. Do not cast through signed SQL `bigint`, a 32-bit `xid`, or a floating-point representation. If the implementation uses canonical decimal text as the bridge, require PostgreSQL's `xid8` output and Rust's unsigned decimal formatting to match exactly and reject non-canonical decimal input.
+5. Keep the challenge's stored transaction identity in native `xid8` form where possible; the wire field is only its transport representation. Backend PID remains a separate binding component.
+
+This is a proposed mapping, not a verified PostgreSQL cast recipe. Before approval, implement a disposable PG16/PG17 proof that exercises low values, values around the 32-bit XID wrap boundary (epoch transition), values above signed `i64::MAX` where the server can represent them in test fixtures or a controlled conversion unit test, maximum unsigned values at the codec boundary, subtransaction calls, and equality/mismatch cases. Prove that no signed narrowing, epoch truncation, precision loss, or alternate textual spelling is accepted. The test must use the exact production conversion functions on both broker and verifier sides.
+
+**Current status:** mapping strategy proposed for review; no PG16/PG17 conversion proof yet. Condition 4 remains OPEN and blocks normative v1 approval.
+
 ## 4. Required approval metadata
 
 Complete this section only when the responsible people have actually reviewed and approved the normative specification.
