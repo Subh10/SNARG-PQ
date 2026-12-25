@@ -180,3 +180,52 @@ Complete this section only when the responsible people have actually reviewed an
 **PROVISIONAL DIRECTION: OPTION A SELECTED.** The project owner approved continuing with the PR #255 binary candidate, conditional on resolution of all nine items in §3 and independent security review. This does not constitute final normative protocol approval. The protocol owner/security reviewers must still complete §4 against the normative specification and conformance corpus.
 
 Gate A remains OPEN. No production parser/signer, schema, migration, grants, deployment, release, or merge is authorized by this provisional direction.
+
+
+### Condition 7 — trust-registry alignment analysis (proposed; not yet approved)
+
+The PR #255 codec establishes byte-level field limits, but the inspected trust design does not yet define a concrete registry schema or a complete comparison profile.
+
+**Observed candidate behavior in PR #255:**
+
+- issuer: non-empty valid UTF-8, maximum 128 UTF-8 octets.
+- audience: non-empty valid UTF-8, maximum 128 UTF-8 octets.
+- key_id: non-empty valid UTF-8, maximum 64 UTF-8 octets.
+- The codec rejects embedded NUL and preserves supplied bytes. It does not normalize Unicode, fold case, canonicalize URIs, or apply a field-specific character grammar.
+- Encoder and decoder enforce the same respective byte limits.
+
+**Observed trust-boundary design in PR #260:**
+
+- The verifier obtains the public key and expected issuer/audience constraints from a protected trust-anchor registry.
+- It resolves the assertion's key ID against that registry, then validates the signed issuer and audience against the selected registry record.
+- Key IDs are lookup selectors only; they do not establish trust.
+- Registry records are expected to carry key lifecycle state and validity intervals, with privileged control-plane updates and no ordinary runtime mutation.
+- The design leaves unresolved whether issuer/audience constraints are per-key or per-issuer, rotation overlap, and emergency-revocation propagation.
+
+**Schema and implementation gap:**
+
+- The inspected canonical migration 0001_canonical_authority.sql creates no trust-anchor table or snarg_identity registry schema.
+- PR #260 describes the registry conceptually but does not provide concrete column types, uniqueness constraints, byte-length checks, or exact comparison semantics.
+- PR #258's provider/bootstrap tests establish an isolated Ed25519 primitive and ownership boundary. They do not implement or validate registry lookup, issuer/audience matching, key-ID uniqueness, rotation, or revocation.
+- Consequently, no existing registry can currently be said to match the PR #255 field limits. The limits below are a proposed alignment requirement for a future reviewed registry migration, not a description of deployed DDL.
+
+**Proposed alignment contract for protocol-owner review:**
+
+1. Keep the v1 wire limits unchanged: issuer 1–128 UTF-8 octets, audience 1–128 UTF-8 octets, and key ID 1–64 UTF-8 octets. Registry constraints must use octet-length checks, not character-count limits, so wire and database enforce the same maximum.
+2. For v1, treat issuer and audience as exact, case-sensitive UTF-8 byte strings configured by the trusted broker and registry. Do not silently apply URI normalization, Unicode normalization, case folding, percent-decoding, or trailing-slash rewriting at any stage. If URI-semantic equivalence is required, define a versioned canonical URI profile and matching vectors before approval; do not leave behavior to library defaults.
+3. Restrict key IDs to a documented ASCII identifier grammar (candidate: [A-Za-z0-9][A-Za-z0-9._:-]{0,63}), with exact byte comparison. This avoids Unicode confusables and keeps the 64-octet maximum straightforward. This grammar is a proposal, not current codec behavior; parser and registry must both enforce it before it becomes normative.
+4. Make each registry record bind one key ID to one public key, one exact issuer value, and one exact audience value (or an explicitly enumerated audience set with a defined exact-match rule). Prefer registry-enforced uniqueness of key ID across the registry for v1 so lookup is unambiguous; if issuer-scoped key IDs are required instead, define the exact composite lookup and prove it cannot select an unintended key. Do not treat a caller-supplied issuer or audience as trusted lookup authority.
+5. Resolve key ID only to a candidate registry record. Require the record to be active and within its validity interval, verify the signature with its public key over the exact original payload bytes, and then require exact equality of the signed issuer and audience to the record's constraints. Unknown, ambiguous, inactive, expired, not-yet-valid, or revoked keys fail closed.
+6. Define key rotation as distinct key IDs with explicit activation/retirement windows. Define whether old keys remain valid for already-issued short-lived assertions, how emergency revocation overrides overlap, and how the verifier's trust-anchor row lock/revocation lock is retained through the top-level transaction. A successful signature must not race a revocation that should invalidate it.
+7. Keep private keys outside PostgreSQL. Registry writes and key lifecycle transitions remain privileged, audited control-plane operations; application/runtime roles must not create, update, revoke, or enumerate trust anchors. Persist only the minimum key identifier and verification evidence needed for audit, subject to the separate evidence-retention design.
+
+**Required conformance and lifecycle tests:**
+
+- Exact accepted/rejected byte lengths at 0, 1, maximum, and maximum-plus-one for issuer, audience, and key ID; include multi-byte UTF-8 to prove octet counting.
+- Invalid UTF-8, embedded NUL, NFC/NFD variants, case variants, URI scheme/host case, percent-encoding, and trailing-slash variants; assert exact comparison results rather than merely parser success.
+- Key IDs at grammar boundaries, non-ASCII/confusable characters, duplicate IDs, unknown IDs, and any proposed composite-key lookup behavior.
+- A valid signature with matching key/issuer/audience; wrong issuer, wrong audience, wrong key, altered key ID, ambiguous registry result, and caller attempts to supply trust material all fail closed.
+- Active, not-yet-valid, expired, retired, and emergency-revoked keys; overlapping rotation windows; concurrent verification versus revocation in both winner orders, proving the trust-anchor lock is held through transaction end.
+- PostgreSQL 16/17 parity, registry uniqueness/check constraints, and least-privilege denial of runtime registry reads/writes.
+
+**Current status:** PR #255 supplies the three field byte limits and exact-byte parser behavior. PR #260 supplies the conceptual trusted-registry boundary and key lifecycle requirements, but leaves comparison, uniqueness, rotation, and revocation details open. The canonical migration has no registry table, and PR #258 does not close that gap. Condition 7 remains OPEN and blocks normative v1 approval. The proposed exact-match and ASCII key-ID rules require protocol-owner and independent security review before adoption.
