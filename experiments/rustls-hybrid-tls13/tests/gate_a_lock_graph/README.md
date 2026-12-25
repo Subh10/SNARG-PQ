@@ -26,7 +26,7 @@ name begins with `snarg_gate_a_`. Use an explicit loopback host (`127.0.0.1`,
 ```sh
 python3 -m pip install psycopg2-binary
 export GATE_A_DATABASE_URL='postgresql://USER:PASSWORD@127.0.0.1:5432/snarg_gate_a_local'
-python3 experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/harness.py \
+python3 experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/harness.py \\
   --commit "$(git rev-parse HEAD)" --output gate-a-preflight.json
 ```
 
@@ -56,6 +56,19 @@ order. It uses no production identity function, creates no runtime grants, and
 does not establish protected-authorization correctness or Gate A acceptance.
 The scenario runs after the canonical migration contract on PostgreSQL 16 and
 17.
+
+The current membership-provisioning scenario,
+`scenarios/membership_provisioning.py`, exercises three schedules against the
+canonical migration: provisioning wins before revocation, revocation wins
+before provisioning, and two concurrent provisioners target the same
+principal/tenant. It observes the principal-row blocker with
+`pg_blocking_pids`, verifies that a revoked principal cannot receive a new
+membership, confirms the partial unique index permits only one live episode,
+and checks the real membership/principal epoch-trigger effects. The fixture
+uses separate physical connections and the candidate principal -> tenant ->
+membership -> tenant-authority-state lock order. It does not invoke a
+production provisioning function, issue runtime grants, or establish Gate A
+acceptance. It runs on PostgreSQL 16 and 17 after the canonical migration test.
 
 The remaining production-interface scenarios still require reviewed identity
 migrations and controlled authorization/provisioning APIs. Until those exist,
