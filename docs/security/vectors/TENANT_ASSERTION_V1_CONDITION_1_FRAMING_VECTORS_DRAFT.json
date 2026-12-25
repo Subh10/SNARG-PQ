@@ -1,6 +1,6 @@
 {
   "corpus_name": "SNARG-PQ Tenant Assertion v1 Condition 1 framing corpus",
-  "corpus_revision": "0.1.0-draft",
+  "corpus_revision": "0.2.0-draft",
   "status": "review fixture; not a normative protocol approval",
   "source_under_test": {
     "repository": "Subh10/SNARG-PQ",
@@ -431,5 +431,18 @@
     "No Ed25519 signature is claimed for C1-MIN-001; Condition 3 owns signature-boundary conformance.",
     "Semantic policy for decision_id zero, authorization epoch range, xid8 mapping, and text canonicality remains subject to Conditions 2 and 4-7.",
     "The current Rust implementation is the source under test, not an independent oracle."
-  ]
+  ],
+  "executable_harness_coverage": {
+    "harness_path": "docs/security/vectors/validate_tenant_assertion_v1_framing_corpus.py",
+    "cases_added": [
+      "Published C1-MIN-001 payload_hex is compared byte-for-byte against encoder output and asserted to be 113 octets.",
+      "Each text field is encoded and decoded at 0, 1, max-1, max, and max+1 octets; zero and max+1 reject.",
+      "Each field is tested with a correctly rebuilt empty value, embedded NUL, invalid UTF-8 (C0 AF), and valid multibyte UTF-8 exactly at its byte limit.",
+      "Each field's multibyte UTF-8 value is tested one octet above its byte limit.",
+      "Expiry before issue is rejected; equality rejects; exactly 60 seconds accepts; 61 seconds rejects.",
+      "All prefixes shorter than the 113-octet minimum payload reject.",
+      "u16 255 and 256 transition, u32 boundaries, and u64 values above signed-i64 and at unsigned maximum are checked."
+    ],
+    "qualification": "These are same-repository Python harness checks, not independent Condition 8 conformance evidence. Text normalization, URI comparison, xid8 mapping, authorization epoch range, decision identifier semantics, and signature transport remain owned by other conditions."
+  }
 }
