@@ -159,3 +159,18 @@ Compared this draft against PR #255 source file `crates/snarg-pq-core/src/tenant
 **Conformance-test gap:** the inspected tests do not include a dedicated minimum-length 113-octet valid payload vector. They also do not provide a complete independent field-boundary and integer-endianness corpus. The review checklist in Section 9 remains required; the 113-octet case must be added to the corpus before Condition 1 can close.
 
 This is a source-to-draft consistency review only. It does not establish independent implementation conformance, close Condition 1, approve the normative protocol, or authorize production code changes.
+
+
+## 12. Draft language-neutral framing corpus
+
+A machine-readable draft corpus is maintained at:
+
+`docs/security/vectors/TENANT_ASSERTION_V1_CONDITION_1_FRAMING_VECTORS_DRAFT.json`
+
+It includes an exact 113-octet minimum structural payload, a reproducible 939-octet maximum construction, 112-/940-octet rejection cases, actor and lifetime boundaries, text-field byte-boundary matrices, and unsigned big-endian u16/u32/u64 vectors (including u16 255/256 and u64 values above the signed-i64 boundary).
+
+The minimum vector is intentionally labelled **framing-only**. Its all-zero 16-octet decision identifier exercises the current parser's framing behavior; it does not decide the unresolved Condition 6 zero-value policy. No signature is supplied for that vector, and it does not close Condition 3.
+
+The corpus is a draft specification of test inputs and expected framing outcomes, not evidence that a second implementation has executed them. Condition 8 still requires an independently authored encoder/decoder, bidirectional cross-decoding, differential acceptance/rejection results, and reproducible CI evidence. Conditions 2 and 4–7 continue to own semantic constraints that cannot be inferred from this framing corpus.
+
+**Condition 1 status remains DRAFTED FOR REVIEW — NOT CLOSED.**
