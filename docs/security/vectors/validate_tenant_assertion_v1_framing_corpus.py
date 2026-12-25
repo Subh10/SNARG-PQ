@@ -127,7 +127,6 @@ def run() -> None:
     maximum = sample(maximum=True)
     assert len(minimum) == MIN_LENGTH, len(minimum)
     assert len(maximum) == MAX_LENGTH, len(maximum)
-    assert encode(**{}) if False else True  # keep encoder invocation explicit above
     assert decode(minimum)["fields"] == (b"t", b"s", b"i", b"a", b"k", b"o")
     assert decode(maximum)["actor"] == 3
 
