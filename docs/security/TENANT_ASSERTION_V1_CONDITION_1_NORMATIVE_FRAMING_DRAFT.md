@@ -142,3 +142,20 @@ Conditions 2–7 add the semantic and cross-boundary cases that cannot be settle
 7. Condition 8: independent encoder/decoder, language-neutral corpus, and differential CI evidence.
 
 **Condition 1 status: DRAFTED FOR REVIEW — NOT CLOSED.** No normative protocol approval, production implementation, schema change, migration, grants, deployment, release, or merge is authorized.
+
+
+## 11. Source-to-draft review record — 2026-12-26
+
+Compared this draft against PR #255 source file `crates/snarg-pq-core/src/tenant_assertion_v1.rs` at blob `9728bead679200b280fdf5a1560dcf528f49186d`.
+
+**Review result: no framing mismatch found in the inspected source.**
+
+- Header: source writes and reads the 8-octet `SNARGTID` magic, version byte `0x01`, and algorithm byte `0x01`.
+- Text fields: source encodes and decodes exactly six u16-BE length-prefixed UTF-8 fields in the documented order, with the documented per-field byte limits; it rejects empty, over-limit, NUL-containing, and invalid UTF-8 values.
+- Actor and fixed-width fields: source order and widths match the table; integer fields use big-endian conversions, and nonce/decision identifier are fixed 32-/16-octet arrays.
+- Lifetime and termination: source enforces expiry strictly after issue and a maximum 60-second interval; decoder rejects truncation and trailing bytes.
+- Structural bounds: the field widths and limits in the source yield 113 octets minimum and 939 maximum. The source enforces the 939-octet upper bound and its maximum-field test reaches exactly 939 octets.
+
+**Conformance-test gap:** the inspected tests do not include a dedicated minimum-length 113-octet valid payload vector. They also do not provide a complete independent field-boundary and integer-endianness corpus. The review checklist in Section 9 remains required; the 113-octet case must be added to the corpus before Condition 1 can close.
+
+This is a source-to-draft consistency review only. It does not establish independent implementation conformance, close Condition 1, approve the normative protocol, or authorize production code changes.
