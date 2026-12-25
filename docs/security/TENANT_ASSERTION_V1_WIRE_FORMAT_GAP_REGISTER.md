@@ -67,6 +67,20 @@ The candidate caps the payload at 939 bytes, rejects empty/oversized/NUL-contain
 - Whether the PostgreSQL parser and Rust parser have byte-for-byte parity for every malformed-input boundary. The PR #255 spike is experimental and is not an independent second implementation.
 - Whether the PR #206 deterministic-CBOR/COSE_Sign1 proposal is explicitly rejected or superseded. It must not coexist as an alternate interpretation of v1.
 
+## 2B. Candidate comparison — PR #255 binary record vs PR #206 CBOR/COSE
+
+| Decision area | PR #255 fixed-order binary candidate | PR #206 deterministic CBOR / COSE_Sign1 proposal |
+|---|---|---|
+| Repository evidence | Concrete Rust encoder/decoder, parser tests, positive payload/signature vector, and PostgreSQL experimental parser/verifier work. | Decision-closure proposal only; explicitly says product/security sign-off and cross-language vectors are required. |
+| Payload determinism | Explicit field order, fixed integer widths, big-endian integers, and length-prefixed UTF-8 strings are encoded directly in the candidate. | Deterministic CBOR requires a fully specified deterministic-encoding profile and strict duplicate/map-key/indefinite-length handling; PR #206 does not supply the claim map or vectors. |
+| Signature shape | Detached Ed25519 signature over domain prefix plus exact payload bytes. | COSE_Sign1 is a signed-message structure that normally carries protected headers, payload representation and signature together; its exact mapping to PR #260's detached-signature API/domain separation is not defined in PR #206. |
+| Implementation maturity | More implementation evidence exists, but only as an experimental candidate and not as an independently interoperable normative protocol. | Less implementation evidence in the inspected artifact; no assertion-specific schema, reference implementation, or vectors were supplied there. |
+| Main approval work | Confirm field semantics and edge cases; verify PostgreSQL xid8 mapping; approve exact signature transport; obtain independent second implementation. | Define deterministic CBOR profile and claim schema; define COSE protected headers, external AAD/domain separation and payload treatment; reconcile whether signature remains detached; create vectors and independent implementations. |
+
+**Assessment:** PR #255 is the more concrete implementation candidate today; that does not automatically make it the safer or approved protocol. PR #206 is a proposal, not a completed alternative specification. In particular, the COSE_Sign1 envelope must not be assumed interchangeable with the detached-signature contract in PR #260. A protocol owner must make one explicit, versioned selection and document whether the other proposal is rejected or reserved for a future protocol version. Do not combine fields or signature rules from both candidates.
+
+**Suggested review posture (not an approval):** evaluate PR #255 first because it already has a concrete test vector and experimental parser work to audit. Retain it only if the xid8, authorization-epoch, decision-ID, string-canonicality, trust-registry and independent-interoperability gaps are resolved. Otherwise select a newly specified replacement under a new protocol decision/version; do not silently retrofit CBOR/COSE into v1.
+
 ## 3. Blocking wire-format decisions
 
 The protocol owner must resolve every item below in a normative specification. “Implementation-defined” or “whatever the serializer emits” is not acceptable.
