@@ -56,7 +56,7 @@ def encode(fields: tuple[bytes, ...], actor: int = 1, issued: int = 1,
             raw.decode("utf-8", errors="strict")
         except UnicodeDecodeError as exc:
             raise FramingError("invalid UTF-8") from exc
-        if not raw or len(raw) > limit or b"\\x00" in raw:
+        if not raw or len(raw) > limit or b"\x00" in raw:
             raise FramingError("invalid text field")
         out += u16(len(raw)) + raw
     if actor not in (1, 2, 3):
@@ -90,7 +90,7 @@ def decode(payload: bytes) -> dict[str, object]:
             raise FramingError("invalid or truncated text")
         raw = payload[pos:pos + size]
         pos += size
-        if b"\\x00" in raw:
+        if b"\x00" in raw:
             raise FramingError("embedded NUL")
         try:
             raw.decode("utf-8", errors="strict")
@@ -141,8 +141,8 @@ def sample(maximum: bool = False) -> bytes:
         fields = tuple(bytes((97 + i,)) * limit for i, limit in enumerate(LIMITS))
         return encode(fields, actor=3, issued=1, expires=61,
                       pid=0xFFFFFFFF, xid=0xFFFFFFFFFFFFFFFF,
-                      nonce=b"\\xa5" * 32, epoch=0xFFFFFFFFFFFFFFFF,
-                      decision=b"\\x5a" * 16)
+                      nonce=b"\xa5" * 32, epoch=0xFFFFFFFFFFFFFFFF,
+                      decision=b"\x5a" * 16)
     return encode((b"t", b"s", b"i", b"a", b"k", b"o"))
 
 
@@ -159,7 +159,7 @@ def replace_field(payload: bytes, field_index: int, raw: bytes) -> bytes:
 def multibyte_exact(limit: int) -> bytes:
     # UTF-8 é is two octets; use ASCII padding for odd byte limits.
     pairs = limit // 2
-    return (b"\\xc3\\xa9" * pairs) + (b"x" if limit % 2 else b"")
+    return (b"\xc3\xa9" * pairs) + (b"x" if limit % 2 else b"")
 
 
 def run() -> None:
@@ -173,18 +173,18 @@ def run() -> None:
     assert len(maximum) == MAX_LENGTH
     assert encode(tuple(decode(minimum)["fields"])) == minimum
     assert encode(tuple(decode(maximum)["fields"]), actor=3, issued=1, expires=61,
-                  pid=0xFFFFFFFF, xid=0xFFFFFFFFFFFFFFFF, nonce=b"\\xa5" * 32,
-                  epoch=0xFFFFFFFFFFFFFFFF, decision=b"\\x5a" * 16) == maximum
+                  pid=0xFFFFFFFF, xid=0xFFFFFFFFFFFFFFFF, nonce=b"\xa5" * 32,
+                  epoch=0xFFFFFFFFFFFFFFFF, decision=b"\x5a" * 16) == maximum
 
     # Every prefix shorter than the valid minimum must reject.
     for end in range(len(minimum)):
         must_reject_payload(minimum[:end], f"truncation at {end}")
 
-    must_reject_payload(minimum + b"\\x00", "trailing byte")
-    must_reject_payload(maximum + b"\\x00", "940-byte payload")
+    must_reject_payload(minimum + b"\x00", "trailing byte")
+    must_reject_payload(maximum + b"\x00", "940-byte payload")
     must_reject_payload(b"X" + minimum[1:], "bad magic")
-    must_reject_payload(minimum[:8] + b"\\x02" + minimum[9:], "bad version")
-    must_reject_payload(minimum[:9] + b"\\x02" + minimum[10:], "bad algorithm")
+    must_reject_payload(minimum[:8] + b"\x02" + minimum[9:], "bad version")
+    must_reject_payload(minimum[:9] + b"\x02" + minimum[10:], "bad algorithm")
 
     # Exercise every field at 0, 1, max-1, max, and max+1 octets.
     for i, (name, limit) in enumerate(zip(FIELD_NAMES, LIMITS)):
@@ -202,9 +202,9 @@ def run() -> None:
         # Rebuild a valid payload so rejection is caused by this field itself.
         empty = replace_field(minimum, i, b"")
         must_reject_payload(empty, f"{name} empty field")
-        nulled = replace_field(minimum, i, b"\\x00")
+        nulled = replace_field(minimum, i, b"\x00")
         must_reject_payload(nulled, f"{name} embedded NUL")
-        invalid_utf8 = replace_field(minimum, i, b"\\xc0\\xaf")
+        invalid_utf8 = replace_field(minimum, i, b"\xc0\xaf")
         must_reject_payload(invalid_utf8, f"{name} invalid UTF-8")
 
         exact_utf8 = multibyte_exact(limit)
