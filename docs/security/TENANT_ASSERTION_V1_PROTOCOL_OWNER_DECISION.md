@@ -275,3 +275,34 @@ The PR #255 codec establishes byte-level field limits, but the inspected trust d
 - Conditions 1–7 are still open or provisional. Therefore a complete authoritative corpus cannot be frozen until the normative framing, text semantics, signature transport, xid8 mapping, epoch semantics, decision-reference lifecycle, and trust-registry rules are resolved.
 
 **Current status:** no independent implementation or complete cross-implementation conformance corpus was found in the inspected PR #255 candidate, PR #258 provider tests, or PR #269 decision record. Condition 8 remains OPEN and blocks normative v1 approval. This analysis does not authorize a second implementation, production parser/signer changes, schema changes, migration, grants, deployment, release, or merge.
+
+
+### Condition 9 — disposition of the CBOR/COSE alternative (proposed; not yet approved)
+
+**Proposal located:** PR #206, titled "docs(security): close tenant authority schema decisions", contains decision-matrix item 8 proposing deterministic CBOR (RFC 8949) as the assertion encoding candidate and COSE_Sign1 as the signature-envelope candidate. The proposal makes this subject to independent cryptographic review and cross-language vectors; it does not establish an implemented or approved protocol. PR #206 is open, draft, and unmerged.
+
+**Competing v1 candidates:**
+
+- PR #255 supplies a fixed-order binary payload with explicit field lengths and a detached 64-byte Ed25519 signature over the exact domain-prefixed payload bytes. It is the provisional Option A direction recorded in this decision document, not final normative approval.
+- PR #206 proposes deterministic CBOR plus a COSE_Sign1 envelope. COSE_Sign1 has its own protected-header, payload, and signature structure and cannot be treated as an interchangeable transport wrapper around the PR #255 detached-signature contract without a separately specified profile.
+- The inspected PR #206 decision proposal does not itself provide a complete assertion-specific CBOR schema/profile, complete positive and negative byte corpus, an independent encoder/decoder, or cross-implementation conformance evidence.
+- The inspected PR #255 Rust implementation and its positive fixture do not prove the CBOR/COSE candidate or settle the architectural comparison.
+
+**Proposed disposition for protocol-owner review:**
+
+1. Do not adopt CBOR/COSE as a second interpretation of Tenant Assertion v1. V1 must have exactly one normative payload framing and one normative signature construction.
+2. Retain PR #255's fixed-order binary candidate as the sole provisional v1 direction, consistent with the previously recorded Option A decision. This remains conditional on closure of Conditions 1–8 and independent security review.
+3. Explicitly reserve deterministic CBOR plus a precisely profiled COSE_Sign1 construction for a possible future, separately versioned protocol (candidate v2). Reservation is not approval, implementation authorization, or a commitment to ship v2.
+4. A future CBOR/COSE version must define its own assertion schema, deterministic encoding profile, permitted CBOR types and tags, duplicate/unknown-field handling, integer and text constraints, protected-header parameters, algorithm identification, payload-detachment rules, external AAD/domain separation, key selection and trust semantics, and canonical positive/negative vectors.
+5. Any future alternative must have independent implementations and cross-language conformance evidence equivalent to Condition 8, plus a migration and downgrade-prevention plan. A verifier must reject an assertion whose version/format is unsupported; it must never guess the format from payload bytes or retry verification under another format.
+6. Update PR #206's decision record or its successor to mark the CBOR/COSE row as reserved for a future separately versioned protocol, if and only if the protocol owner accepts this disposition. Until then, PR #206 remains an unapproved proposal and must not be represented as formally rejected or superseded.
+7. Do not alter PR #255's wire format, production parser/signer, schema, migrations, grants, or runtime behavior as part of this documentation analysis.
+
+**Required decision evidence:**
+
+- A protocol-owner record explicitly states the v1 choice and the non-v1 status of the CBOR/COSE proposal.
+- The record explains that COSE_Sign1 and detached Ed25519 signatures are distinct constructions and cannot share a v1 interpretation.
+- PR #206's final disposition is reflected consistently in the authoritative decision record and any superseding architecture decision.
+- If CBOR/COSE is ever reconsidered, the review includes an explicit version boundary, complete profile, independent implementations, conformance corpus, downgrade tests, and interoperability plan.
+
+**Current status:** PR #206 contains a CBOR/COSE proposal in its authority decision matrix; no inspected artifact establishes that proposal as implemented, independently validated, or approved. PR #255 remains the provisional v1 candidate. Condition 9 remains OPEN pending explicit protocol-owner acceptance of the proposed disposition and consistent closure of PR #206's competing proposal. Tenant Assertion v1 is not normatively approved.
