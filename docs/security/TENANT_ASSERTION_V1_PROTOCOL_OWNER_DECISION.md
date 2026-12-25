@@ -229,3 +229,49 @@ The PR #255 codec establishes byte-level field limits, but the inspected trust d
 - PostgreSQL 16/17 parity, registry uniqueness/check constraints, and least-privilege denial of runtime registry reads/writes.
 
 **Current status:** PR #255 supplies the three field byte limits and exact-byte parser behavior. PR #260 supplies the conceptual trusted-registry boundary and key lifecycle requirements, but leaves comparison, uniqueness, rotation, and revocation details open. The canonical migration has no registry table, and PR #258 does not close that gap. Condition 7 remains OPEN and blocks normative v1 approval. The proposed exact-match and ASCII key-ID rules require protocol-owner and independent security review before adoption.
+
+
+### Condition 8 — independent conformance analysis (proposed; not yet approved)
+
+**What exists in the reference candidate:**
+
+- PR #255 contains one Rust implementation in \`crates/snarg-pq-core/src/tenant_assertion_v1.rs\`.
+- The Rust test module embeds one positive payload vector (199 bytes), one 32-byte Ed25519 public key, and one 64-byte detached signature. It checks that the Rust encoder reproduces the embedded payload hex and that the Rust verifier accepts the signature.
+- The same Rust module tests selected malformed conditions, including invalid actor/lifetime and empty, oversized, or NUL-containing strings. The decoder also rejects malformed framing, invalid UTF-8, truncation, and trailing bytes.
+- PR #258's PostgreSQL provider/bootstrap tests exercise the SQL-callable Ed25519 primitive and ownership/privilege boundaries. They do not implement a second Tenant Assertion encoder/decoder or establish independent protocol interpretation.
+- The PostgreSQL provider delegates to the same shared Rust core implementation. A Rust test and a PostgreSQL wrapper around that same core are useful integration evidence, but they are not independent encoder/decoder implementations.
+
+**Independence requirement:**
+
+1. Commission a second implementation in a different codebase and preferably a different language/runtime, written from the approved normative specification—not translated line-by-line from the Rust source or generated from its implementation.
+2. The independent implementation must separately encode and decode every field, enforce all field limits and semantic rules, reject non-canonical or malformed inputs, and verify detached Ed25519 signatures over the exact domain-prefixed original bytes.
+3. It must not call, link, bind to, or reuse the Rust codec as its serialization oracle. Shared cryptographic libraries are acceptable only if their use is documented; serialization, parsing, validation, and byte construction must be independently implemented.
+4. Both implementations must consume the same versioned, language-neutral corpus. Each implementation must run as a producer and consumer: encode canonical structured cases and compare exact bytes; decode bytes produced by the other implementation; and independently classify every positive and negative vector.
+5. Any disagreement is a release-blocking failure. Do not resolve disagreements by changing expected outputs to match one implementation. First determine whether the normative specification is ambiguous, then correct the specification and regenerate the corpus under review.
+
+**Required corpus structure:**
+
+- A machine-readable manifest with protocol version, case ID, category, expected accept/reject result, expected error class where normative, and checksum of each byte artifact.
+- Separate exact payload, detached signature, and public-key octet artifacts. Hex may be used as a human-readable representation, but the manifest must state the decoded octets and lengths unambiguously.
+- Positive vectors covering every actor type, every field, minimum and maximum lengths, multi-byte UTF-8 where permitted, integer boundaries, lifetime boundaries, nonce and 16-byte reference handling, and valid Ed25519 signatures.
+- Negative vectors covering every truncated field boundary, wrong magic/version/algorithm, zero or oversized lengths, invalid UTF-8, embedded NUL, invalid actor, invalid or excessive lifetime, integer overflow/range failures, trailing bytes, malformed key/signature lengths, altered payload/signature, wrong domain prefix, and all semantic comparison rules approved under Conditions 2 and 7.
+- Differential vectors for the exact issuer/audience/key-ID matching behavior, authorization-epoch range, transaction-ID mapping, and decision-reference semantics once Conditions 2–7 are normatively resolved.
+- Deterministic generation instructions, corpus version, immutable source commit, SHA-256 checksums, and a reviewable record of who generated and independently verified the corpus.
+
+**Required cross-implementation checks:**
+
+- Rust reference encoder output equals independent encoder output byte-for-byte for every positive structured case.
+- Rust decoder and independent decoder accept and decode each other's positive payloads to identical typed field values.
+- Both decoders reject every negative payload; where error classes are normative, both report the specified class. Implementation-specific internal error messages need not match.
+- Both verifiers accept every valid payload/key/signature tuple and reject tampered payloads, wrong signatures, wrong public keys, wrong domain separation, and invalid lengths.
+- Re-encoding a successfully decoded canonical payload reproduces the exact original bytes. No decoder may silently normalize or rewrite signed bytes.
+- Run the full corpus in CI for both implementations and preserve machine-readable results and corpus checksums as review artifacts. Include fuzz/property tests as additional coverage, not as a replacement for fixed vectors.
+
+**Current evidence and gap:**
+
+- The current Rust positive vector is an internal reference fixture, not an independently generated protocol oracle.
+- The PostgreSQL extension calls the shared Rust core; it does not satisfy the independent encoder/decoder requirement.
+- No inspected PR or repository artifact supplies a separately implemented encoder/decoder, an independently generated complete positive/negative corpus, or a differential CI report.
+- Conditions 1–7 are still open or provisional. Therefore a complete authoritative corpus cannot be frozen until the normative framing, text semantics, signature transport, xid8 mapping, epoch semantics, decision-reference lifecycle, and trust-registry rules are resolved.
+
+**Current status:** no independent implementation or complete cross-implementation conformance corpus was found in the inspected PR #255 candidate, PR #258 provider tests, or PR #269 decision record. Condition 8 remains OPEN and blocks normative v1 approval. This analysis does not authorize a second implementation, production parser/signer changes, schema changes, migration, grants, deployment, release, or merge.
