@@ -56,6 +56,29 @@ The protocol owner and reviewers must resolve and record each item. A selection 
 8. **Independent conformance:** require an independently implemented encoder/decoder to reproduce the approved bytes and pass the same positive and negative corpus; the current Rust/PostgreSQL spike is not independent proof.
 9. **Alternative disposition:** explicitly reject/supersede PR #206 for v1 or reserve it for a separately versioned protocol. No mixed or dual v1 interpretation.
 
+### Condition 2 — UTF-8 and Unicode canonicality analysis (proposed; not yet approved)
+
+The PR #255 Rust codec currently:
+- accepts any non-empty, valid UTF-8 byte sequence within each field's byte limit;
+- rejects embedded NUL bytes;
+- preserves the original UTF-8 bytes during encoding/decoding;
+- performs no Unicode normalization, case folding, URI normalization, or identifier-specific validation.
+
+Therefore two visually or canonically equivalent Unicode strings can remain distinct byte strings and may resolve differently in upstream identity/trust systems. The current parser is deterministic at the byte level, but the semantic comparison policy is not yet specified.
+
+**Required protocol-owner decision:**
+
+1. Define each field as either an opaque, case-sensitive identifier compared by exact UTF-8 octets, or a typed value with a separately specified canonical grammar.
+2. Do not silently normalize after signature verification or re-serialize claims to verify signatures. The signature always covers the original payload bytes.
+3. For issuer and audience, specify exact URI/string comparison rules, including scheme/host case, percent-encoding, trailing slash, Unicode/IDNA handling, and whether comparison is exact bytes or a canonical URI profile. The trust registry and broker must implement the same rule.
+4. For key ID and operation scope, strongly consider an ASCII-only restricted grammar to avoid Unicode confusables and ambiguous normalization. If Unicode is retained, define a versioned normalization profile and reject non-normalized input rather than silently rewriting it.
+5. For tenant ID and subject ID, decide whether the canonical authority system treats them as opaque case-sensitive UTF-8 identifiers or requires an upstream canonical form. Their exact bytes must map unambiguously to the same principal/tenant records in the broker and database.
+6. Preserve the existing NUL rejection and byte-length limits, and explicitly state that limits are measured in UTF-8 octets, not Unicode code points or grapheme clusters.
+
+**Conformance cases required:** ASCII boundary values; multi-byte UTF-8 at each byte limit; malformed, overlong, surrogate and out-of-range UTF-8 encodings; embedded NUL; NFC/NFD pairs; combining marks; case variants; visually confusable characters; URI host/scheme case and percent-encoding variants; trailing slash variants; and byte-for-byte equality across Rust, broker and PostgreSQL. The suite must assert both accepted bytes and the exact comparison outcome for each typed field.
+
+**Current status:** parser behavior is known, but the semantic canonicality and comparison profile is undecided. Condition 2 remains OPEN and blocks normative v1 approval.
+
 ### Condition 4 — PostgreSQL `xid8` mapping analysis (proposed; not yet approved)
 
 The PR #255 field is an unsigned 64-bit integer encoded as eight big-endian bytes. PostgreSQL's `pg_current_xact_id()` returns the top-level transaction ID as `xid8`; PostgreSQL documents `xid8` as a 64-bit full transaction ID that includes the 32-bit wraparound epoch and does not wrap during an installation's lifetime. The function also returns the top-level transaction ID when called inside a subtransaction. See the PostgreSQL 16 and 17 transaction-ID documentation.
