@@ -66,7 +66,11 @@ principal/tenant. It observes the principal-row blocker with
 membership, confirms the partial unique index permits only one live episode,
 and checks the real membership/principal epoch-trigger effects. The fixture
 uses separate physical connections and the candidate principal -> tenant ->
-membership -> tenant-authority-state lock order. It does not invoke a
+membership -> tenant-authority-state lock order. In the revocation-first
+schedule, no membership exists yet, so the canonical principal trigger has no
+tenant row to fan out to and the tenant authorization epoch correctly remains
+unchanged. The original expected increment was an incorrect fixture assertion,
+not a migration or PostgreSQL failure. It does not invoke a
 production provisioning function, issue runtime grants, or establish Gate A
 acceptance. It runs on PostgreSQL 16 and 17 after the canonical migration test.
 
