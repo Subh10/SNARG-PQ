@@ -132,6 +132,26 @@ The PR #255 wire field is named `membership_version: u64`. That name is misleadi
 
 **Current status:** the canonical schema provides a tenant-scoped `authorization_epoch` and trigger-based increments, while PR #255 carries the value in a field named `membership_version`. The proposed semantic mapping is clear, but complete mutation-path coverage, concurrency proof, wire/storage range conformance, and normative owner approval remain outstanding. Condition 5 remains OPEN.
 
+### Condition 6 — Decision identifier semantics and lifecycle (proposed; not yet approved)
+
+The PR #255 candidate encodes `decision_id` as a required fixed 16-byte field. Its Rust type is `[u8; 16]`, so the current wire format does not support omission. The fixture supplies a sample 16-byte value, but the codec does not define its creator, namespace, uniqueness scope, zero-value policy, retry behavior, or relationship to the database authorization decision.
+
+The canonical authority schema currently uses a different identifier: `snarg_control.authorization_decisions.decision_id` is a PostgreSQL `bigint GENERATED ALWAYS AS IDENTITY` primary key created by the database when the authorization decision row is inserted. It is not a 16-byte value and cannot be the source of a field that the broker must sign before database verification/authorization. The schema separately has a textual `correlation_id`. PR #260's verifier design does not currently assign the assertion's 16-byte field a lifecycle or equate it to the database-generated decision key.
+
+**Proposed protocol-owner decision:**
+
+1. Keep the 16-byte field required in v1 for fixed-layout compatibility, but define it as a **broker-generated authorization-attempt reference** (not the final database authorization decision ID). Rename its semantic label in the normative specification to `broker_decision_ref` or `authorization_attempt_id`; `decision_id` is a legacy wire-slot name only.
+2. The trusted broker generates a cryptographically random 128-bit value for each newly issued challenge/assertion attempt, before signing. The broker must not accept this value from an untrusted caller. Require a nonzero value.
+3. The value identifies the broker's signed authorization attempt / assertion instance. It does not mean the request was allowed, does not grant authority, is not a permission decision, and must not be used as a substitute for challenge ID, nonce, correlation ID, or database decision primary key.
+4. The database authorization function creates its own canonical `authorization_decisions.decision_id` (currently bigint identity) when it records the allow/deny outcome. If durable linkage is required, persist the 16-byte broker reference as a separately typed evidence attribute on that decision row in a future reviewed migration, and preserve the database-generated ID as the canonical decision-row key. Do not cast, truncate, hash-to-fit, or otherwise coerce one identifier into the other.
+5. The broker reference must be covered by the assertion signature and immutable once signed. A retry that creates a new challenge/assertion gets a new reference; retransmission of the same signed assertion within the same challenge retains the same reference and is still subject to single-use challenge enforcement. The database must not treat this field alone as replay protection or idempotency authorization.
+6. Define uniqueness and retention scope in the normative spec. At minimum, require uniqueness within the broker's issuer namespace and retain the issuer/key context needed to disambiguate it. Cross-issuer global uniqueness must not be assumed unless explicitly enforced.
+7. If the project does not want a broker-generated attempt reference, do not silently reinterpret the slot as the database decision ID. Select a replacement v1 field semantics before normative approval; changing field width/order requires a new wire version.
+
+**Required tests:** zero and nonzero 16-byte values; independent broker-generated vectors; same-attempt retransmission; new-attempt retry; two issuers producing the same 16-byte value without namespace collision; signed-byte tampering; challenge replay rejection independent of the identifier; linkage to a database-generated bigint decision row without coercion; rollback leaves neither decision nor durable linkage; allow and deny outcomes each produce their own database decision row.
+
+**Current status:** the wire slot is required and 16 bytes, while the canonical database decision primary key is a separately generated bigint. No inspected design establishes a broker decision lifecycle or durable linkage. The proposed broker-generated attempt-reference interpretation resolves the type/lifecycle mismatch as a candidate direction, but it is not owner-approved and requires normative wording, evidence-schema alignment, and tests. Condition 6 remains OPEN.
+
 ## 4. Required approval metadata
 
 Complete this section only when the responsible people have actually reviewed and approved the normative specification.
