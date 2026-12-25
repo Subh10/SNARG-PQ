@@ -1,12 +1,12 @@
 # Tenant Assertion v1 — Protocol Owner Decision Record
 
-**Status:** awaiting explicit protocol-owner decision. This record is a sign-off instrument, not an approval and not a normative wire specification.
+**Status:** Option A provisionally selected by the project owner, subject to all nine conditions in §3 and independent security review. This is a direction decision only—not normative protocol approval or production authorization.
 
 ## 1. Decision required
 
 Select exactly one disposition for the v1 wire format:
 
-- [ ] **A — Adopt the PR #255 fixed-order binary candidate**, subject to the mandatory conditions in §3.
+- [x] **A — Provisionally proceed with the PR #255 fixed-order binary candidate**, subject to the mandatory conditions in §3 and independent security review. This does not approve the normative wire specification.
 - [ ] **B — Reject the PR #255 candidate and commission a new, versioned normative specification.**
 - [ ] **C — Adopt a different explicitly identified candidate** (attach its complete normative specification, reference implementation, vectors, and independent implementation).
 
@@ -81,6 +81,6 @@ Complete this section only when the responsible people have actually reviewed an
 
 ## 6. Current disposition
 
-**UNDECIDED — protocol-owner approval not present in the inspected repository artifacts.**
+**PROVISIONAL DIRECTION: OPTION A SELECTED.** The project owner approved continuing with the PR #255 binary candidate, conditional on resolution of all nine items in §3 and independent security review. This does not constitute final normative protocol approval. The protocol owner/security reviewers must still complete §4 against the normative specification and conformance corpus.
 
-Gate A remains OPEN. No protocol choice is made by this document's author.
+Gate A remains OPEN. No production parser/signer, schema, migration, grants, deployment, release, or merge is authorized by this provisional direction.
