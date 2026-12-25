@@ -79,6 +79,25 @@ Therefore two visually or canonically equivalent Unicode strings can remain dist
 
 **Current status:** parser behavior is known, but the semantic canonicality and comparison profile is undecided. Condition 2 remains OPEN and blocks normative v1 approval.
 
+### Condition 3 — Detached Ed25519 signature transport analysis (proposed; not yet approved)
+
+The inspected PR #255 Rust verifier defines `SIGNATURE_LEN = 64`, accepts the signature as a byte slice, rejects any length other than 64, and verifies Ed25519 over the exact byte sequence `DOMAIN || payload`. Its positive fixture stores the signature as hexadecimal test text, decodes that fixture to 64 octets, and passes those octets to the verifier. Hexadecimal is therefore a test-vector presentation, not evidence that production transport is hex.
+
+PR #260's verifier contract likewise names detached signature bytes as a separate verifier input and requires exact original payload bytes with the domain prefix. It does not define an HTTP/JSON/base64 transport envelope. The current evidence supports a raw 64-octet cryptographic API contract, but not a fully specified cross-service transport encoding.
+
+**Proposed normative separation:**
+
+1. At the signer/verifier cryptographic API boundary, the signature is exactly 64 raw Ed25519 octets. It is not part of the assertion payload, not a COSE envelope, and not a DER-encoded signature.
+2. The signed message is exactly the 29-byte ASCII domain separator `SNARG-PQ/TENANT-ASSERTION/v1\0` followed by the exact payload octets. No length prefix, JSON serialization, newline, text encoding, or re-encoding is inserted into this signed message.
+3. The public key is exactly 32 raw Ed25519 public-key octets at the primitive boundary. Production trust-anchor lookup supplies it; a request caller must not choose it.
+4. If an HTTP/JSON broker API needs textual transport, the protocol must separately select one canonical encoding (recommended candidate: unpadded base64url for both payload and signature, with strict alphabet/padding/length validation) and publish exact examples. Decoding must produce the original octet strings; signature verification still uses the decoded original payload bytes. Do not mix hex, standard base64, base64url, padded and unpadded forms as accepted aliases.
+5. The broker-to-database interface should pass byte arrays/binary parameters, not a textual signature that is reinterpreted by SQL. If an intermediate message queue requires text, its encoding and maximum lengths must be specified and tested independently.
+6. Negative tests must reject 63- and 65-byte signatures, altered signature octets, DER-wrapped signatures, accidental payload/signature concatenation, wrong domain separator, altered payload, and noncanonical textual encodings at any textual boundary.
+
+**Required conformance evidence:** publish payload, 32-byte public key, and 64-byte signature as separate exact octet vectors; include a textual transport vector only if a textual transport is normative. Demonstrate byte-for-byte equality from broker serialization through database function arguments, and verify that the database primitive receives exactly 64 signature octets and the original payload without reconstruction.
+
+**Current status:** raw detached Ed25519 octets and exact-byte domain-separated verification are evidenced by the Rust candidate and PR #260 design. Production transport encoding (if text is used) remains unspecified. Condition 3 remains OPEN pending protocol-owner selection and cross-boundary vectors.
+
 ### Condition 4 — PostgreSQL `xid8` mapping analysis (proposed; not yet approved)
 
 The PR #255 field is an unsigned 64-bit integer encoded as eight big-endian bytes. PostgreSQL's `pg_current_xact_id()` returns the top-level transaction ID as `xid8`; PostgreSQL documents `xid8` as a 64-bit full transaction ID that includes the 32-bit wraparound epoch and does not wrap during an installation's lifetime. The function also returns the top-level transaction ID when called inside a subtransaction. See the PostgreSQL 16 and 17 transaction-ID documentation.
