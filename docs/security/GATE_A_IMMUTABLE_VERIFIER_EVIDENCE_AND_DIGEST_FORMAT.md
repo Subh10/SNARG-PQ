@@ -48,9 +48,11 @@ A separate evidence relation should be reconsidered only if evidence must have a
 
 ### 3.1 Input
 
-The digest input is the exact byte sequence of the signed assertion envelope received by the trusted verifier, before parsing, normalization, Unicode conversion, JSON reserialization, claim sorting, or whitespace changes.
+The existing actor-attribution/verifier-evidence contract identifies the assertion format as **Tenant Assertion v1** and explicitly requires the digest to cover both the exact payload bytes and the detached-signature bytes. V1 below follows that contract.
 
-For V1, the protocol adapter must provide one complete, self-contained signed-envelope byte sequence. A detached-signature protocol must define a separate protocol-specific framing version before it can use this V1 format; implementations must not guess how to concatenate detached payload and signature bytes.
+The protocol adapter must expose the exact received payload byte sequence and exact detached-signature byte sequence before parsing, normalization, Unicode conversion, JSON reserialization, claim sorting, or whitespace changes. Do not hash parsed-and-reserialized claims. Do not invent an envelope by concatenating fields without the framing below.
+
+The precise payload serialization and signature encoding accepted by Tenant Assertion v1 must be confirmed against its authoritative protocol specification and verifier implementation before vectors are published. This document does not invent those upstream encoding rules.
 
 ### 3.2 Framing
 
@@ -58,17 +60,21 @@ Construct the preimage as the following byte sequence:
 
 1. ASCII domain label: `SNARG-PQ/VERIFIER-EVIDENCE`
 2. One zero byte (`0x00`) terminating the domain label.
-3. Unsigned 16-bit framing version, big-endian; V1 is `0x0001`.
-4. Unsigned 64-bit envelope length in bytes, big-endian.
-5. The exact signed-envelope bytes, unchanged.
+3. Unsigned 16-bit digest-framing version, big-endian; V1 is `0x0001`.
+4. Unsigned 64-bit payload length in bytes, big-endian.
+5. The exact Tenant Assertion v1 payload bytes, unchanged.
+6. Unsigned 64-bit detached-signature length in bytes, big-endian.
+7. The exact detached-signature bytes, unchanged.
+
+All lengths count bytes, not characters. Both length fields are unsigned 64-bit big-endian integers. Empty payloads or signatures are rejected by the protocol adapter unless Tenant Assertion v1 explicitly permits them; they must never be silently substituted.
 
 Then calculate:
 
 `digest = SHA-256(preimage)`
 
-Store the 32 raw digest bytes in `bytea`. Hexadecimal lowercase is a display encoding only and must not be stored as the authoritative digest value.
+Store the 32 raw digest bytes in `bytea`. Lowercase hexadecimal is a display encoding only and must not be stored as the authoritative digest value.
 
-The domain label, explicit version, fixed-width length, and exact byte payload prevent cross-purpose reuse and ambiguous concatenation. The digest is an integrity fingerprint of the exact envelope bytes; it is not a signature, proof of successful verification, or replacement for trust-anchor and revocation checks.
+The domain label, explicit framing version, two fixed-width lengths, and ordered byte fields prevent ambiguous concatenation and cross-purpose reuse. The digest is an integrity fingerprint of the exact payload/signature pair; it is not a signature, proof of successful verification, or replacement for trust-anchor and revocation checks.
 
 ### 3.3 Strict processing rules
 
@@ -85,12 +91,14 @@ The domain label, explicit version, fixed-width length, and exact byte payload p
 Before implementation, publish machine-readable vectors containing:
 
 - framing version and digest algorithm;
-- exact envelope bytes in hexadecimal (not a rendered/reformatted JSON example);
-- exact preimage bytes in hexadecimal;
+- exact payload bytes and detached-signature bytes in hexadecimal (not rendered/reformatted JSON);
+- exact framed preimage bytes in hexadecimal, including both 64-bit lengths;
 - expected 32-byte SHA-256 digest in hexadecimal;
 - protocol adapter and envelope version.
 
-For each positive vector, include negative mutations changing one property at a time: one payload byte, one signature byte, one header byte, one length byte, framing version, truncation, appended byte, and unsupported envelope version. Each mutation must either produce a different digest or be rejected according to the protocol parser; it must never be silently normalized back to the positive vector.
+For each positive vector, include negative mutations changing one property at a time: one payload byte, one signature byte, one payload-length byte, one signature-length byte, framing version, truncation, appended payload/signature byte, and unsupported assertion version. Each mutation must either produce a different digest or be rejected according to the protocol parser; it must never be silently normalized back to the positive vector.
+
+Do not publish claimed V1 expected digests until the authoritative Tenant Assertion v1 payload serialization and detached-signature encoding are verified against the actual verifier implementation. The vector file must record the source/specification version used to obtain those encodings.
 
 Independent implementations in the supported verifier languages must reproduce every preimage and digest byte-for-byte.
 
