@@ -43,9 +43,23 @@ controlled authorization/provisioning API required to test the complete
 identity/authority races. Scenario files must not simulate those APIs and
 claim production acceptance. The current `lock_primitives.py` target exercises PostgreSQL behavior on isolated disposable fixtures: `FOR SHARE` blocks a non-key update, `FOR KEY SHARE` does not, both trust-anchor revocation lock-winner orders, concurrent conditional challenge consumption (exactly one committed binding), challenge-consumption/binding rollback atomicity, preparatory challenge-issuance and verified-binding rollback atomicity, challenge-issuance isolation, and verified-binding isolation. The two Model A isolation checks assert that the fixture identity tables have no triggers or foreign keys crossing into the authority fixture and that preparatory writes acquire no authority-relation locks or mutate authority state. These are fixture-level database primitive tests only; they do not exercise production identity APIs or establish Gate A acceptance. The separate CI workflow runs this target on PostgreSQL 16 and 17.
 
-The next implementation step is a canonical migration-backed fixture and
-barrier-driven schedules for the reviewed production interfaces after those
-interfaces exist. Until then, do not report identity/authority race acceptance.
+The current principal-revocation scenario,
+`scenarios/principal_revocation.py`, seeds uniquely named fixture rows in the
+canonical migration's real `principals`, `tenants`, `memberships`, and
+`tenant_authority_state` tables. It executes both winner orders with separate
+physical connections, observes the blocked principal-row lock through
+`pg_blocking_pids`, and verifies the real `principal_epoch_update` trigger
+increments every tenant epoch for a principal with memberships in two tenants.
+The test follows the proposed fixture lock order: principal, tenants in C
+(bytewise) order, memberships by ID, then tenant authority-state rows in C
+order. It uses no production identity function, creates no runtime grants, and
+does not establish protected-authorization correctness or Gate A acceptance.
+The scenario runs after the canonical migration contract on PostgreSQL 16 and
+17.
+
+The remaining production-interface scenarios still require reviewed identity
+migrations and controlled authorization/provisioning APIs. Until those exist,
+do not report identity/authority race acceptance.
 
 See
 `docs/security/GATE_A_DETERMINISTIC_CONCURRENCY_HARNESS_CONTRACT.md`.
