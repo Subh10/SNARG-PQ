@@ -2,11 +2,13 @@
 
 Status: harness implementation contract. This document deliberately does not claim that the required race tests exist or pass. It defines the minimum runnable harness before any identity/authority API integration is considered.
 
-## 1. Why the existing CI job is insufficient
+## 1. Why the current CI evidence is still insufficient
 
-The current PostgreSQL verifier workflow provisions PostgreSQL 16 and executes the experimental identity PoC plus the prototype authority bridge. It does not apply the canonical `services/snarg-pq-migrator/migrations/0001_canonical_authority.sql` as the subject of the identity/authority race suite, and it has no PostgreSQL 17 execution leg. The existing Python PoC exercises useful isolation and revocation cases, but its prototype schema/functions are not the canonical authority schema and its ordinary trust-key lookup is not proof of a retained revocation lock.
+The separate Gate A PostgreSQL lock-primitives workflow now runs on PostgreSQL 16 and 17. It applies the canonical `services/snarg-pq-migrator/migrations/0001_canonical_authority.sql`, validates the migration/schema and catalog lock graph, and runs the canonical-migration-backed `scenarios/principal_revocation.py` fixture. The existing `lock_primitives.py` target also exercises useful isolation and revocation primitives, but those tests use isolated fixtures rather than reviewed production identity APIs.
 
-Do not rename the existing prototype job or reinterpret its green result as Gate A acceptance.
+The new principal-revocation scenario proves the canonical migration's principal trigger fan-out and the tested fixture lock schedule. It does not prove protected-authorization semantics, production identity integration, or the complete lock graph. The experimental identity PoC and prototype authority bridge remain separate prototype evidence; their schema/functions are not the canonical authority API, and an ordinary trust-key lookup is not proof of a retained revocation lock.
+
+Do not reinterpret green fixture or prototype jobs as Gate A acceptance.
 
 ## 2. Harness location and isolation
 
