@@ -114,6 +114,24 @@ This is a proposed mapping, not a verified PostgreSQL cast recipe. Before approv
 
 **Current status:** mapping strategy proposed for review; no PG16/PG17 conversion proof yet. Condition 4 remains OPEN and blocks normative v1 approval.
 
+### Condition 5 — Tenant-wide authorization epoch semantics (proposed; not yet approved)
+
+The PR #255 wire field is named `membership_version: u64`. That name is misleading if interpreted as a version belonging to one membership row. The canonical authority schema instead defines `snarg_control.tenant_authority_state.authorization_epoch` as a positive tenant-scoped counter (PostgreSQL `bigint`, initially 1). Its trigger design increments the counter for tenant changes, principal status changes affecting a principal's tenant memberships, membership insert/update/delete, and membership-role insert/update/delete. Role/permission catalogue changes are tracked separately by `catalogue_state.catalogue_version`.
+
+**Proposed protocol-owner decision:**
+
+1. Retain the existing v1 wire slot and its eight-byte unsigned big-endian representation for compatibility, but normatively rename its semantic meaning to **tenant authorization epoch**. `membership_version` is a legacy field name only; it never means a membership-row version.
+2. The epoch is scoped to exactly one `tenant_id`. The challenge/broker must obtain it from canonical tenant authority state for that tenant; the assertion must not let the caller choose or increment it.
+3. During authorization, the trusted verifier/authority path must compare the signed epoch to the current canonical tenant epoch while holding the complete required lock set through the protected transaction. A mismatch is stale authorization context and must fail closed; it must not be silently refreshed or treated as a per-membership fallback.
+4. Catalogue changes remain represented by the separate catalogue version and its own locking/validation contract. Do not overload this field with catalogue state, principal version, membership-row version, or a global system epoch.
+5. Because PostgreSQL `bigint` is signed while the wire field is unsigned u64, define the interoperable range as `1..=i64::MAX` for the current schema. Reject zero and values above PostgreSQL `bigint` maximum; do not cast through floating point or wrap. A future full-u64 storage range requires an explicit versioned decision.
+6. An increment that would exceed `i64::MAX` must abort the source mutation and transaction atomically. It must never wrap or reuse an earlier epoch.
+7. Verify that every authorization-relevant mutation path increments the tenant epoch as intended, including multi-tenant principal changes and membership moves; reconcile trigger increments, controlled provisioning, revocation, and lock acquisition to avoid missed or duplicate semantic changes.
+
+**Required tests:** independent epochs for two tenants; a principal in multiple tenants; membership insert/update/delete; role grant/revoke; tenant policy/status mutation; principal status mutation; membership transfer; concurrent mutation versus assertion verification in both winner orders; stale-epoch rejection; catalogue-only mutation changing catalogue version but not tenant epoch; zero, maximum, maximum-plus-one and increment-overflow behavior; PostgreSQL 16/17 parity.
+
+**Current status:** the canonical schema provides a tenant-scoped `authorization_epoch` and trigger-based increments, while PR #255 carries the value in a field named `membership_version`. The proposed semantic mapping is clear, but complete mutation-path coverage, concurrency proof, wire/storage range conformance, and normative owner approval remain outstanding. Condition 5 remains OPEN.
+
 ## 4. Required approval metadata
 
 Complete this section only when the responsible people have actually reviewed and approved the normative specification.
