@@ -52,9 +52,23 @@ The existing actor-attribution/verifier-evidence contract identifies the asserti
 
 The protocol adapter must expose the exact received payload byte sequence and exact detached-signature byte sequence before parsing, normalization, Unicode conversion, JSON reserialization, claim sorting, or whitespace changes. Do not hash parsed-and-reserialized claims. Do not invent an envelope by concatenating fields without the framing below.
 
-The precise payload serialization and signature encoding accepted by Tenant Assertion v1 must be confirmed against its authoritative protocol specification and verifier implementation before vectors are published. This document does not invent those upstream encoding rules.
+The precise payload serialization and detached-signature encoding accepted by Tenant Assertion v1 must be confirmed against its authoritative byte-level protocol specification and verifier implementation before vectors are published. PR #260 establishes the signature algorithm and signed-message domain prefix, but does not define the complete binary payload grammar or detached-signature transport encoding. This document does not invent those upstream encoding rules.
 
-### 3.2 Framing
+#### 3.1.1 Cross-check against the protected verifier design
+
+The protected transaction-bound verifier design in PR #260 establishes these protocol facts:
+
+- The assertion is a canonical binary Tenant Assertion v1 payload.
+- The detached Ed25519 signature is verified over the exact byte sequence `SNARG-PQ/TENANT-ASSERTION/v1\\0 || payload`.
+- The verifier parses only enough of the original payload to resolve the key ID and challenge-bound fields, then verifies the signature over the original bytes; it must not reconstruct signed bytes from parsed fields.
+- The signed assertion binds the challenge nonce, backend PID, top-level transaction ID, and exact operation scope.
+- The verifier obtains the public key and expected issuer/audience constraints from the protected trust-anchor registry, not from caller-supplied fields.
+
+**Important distinction:** the signature-verification message above is not the evidence-digest preimage. Digest V1 below fingerprints the exact payload and detached-signature byte strings as a pair, under its own domain-separated framing. The evidence digest must not be substituted for signature verification.
+
+The current verifier design does **not** publish the complete binary payload grammar: field tags/order, integer widths and endianness, string encoding, length-prefix rules, duplicate-field behavior, canonicality rules, maximum lengths, or the precise detached-signature transport encoding. Those are blocking inputs for interoperable positive vectors. The protocol owner must publish or identify that authoritative byte-level specification and bind it to an implementation/version before expected digest values are approved.
+
+## 3.2 Framing
 
 Construct the preimage as the following byte sequence:
 
