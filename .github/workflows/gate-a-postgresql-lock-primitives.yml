@@ -57,6 +57,10 @@ jobs:
         env:
           GATE_A_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/snarg_gate_a_ci
         run: python experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/scenarios/principal_revocation.py
+      - name: Run canonical membership-provisioning race schedules (fixture only)
+        env:
+          GATE_A_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/snarg_gate_a_ci
+        run: python experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/scenarios/membership_provisioning.py
       - name: Inspect canonical trigger and foreign-key lock edges
         env:
           GATE_A_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/snarg_gate_a_ci
