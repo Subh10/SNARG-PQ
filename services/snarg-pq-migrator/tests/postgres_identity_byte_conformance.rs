@@ -52,9 +52,7 @@ async fn postgres_c_collation_preserves_exact_identifier_bytes() {
         .expect("distinct exact-byte identifier tuple must remain distinct");
     }
 
-    let rows: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM snarg_identity_byte_conformance",
-    )
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM snarg_identity_byte_conformance")
     .fetch_one(&mut connection)
     .await
     .expect("count exact-byte identity tuples");
@@ -87,9 +85,8 @@ async fn postgres_c_collation_preserves_exact_identifier_bytes() {
         "NFD lookup must not collapse into the NFC subject"
     );
 
-    let distinct_bytes: bool = sqlx::query_scalar(
-        "SELECT convert_to($1, 'UTF8') <> convert_to($2, 'UTF8')",
-    )
+    let distinct_bytes: bool =
+        sqlx::query_scalar("SELECT convert_to($1, 'UTF8') <> convert_to($2, 'UTF8')")
     .bind(nfc)
     .bind(nfd)
     .fetch_one(&mut connection)
