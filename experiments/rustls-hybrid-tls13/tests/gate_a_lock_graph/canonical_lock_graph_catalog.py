@@ -110,9 +110,9 @@ def main() -> int:
                         raise AssertionError(
                             f"{name} attached to {table}/{function}, expected {expected_table}/{expected_function}"
                         )
-                    if target not in function_def:
+                    if target and target not in function_def:
                         raise AssertionError(f"{name} function no longer references expected target {target}")
-                    observed[name]["function_mentions_expected_target"] = True
+                    observed[name]["function_mentions_expected_target"] = bool(target)
 
             missing_triggers = sorted(set(EXPECTED_TRIGGER_FUNCTIONS) - set(observed))
             if missing_triggers:
