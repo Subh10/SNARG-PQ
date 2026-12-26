@@ -48,6 +48,18 @@ deployment/bootstrap identity. Application runtime identities must not receive
 CREATE on the database, extension-management privileges, or ownership of
 the extension's schema/functions.
 
+## Bootstrap privilege boundary
+
+After a controlled superuser installs the extension, apply
+`sql/runtime_privilege_hardening.sql` before any application runtime is started.
+It revokes direct execution of the low-level caller-key verifier from PUBLIC.
+The application runtime must not own the extension or function, must not be a
+superuser, and must not have database CREATE privilege. A future trusted-verifier
+wrapper may invoke the primitive only through a separately reviewed,
+least-privilege boundary. The PostgreSQL integration suite checks these catalog
+privileges after applying the hardening script; this is a test fixture, not a
+production grant or deployment operation.
+
 ## Acceptance still required
 
 1. Build and execute the pgrx integration tests against PostgreSQL 16 and 17.
