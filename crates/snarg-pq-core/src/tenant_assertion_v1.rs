@@ -609,6 +609,4 @@ mod tests {
             Err(AssertionError::InvalidSignature)
         );
     }
-
-
 }
