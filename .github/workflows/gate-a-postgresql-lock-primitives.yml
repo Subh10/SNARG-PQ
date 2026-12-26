@@ -65,3 +65,7 @@ jobs:
         env:
           GATE_A_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/snarg_gate_a_ci
         run: python experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/canonical_lock_graph_catalog.py
+      - name: Inspect canonical unique and partial-index lock edges
+        env:
+          GATE_A_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/snarg_gate_a_ci
+        run: python experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/canonical_index_lock_catalog.py
