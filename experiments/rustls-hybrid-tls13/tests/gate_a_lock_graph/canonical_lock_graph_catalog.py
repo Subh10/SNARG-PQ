@@ -36,20 +36,24 @@ EXPECTED_TRIGGER_FUNCTIONS = {
     "authorization_decisions_no_row_mutation": ("authorization_decisions", "reject_audit_mutation", ""),
     "authorization_decisions_no_truncate": ("authorization_decisions", "reject_audit_mutation", ""),
 }
-EXPECTED_FK_EDGES = {
-    ("memberships", "tenants"),
-    ("memberships", "principals"),
-    ("membership_roles", "roles"),
-    ("membership_roles", "memberships"),
-    ("membership_roles", "principals"),
-    ("authorization_decisions", "tenants"),
-    ("authorization_decisions", "principals"),
-    ("authorization_decisions", "memberships"),
-    ("authority_audit", "tenants"),
-    ("authority_audit_outbox", "authority_audit"),
-    ("role_permissions", "roles"),
-    ("role_permissions", "permissions"),
-    ("tenant_authority_state", "tenants"),
+# Exact FK lock-edge inventory. Each entry records child/parent columns,
+# ON UPDATE/DELETE action codes, match mode, deferrability, initial mode,
+# and validation state. PostgreSQL action code "r" means RESTRICT; "s" is
+# MATCH SIMPLE. These FKs are intentionally non-deferrable and validated.
+EXPECTED_FK_SIGNATURES = {
+    ("memberships", "tenants", ("tenant_id",), ("tenant_id",), "r", "r", "s", False, False, True),
+    ("memberships", "principals", ("principal_id",), ("principal_id",), "r", "r", "s", False, False, True),
+    ("membership_roles", "roles", ("role_id",), ("role_id",), "r", "r", "s", False, False, True),
+    ("membership_roles", "memberships", ("tenant_id", "membership_id"), ("tenant_id", "membership_id"), "r", "r", "s", False, False, True),
+    ("membership_roles", "principals", ("grantor_principal_id",), ("principal_id",), "r", "r", "s", False, False, True),
+    ("authorization_decisions", "tenants", ("tenant_id",), ("tenant_id",), "r", "r", "s", False, False, True),
+    ("authorization_decisions", "principals", ("principal_id",), ("principal_id",), "r", "r", "s", False, False, True),
+    ("authorization_decisions", "memberships", ("tenant_id", "membership_id"), ("tenant_id", "membership_id"), "r", "r", "s", False, False, True),
+    ("authority_audit", "tenants", ("tenant_id",), ("tenant_id",), "r", "r", "s", False, False, True),
+    ("authority_audit_outbox", "authority_audit", ("event_id",), ("event_id",), "r", "r", "s", False, False, True),
+    ("role_permissions", "roles", ("role_id",), ("role_id",), "r", "r", "s", False, False, True),
+    ("role_permissions", "permissions", ("permission_id",), ("permission_id",), "r", "r", "s", False, False, True),
+    ("tenant_authority_state", "tenants", ("tenant_id",), ("tenant_id",), "r", "r", "s", False, False, True),
 }
 
 
@@ -128,6 +132,22 @@ def main() -> int:
 
             cur.execute("""
                 SELECT child.relname, parent.relname, con.conname,
+                       ARRAY(
+                           SELECT att.attname
+                             FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+                             JOIN pg_attribute att
+                               ON att.attrelid = con.conrelid AND att.attnum = k.attnum
+                            ORDER BY k.ord
+                       ) AS child_columns,
+                       ARRAY(
+                           SELECT att.attname
+                             FROM unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
+                             JOIN pg_attribute att
+                               ON att.attrelid = con.confrelid AND att.attnum = k.attnum
+                            ORDER BY k.ord
+                       ) AS parent_columns,
+                       con.confupdtype, con.confdeltype, con.confmatchtype,
+                       con.condeferrable, con.condeferred, con.convalidated,
                        pg_get_constraintdef(con.oid, true)
                   FROM pg_constraint con
                   JOIN pg_class child ON child.oid = con.conrelid
@@ -137,13 +157,19 @@ def main() -> int:
                  ORDER BY child.relname, parent.relname, con.conname
             """)
             fk_rows = cur.fetchall()
-            observed_edges = {(child, parent) for child, parent, _, _ in fk_rows}
-            missing_edges = sorted(EXPECTED_FK_EDGES - observed_edges)
-            unexpected_edges = sorted(observed_edges - EXPECTED_FK_EDGES)
-            if missing_edges or unexpected_edges:
+            observed_signatures = {
+                (child, parent, tuple(child_cols), tuple(parent_cols),
+                 update_action, delete_action, match_type, deferrable, initially_deferred, validated)
+                for (child, parent, _name, child_cols, parent_cols, update_action,
+                     delete_action, match_type, deferrable, initially_deferred, validated, _definition)
+                in fk_rows
+            }
+            missing_fks = sorted(EXPECTED_FK_SIGNATURES - observed_signatures)
+            unexpected_fks = sorted(observed_signatures - EXPECTED_FK_SIGNATURES)
+            if missing_fks or unexpected_fks:
                 raise AssertionError(
-                    f"Canonical FK lock graph changed: missing={missing_edges}, "
-                    f"unexpected={unexpected_edges}"
+                    f"Canonical FK lock graph changed: missing={missing_fks}, "
+                    f"unexpected={unexpected_fks}"
                 )
 
             cur.execute("""
@@ -164,10 +190,19 @@ def main() -> int:
             "trigger_count": len(observed),
             "lock_relevant_triggers": observed,
             "foreign_key_edges": [
-                {"child": child, "parent": parent, "constraint": name, "definition": definition}
-                for child, parent, name, definition in fk_rows
+                {
+                    "child": child, "parent": parent, "constraint": name,
+                    "child_columns": child_cols, "parent_columns": parent_cols,
+                    "on_update": update_action, "on_delete": delete_action,
+                    "match_type": match_type, "deferrable": deferrable,
+                    "initially_deferred": initially_deferred, "validated": validated,
+                    "definition": definition,
+                }
+                for (child, parent, name, child_cols, parent_cols, update_action,
+                     delete_action, match_type, deferrable, initially_deferred,
+                     validated, definition) in fk_rows
             ],
-            "expected_fk_edges_verified": len(EXPECTED_FK_EDGES),
+            "expected_fk_signatures_verified": len(EXPECTED_FK_SIGNATURES),
             "security_definer_trigger_function_count": security_definer_trigger_functions,
             "catalog_diagnostics_only": True,
             "concurrency_scenarios_run": False,
