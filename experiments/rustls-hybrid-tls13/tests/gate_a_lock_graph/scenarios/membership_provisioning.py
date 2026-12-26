@@ -515,6 +515,8 @@ def run_multi_tenant_race(dsn: str, admin, first: str, suffix: str) -> dict:
 
     expected_epochs = dict(before_epochs)
     if first == "provisioning":
+        for tenant in tenant_ids[:2]:
+            expected_epochs[tenant] += 1  # principal revocation fans out to existing memberships
         expected_epochs[target] += 2  # membership INSERT, then principal revocation fan-out
         if len(target_memberships) != 1 or waiter_result["outcome"] != "revoked":
             raise AssertionError("multi-tenant provisioning-first schedule mismatch")
