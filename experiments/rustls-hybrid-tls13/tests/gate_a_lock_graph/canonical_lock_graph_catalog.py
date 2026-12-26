@@ -107,6 +107,14 @@ def main() -> int:
             if missing_triggers:
                 raise AssertionError(f"Missing canonical lock-relevant triggers: {missing_triggers}")
 
+            # Any additional user-defined trigger can introduce an implicit lock edge.
+            # Require an explicit review and update to this allowlist before accepting it.
+            unexpected_triggers = sorted(set(observed) - set(EXPECTED_TRIGGER_FUNCTIONS))
+            if unexpected_triggers:
+                raise AssertionError(
+                    f"Unreviewed canonical-schema triggers alter the lock graph: {unexpected_triggers}"
+                )
+
             cur.execute("""
                 SELECT child.relname, parent.relname, con.conname,
                        pg_get_constraintdef(con.oid, true)
