@@ -1,0 +1,392 @@
+-- Canonical SNARG-PQ tenant authority baseline.
+-- This is a fresh-install migration for the first shared-pool profile.
+-- It deliberately exposes no runtime authorization or provisioning API.
+-- Those interfaces require the verified transaction-bound identity protocol.
+SET LOCAL ROLE snarg_control_owner;
+
+CREATE SCHEMA snarg_control AUTHORIZATION snarg_control_owner;
+REVOKE ALL ON SCHEMA snarg_control FROM PUBLIC;
+
+CREATE TABLE snarg_control.tenants (
+    tenant_id text PRIMARY KEY
+        CHECK (tenant_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'),
+    display_name text NOT NULL CHECK (length(display_name) BETWEEN 1 AND 200),
+    status text NOT NULL CHECK (status IN ('active', 'suspended', 'disabled')),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+
+CREATE TABLE snarg_control.principals (
+    principal_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    issuer text NOT NULL CHECK (length(issuer) BETWEEN 1 AND 512),
+    subject text NOT NULL CHECK (length(subject) BETWEEN 1 AND 512),
+    principal_type text NOT NULL CHECK (principal_type IN ('human', 'service', 'worker')),
+    status text NOT NULL CHECK (status IN ('active', 'suspended', 'revoked')),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    UNIQUE (issuer, subject),
+    UNIQUE (principal_id, issuer, subject)
+);
+
+CREATE TABLE snarg_control.memberships (
+    membership_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id text NOT NULL REFERENCES snarg_control.tenants(tenant_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    principal_id bigint NOT NULL REFERENCES snarg_control.principals(principal_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    status text NOT NULL CHECK (status IN ('active', 'suspended', 'revoked')),
+    not_before timestamptz NOT NULL DEFAULT clock_timestamp(),
+    expires_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    UNIQUE (tenant_id, membership_id),
+    CHECK (expires_at IS NULL OR expires_at > not_before)
+);
+CREATE UNIQUE INDEX memberships_one_live_episode_uq
+    ON snarg_control.memberships (tenant_id, principal_id)
+    WHERE status IN ('active', 'suspended');
+CREATE INDEX memberships_principal_lookup_idx
+    ON snarg_control.memberships (principal_id, tenant_id, status);
+
+CREATE TABLE snarg_control.tenant_authority_state (
+    tenant_id text PRIMARY KEY REFERENCES snarg_control.tenants(tenant_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    authorization_epoch bigint NOT NULL DEFAULT 1 CHECK (authorization_epoch > 0),
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE TABLE snarg_control.catalogue_state (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    catalogue_version bigint NOT NULL DEFAULT 1 CHECK (catalogue_version > 0),
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+INSERT INTO snarg_control.catalogue_state(singleton) VALUES (true);
+
+CREATE TABLE snarg_control.roles (
+    role_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    role_key text NOT NULL UNIQUE CHECK (role_key ~ '^[a-z][a-z0-9_.:-]{0,95}$'),
+    status text NOT NULL CHECK (status IN ('active', 'inactive')),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE TABLE snarg_control.permissions (
+    permission_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    resource_key text NOT NULL CHECK (resource_key ~ '^[a-z][a-z0-9_.:-]{0,127}$'),
+    action_key text NOT NULL CHECK (action_key ~ '^[a-z][a-z0-9_.:-]{0,127}$'),
+    status text NOT NULL CHECK (status IN ('active', 'inactive')),
+    UNIQUE (resource_key, action_key)
+);
+CREATE TABLE snarg_control.role_permissions (
+    role_id bigint NOT NULL REFERENCES snarg_control.roles(role_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    permission_id bigint NOT NULL REFERENCES snarg_control.permissions(permission_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    PRIMARY KEY (role_id, permission_id)
+);
+CREATE TABLE snarg_control.membership_roles (
+    tenant_id text NOT NULL,
+    membership_id bigint NOT NULL,
+    role_id bigint NOT NULL REFERENCES snarg_control.roles(role_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    granted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    grantor_principal_id bigint REFERENCES snarg_control.principals(principal_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    PRIMARY KEY (tenant_id, membership_id, role_id),
+    FOREIGN KEY (tenant_id, membership_id)
+        REFERENCES snarg_control.memberships(tenant_id, membership_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT
+);
+
+CREATE TABLE snarg_control.authorization_decisions (
+    decision_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id text NOT NULL REFERENCES snarg_control.tenants(tenant_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    principal_id bigint REFERENCES snarg_control.principals(principal_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    membership_id bigint,
+    actor_type text NOT NULL CHECK (actor_type IN ('human', 'service', 'worker')),
+    resource_key text NOT NULL CHECK (length(resource_key) BETWEEN 1 AND 128),
+    action_key text NOT NULL CHECK (length(action_key) BETWEEN 1 AND 128),
+    allowed boolean NOT NULL,
+    reason_code text NOT NULL CHECK (length(reason_code) BETWEEN 1 AND 128),
+    authorization_epoch bigint NOT NULL CHECK (authorization_epoch > 0),
+    catalogue_version bigint NOT NULL CHECK (catalogue_version > 0),
+    correlation_id text NOT NULL CHECK (length(correlation_id) BETWEEN 1 AND 160),
+    decided_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    FOREIGN KEY (tenant_id, membership_id)
+        REFERENCES snarg_control.memberships(tenant_id, membership_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT
+);
+CREATE INDEX authorization_decisions_tenant_time_idx
+    ON snarg_control.authorization_decisions
+       (tenant_id, decided_at DESC, decision_id DESC);
+
+CREATE TABLE snarg_control.authority_audit (
+    event_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id text REFERENCES snarg_control.tenants(tenant_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    actor_issuer text NOT NULL CHECK (length(actor_issuer) BETWEEN 1 AND 512),
+    actor_subject text NOT NULL CHECK (length(actor_subject) BETWEEN 1 AND 512),
+    actor_type text NOT NULL CHECK (actor_type IN ('human', 'service', 'worker', 'system')),
+    event_type text NOT NULL CHECK (length(event_type) BETWEEN 1 AND 128),
+    target_type text NOT NULL CHECK (length(target_type) BETWEEN 1 AND 128),
+    target_id text NOT NULL CHECK (length(target_id) BETWEEN 1 AND 256),
+    decision text NOT NULL CHECK (decision IN ('allow', 'deny', 'change')),
+    reason_code text NOT NULL CHECK (length(reason_code) BETWEEN 1 AND 128),
+    occurred_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    correlation_id text NOT NULL CHECK (length(correlation_id) BETWEEN 1 AND 160),
+    details jsonb NOT NULL DEFAULT '{}'::jsonb
+        CHECK (jsonb_typeof(details) = 'object')
+);
+CREATE INDEX authority_audit_tenant_time_idx
+    ON snarg_control.authority_audit (tenant_id, occurred_at DESC, event_id DESC);
+
+CREATE TABLE snarg_control.authority_audit_outbox (
+    event_id bigint PRIMARY KEY REFERENCES snarg_control.authority_audit(event_id)
+        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    tenant_id text,
+    occurred_at timestamptz NOT NULL,
+    event_type text NOT NULL,
+    event_payload jsonb NOT NULL CHECK (jsonb_typeof(event_payload) = 'object'),
+    queued_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    exported_at timestamptz,
+    attempt_count integer NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+    last_error_code text,
+    CHECK (exported_at IS NULL OR exported_at >= queued_at)
+);
+CREATE INDEX authority_audit_outbox_pending_idx
+    ON snarg_control.authority_audit_outbox (queued_at, event_id)
+    WHERE exported_at IS NULL;
+
+CREATE FUNCTION snarg_control.guard_tenant_lifecycle()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, snarg_control
+AS $fn$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'tenant records are retained; disable instead of deleting'
+            USING ERRCODE = '55000';
+    END IF;
+    IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id THEN
+        RAISE EXCEPTION 'tenant identity is immutable' USING ERRCODE = '55000';
+    END IF;
+    IF OLD.status = 'disabled' AND NEW.status IS DISTINCT FROM OLD.status THEN
+        RAISE EXCEPTION 'disabled tenant lifecycle is terminal' USING ERRCODE = '55000';
+    END IF;
+    NEW.updated_at := clock_timestamp();
+    RETURN NEW;
+END
+$fn$;
+CREATE TRIGGER tenant_lifecycle_guard
+    BEFORE UPDATE OR DELETE ON snarg_control.tenants
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.guard_tenant_lifecycle();
+
+CREATE FUNCTION snarg_control.guard_principal_lifecycle()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, snarg_control
+AS $fn$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'principal records are retained; revoke instead of deleting'
+            USING ERRCODE = '55000';
+    END IF;
+    IF NEW.issuer IS DISTINCT FROM OLD.issuer
+       OR NEW.subject IS DISTINCT FROM OLD.subject
+       OR NEW.principal_type IS DISTINCT FROM OLD.principal_type THEN
+        RAISE EXCEPTION 'principal identity and actor class are immutable'
+            USING ERRCODE = '55000';
+    END IF;
+    IF OLD.status = 'revoked' AND NEW.status IS DISTINCT FROM OLD.status THEN
+        RAISE EXCEPTION 'revoked principal lifecycle is terminal' USING ERRCODE = '55000';
+    END IF;
+    NEW.updated_at := clock_timestamp();
+    RETURN NEW;
+END
+$fn$;
+CREATE TRIGGER principal_lifecycle_guard
+    BEFORE UPDATE OR DELETE ON snarg_control.principals
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.guard_principal_lifecycle();
+
+CREATE FUNCTION snarg_control.guard_membership_lifecycle()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, snarg_control
+AS $fn$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'membership episodes are retained; revoke instead of deleting'
+            USING ERRCODE = '55000';
+    END IF;
+    IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+       OR NEW.principal_id IS DISTINCT FROM OLD.principal_id THEN
+        RAISE EXCEPTION 'membership tenant and principal are immutable'
+            USING ERRCODE = '55000';
+    END IF;
+    IF OLD.status = 'revoked' AND NEW.status IS DISTINCT FROM OLD.status THEN
+        RAISE EXCEPTION 'revoked membership lifecycle is terminal' USING ERRCODE = '55000';
+    END IF;
+    RETURN NEW;
+END
+$fn$;
+CREATE TRIGGER membership_lifecycle_guard
+    BEFORE UPDATE OR DELETE ON snarg_control.memberships
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.guard_membership_lifecycle();
+
+CREATE FUNCTION snarg_control.guard_membership_role_binding()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, snarg_control
+AS $fn$
+BEGIN
+    IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+       OR NEW.membership_id IS DISTINCT FROM OLD.membership_id THEN
+        RAISE EXCEPTION 'membership role tenant and membership binding are immutable'
+            USING ERRCODE = '55000';
+    END IF;
+    RETURN NEW;
+END
+$fn$;
+CREATE TRIGGER membership_role_binding_guard
+    BEFORE UPDATE ON snarg_control.membership_roles
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.guard_membership_role_binding();
+
+CREATE FUNCTION snarg_control.bump_tenant_epoch()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, snarg_control
+AS $fn$
+DECLARE
+    v_tenant_id text;
+BEGIN
+    IF TG_TABLE_NAME = 'tenants' AND TG_OP = 'INSERT' THEN
+        INSERT INTO snarg_control.tenant_authority_state(tenant_id)
+        VALUES (NEW.tenant_id);
+        RETURN NEW;
+    ELSIF TG_TABLE_NAME = 'membership_roles' AND TG_OP = 'UPDATE' THEN
+        UPDATE snarg_control.tenant_authority_state
+           SET authorization_epoch = authorization_epoch + 1,
+               updated_at = clock_timestamp()
+         WHERE tenant_id IN (OLD.tenant_id, NEW.tenant_id);
+        RETURN NEW;
+    ELSIF TG_TABLE_NAME = 'principals' THEN
+        UPDATE snarg_control.tenant_authority_state s
+           SET authorization_epoch = s.authorization_epoch + 1,
+               updated_at = clock_timestamp()
+         WHERE s.tenant_id IN (
+             SELECT m.tenant_id FROM snarg_control.memberships m
+              WHERE m.principal_id = COALESCE(NEW.principal_id, OLD.principal_id)
+         );
+    ELSE
+        IF TG_OP = 'DELETE' THEN
+            v_tenant_id := OLD.tenant_id;
+        ELSE
+            v_tenant_id := NEW.tenant_id;
+        END IF;
+        UPDATE snarg_control.tenant_authority_state
+           SET authorization_epoch = authorization_epoch + 1,
+               updated_at = clock_timestamp()
+         WHERE tenant_id = v_tenant_id;
+    END IF;
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+END
+$fn$;
+CREATE TRIGGER tenant_epoch_insert
+    AFTER INSERT ON snarg_control.tenants
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_tenant_epoch();
+CREATE TRIGGER tenant_epoch_update
+    AFTER UPDATE ON snarg_control.tenants
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_tenant_epoch();
+CREATE TRIGGER principal_epoch_update
+    AFTER UPDATE OF status ON snarg_control.principals
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_tenant_epoch();
+CREATE TRIGGER membership_epoch_change
+    AFTER INSERT OR UPDATE OR DELETE ON snarg_control.memberships
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_tenant_epoch();
+CREATE TRIGGER membership_role_epoch_change
+    AFTER INSERT OR UPDATE OR DELETE ON snarg_control.membership_roles
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_tenant_epoch();
+
+CREATE FUNCTION snarg_control.bump_catalogue_version()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, snarg_control
+AS $fn$
+BEGIN
+    UPDATE snarg_control.catalogue_state
+       SET catalogue_version = catalogue_version + 1,
+           updated_at = clock_timestamp()
+     WHERE singleton;
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+END
+$fn$;
+CREATE TRIGGER role_catalogue_version
+    AFTER INSERT OR UPDATE OR DELETE ON snarg_control.roles
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_catalogue_version();
+CREATE TRIGGER permission_catalogue_version
+    AFTER INSERT OR UPDATE OR DELETE ON snarg_control.permissions
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_catalogue_version();
+CREATE TRIGGER role_permission_catalogue_version
+    AFTER INSERT OR UPDATE OR DELETE ON snarg_control.role_permissions
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.bump_catalogue_version();
+
+CREATE FUNCTION snarg_control.reject_audit_mutation()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, snarg_control
+AS $fn$
+BEGIN
+    RAISE EXCEPTION 'authority evidence is append-only' USING ERRCODE = '55000';
+END
+$fn$;
+CREATE TRIGGER authority_audit_no_row_mutation
+    BEFORE UPDATE OR DELETE ON snarg_control.authority_audit
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.reject_audit_mutation();
+CREATE TRIGGER authority_audit_no_truncate
+    BEFORE TRUNCATE ON snarg_control.authority_audit
+    FOR EACH STATEMENT EXECUTE FUNCTION snarg_control.reject_audit_mutation();
+CREATE TRIGGER authorization_decisions_no_row_mutation
+    BEFORE UPDATE OR DELETE ON snarg_control.authorization_decisions
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.reject_audit_mutation();
+CREATE TRIGGER authorization_decisions_no_truncate
+    BEFORE TRUNCATE ON snarg_control.authorization_decisions
+    FOR EACH STATEMENT EXECUTE FUNCTION snarg_control.reject_audit_mutation();
+
+CREATE FUNCTION snarg_control.enqueue_authority_audit_outbox()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, snarg_control
+AS $fn$
+BEGIN
+    INSERT INTO snarg_control.authority_audit_outbox
+        (event_id, tenant_id, occurred_at, event_type, event_payload)
+    VALUES
+        (NEW.event_id, NEW.tenant_id, NEW.occurred_at, NEW.event_type,
+         jsonb_build_object(
+             'event_id', NEW.event_id,
+             'tenant_id', NEW.tenant_id,
+             'actor_issuer', NEW.actor_issuer,
+             'actor_subject', NEW.actor_subject,
+             'actor_type', NEW.actor_type,
+             'event_type', NEW.event_type,
+             'target_type', NEW.target_type,
+             'target_id', NEW.target_id,
+             'decision', NEW.decision,
+             'reason_code', NEW.reason_code,
+             'occurred_at', NEW.occurred_at,
+             'correlation_id', NEW.correlation_id,
+             'details', NEW.details
+         ));
+    RETURN NEW;
+END
+$fn$;
+CREATE TRIGGER authority_audit_enqueue_outbox
+    AFTER INSERT ON snarg_control.authority_audit
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.enqueue_authority_audit_outbox();
+
+-- No broker, API, worker, provisioner, or PUBLIC runtime grants are issued here.
+-- Their interfaces are intentionally absent until transaction-bound identity,
+-- actor attribution, and atomic audit semantics are implemented and reviewed.
+REVOKE ALL ON ALL TABLES IN SCHEMA snarg_control FROM PUBLIC;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA snarg_control FROM PUBLIC;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA snarg_control FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES FOR ROLE snarg_control_owner
+    REVOKE ALL ON TABLES FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES FOR ROLE snarg_control_owner
+    REVOKE ALL ON SEQUENCES FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES FOR ROLE snarg_control_owner
+    REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+
+RESET ROLE;
