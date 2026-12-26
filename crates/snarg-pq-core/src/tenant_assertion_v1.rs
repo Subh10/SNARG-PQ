@@ -403,7 +403,7 @@ mod tests {
     }
 
     #[test]
-    fn enforces_approved_key_id_ascii_grammar() {
+    fn enforces_candidate_key_id_ascii_grammar() {
         for invalid in ["", "-bad", "_bad", ".bad", "café", "bad/key", "bad key"] {
             let mut value = fixture();
             value.key_id = invalid.into();
