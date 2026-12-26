@@ -4,11 +4,41 @@ Status: implementation design; not a runtime contract or production authorizatio
 
 This plan translates `AUTHORITY_REVOCATION_CONCURRENCY_CONTRACT.md` into the pre-mutation lock sets required by the current `snarg_control` tables and triggers. It intentionally adds no SQL functions or runtime grants. It must be reconciled with the trusted transaction-bound identity protocol before executable SECURITY DEFINER entry points are introduced.
 
-## 1. Global lock order
+## 1. Combined identity and authority lock order
 
-Every controlled operation that touches authority state must acquire all relevant locks in this order, before its first write:
+For a protected operation using Tenant Assertion v1, the complete lock order is:
 
-1. Principal rows, ascending `principal_id`.
+1. **Trust-anchor rows**, ordered by exact immutable tuple (issuer, key ID, audience, record version).
+2. **Challenge rows**, ordered by challenge ID.
+3. **Verified-binding rows**, ordered by binding ID.
+4. **Principal rows**, ascending `principal_id`.
+5. **Tenant rows**, ascending `tenant_id`.
+6. **Membership rows**, ascending `membership_id`.
+7. **Global catalogue state**, the singleton `catalogue_state` row.
+8. **Catalogue source rows**, in deterministic primary-key order.
+9. **Tenant authority-state rows**, ascending `tenant_id`.
+
+A transaction may omit classes it does not touch, but may not acquire a later class and subsequently request an earlier class. All locks remain held until the top-level transaction ends. The implementation uses one pinned PostgreSQL backend and the isolation behavior specified by the concurrency contract. A savepoint is not a substitute for the top-level transaction boundary.
+
+### 1.1 Narrow Model A preparatory-write exception
+
+Model A is selected for design reconciliation only. It permits exactly three isolated identity-state writes before the complete canonical authority lock set is acquired:
+
+1. Challenge issuance before the broker signs the assertion.
+2. Conditional single-use challenge consumption after assertion verification.
+3. Verifier-owned binding creation after successful verification and challenge consumption.
+
+These writes are not authority mutations and do not relax the requirement that every canonical authority mutation acquires its complete relevant authority lock set before its first authority write. Challenge consumption and binding creation must occur in the same explicit top-level transaction and pinned backend as the protected operation; neither may be committed separately.
+
+This exception is valid only if challenge/binding tables have no trigger, FK action, cascade, deferred side effect, or audit/outbox path that acquires or mutates canonical authority rows. Preparatory identity writes must not touch principals, tenants, memberships, catalogue rows, tenant-authority state, authorization decisions, or authority audit. Runtime roles receive no direct identity-table access; only narrowly owned protected functions may access this state.
+
+The identity lock prefix must be completed before the authority phase begins. The verifier resolves trust anchors from protected state; caller-supplied public keys or record versions are never authoritative. Trust-anchor revocation must serialize against verification for the full protected transaction. The binding is bound to the actual backend and top-level transaction, not merely to signed PID/XID claims.
+
+Challenge issuance necessarily precedes trust-anchor verification because the broker signs after issuance. Analyze its actual PostgreSQL relation, tuple, FK, and trigger effects; do not infer lock inversion merely because trust-anchor verification follows the challenge INSERT. The corrected PostgreSQL challenge-lock review withdraws the earlier INSERT-only inversion claim. The full real-schema lock graph, including cleanup, lifecycle audit/outbox, and both revocation/verification winner orders, remains a PostgreSQL 16/17 acceptance requirement.
+
+No cross-transaction binding, autocommit gap, backend switch, caller-asserted identity, or fixture-inserted binding is acceptable. Cancellation, timeout, backend termination, rollback, and pool reuse must leave no committed reusable challenge/binding state.
+
+
 2. Tenant rows, ascending `tenant_id`.
 3. Membership rows, ascending `membership_id`.
 4. The singleton `catalogue_state` row, when the operation reads or mutates role/permission semantics.
