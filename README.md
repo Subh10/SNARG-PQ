@@ -1,18 +1,16 @@
 # SNARG-PQ
 
-**Unified cryptographic intelligence, security governance, and security automation for sovereign institutions and large enterprises.**
+**Unified cybersecurity intelligence for sovereign institutions and large enterprises.**
 
-SNARG-PQ is an early-stage platform combining a cryptographic intelligence engine with an evolving security governance and authorization-aware automation architecture. Its current, usable entry point is a Rust cryptographic dependency inventory Action and a read-only Discover CLI. The repository also contains an opt-in ML-KEM-768 evaluation track with pinned NIST vectors and OpenSSL interoperability tests.
+SNARG-PQ is building a cybersecurity intelligence platform and security intelligence model that combines cryptographic posture management, AI application security (AI AppSec), active security telemetry, enterprise governance, and controlled security operations orchestration.
 
-The long-term product direction brings together three capability areas:
+Its initial developer-facing capabilities are an early-preview cryptographic dependency inventory GitHub Action and a read-only Rust Discover CLI. The wider platform objective is to connect cryptographic assets, application and workload context, identity, policy, and operational telemetry—then support evidence-backed analysis, AI-agent threat detection, and approval-controlled response workflows.
 
-- **Cryptographic intelligence:** discover cryptographic assets, preserve evidence provenance, map dependencies, and assess post-quantum migration exposure.
-- **Security governance:** build accountable asset inventories, ownership and policy controls, and auditable compliance evidence.
-- **Security automation:** coordinate investigation and remediation workflows through scoped authorization, approvals, and audit trails.
+SNARG-PQ is not just a PQC library or dependency scanner. Cryptographic discovery is the starting point for a broader security intelligence platform. The enterprise identity and PostgreSQL authority work is currently in design/prototype review; runtime telemetry, AI SOC, hosted SaaS, and automated response are not yet released capabilities.
 
-These are platform goals, not a claim that every capability is currently implemented. See the implementation status and roadmap below.
+**Current development status:** See the [canonical product overview and verified implementation status](docs/PROJECT_OVERVIEW.md), [product specification](docs/PRODUCT_SPEC.md), [architecture](docs/architecture.md), and [roadmap](docs/roadmap.md). These distinguish released early-preview tools from experimental work, open design reviews, and future objectives.
 
-> **Security status:** The GitHub Action is a dependency inventory, not a cryptographic audit or quantum-safety certification. The ML-KEM code is an evaluation integration, not a stable production cryptographic API. Do not use this repository as a production cryptographic service or to protect real data.
+> **Security status:** The GitHub Action and CLI are early previews, not complete cryptographic audits. ML-KEM-768 is an evaluation integration, not a stable production cryptographic API or FIPS/ACVP validation. The enterprise security architecture is not yet production-ready. Do not use this repository as a production cryptographic service or to protect real data.
 
 ## Available today: GitHub Action — Rust PQC Inventory
 
@@ -108,9 +106,35 @@ Rust 1.87 is the minimum supported toolchain. Python 3.11+ is required for the i
 
 ## SNARG-PQ product direction and implementation status
 
-The current implementation includes a Rust dependency inventory Action, a read-only Discover CLI, a canonical cryptographic asset graph, evidence provenance, typed asset relationships, and an evolving authorization-aware workload and policy foundation. These components are under active development and are not yet a complete enterprise platform.
+SNARG-PQ's long-term objective is a unified cybersecurity intelligence platform for sovereign institutions and large enterprises. The product combines five strategic workstreams:
 
-Planned capabilities include broader cryptographic asset discovery, continuous cryptographic posture assessment, CBOM-conformant export, contextual AI-assisted AppSec, security asset governance, integrations, and approval-controlled security automation. Each capability will be marked as implemented only when its code and validation evidence are present. The repository audit, product specification, and architecture are documented in [docs/repository-audit.md](docs/repository-audit.md), [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md), and [docs/architecture.md](docs/architecture.md).
+- **Cryptographic posture management:** discover cryptographic assets, preserve evidence provenance, map dependencies, and support post-quantum migration planning.
+- **Cybersecurity intelligence and AI AppSec:** correlate application, identity, workload, dependency, policy, and security evidence; develop explainable AI-assisted security analysis.
+- **Active telemetry:** build continuous security telemetry and detection for workloads, infrastructure, identities, and AI-agent activity.
+- **Enterprise governance:** establish tenant isolation, authorization, trust controls, auditability, retention, and sovereign deployment options.
+- **Security operations orchestration:** develop investigation playbooks, human approval gates, and bounded, auditable response workflows.
+
+### Implementation status
+
+| Area | Current status |
+|---|---|
+| Rust dependency inventory Action | Implemented — early preview |
+| Rust Discover CLI and bounded lexical source-reference scanner | Implemented — early preview |
+| Versioned cryptographic registry and evidence-labelled findings | Partially implemented |
+| Cargo dependency relationship analysis | Partially implemented |
+| Full cryptographic asset graph and continuous posture management | Under development |
+| ML-KEM-768 | Experimental evaluation only |
+| ML-DSA / SLH-DSA production integrations | Not implemented |
+| CBOM / SARIF export | Not implemented |
+| Runtime security telemetry and AI-agent threat detection | Not implemented as a released capability |
+| AI AppSec / AI SOC / agentic threat correlation | Not implemented as released capabilities |
+| PostgreSQL tenant authority and transaction-bound identity | Design/prototype work in draft review; not production-ready |
+| Hosted API, enterprise dashboard, and multi-tenant SaaS | Not implemented |
+| Approval-controlled response orchestration | Not implemented |
+
+The active security-engineering programme is reviewing PostgreSQL authority boundaries, tenant identity, trust-anchor and challenge handling, transaction-bound verification, concurrency and lock-order contracts, and audit/evidence integrity. These open design and prototype changes are not yet shipped or approved for production. Tenant Assertion v1 still has unresolved protocol-owner conditions and Gate A remains open. CI success on a draft PR does not establish production readiness.
+
+See [the canonical product overview](docs/PROJECT_OVERVIEW.md) for the full AEO/answer-engine summary, status definitions, FAQs, and architecture objectives. The [repository audit](docs/repository-audit.md) is a historical baseline and should not override the current status table.
 
 ## Security and project status
 

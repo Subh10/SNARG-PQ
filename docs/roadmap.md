@@ -36,9 +36,25 @@
 Dates and scope may change based on review findings and upstream standards or implementation changes.
 
 
-## Enterprise Discover roadmap
+## SNARG-PQ cybersecurity intelligence platform roadmap
 
-The enterprise platform vision is being delivered incrementally. The first commercial wedge is AEGIS-PQ Discover: a trustworthy, evidence-based Rust cryptographic inventory engine. See [the repository audit](repository-audit.md) and [Discover product specification](PRODUCT_SPEC.md).
+The long-term objective is a unified cybersecurity intelligence platform for sovereign institutions and large enterprises. Cryptographic discovery and post-quantum posture are the initial developer-facing wedge—not the complete product. The strategic programme combines cryptographic posture management, AI AppSec, active telemetry and AI-agent threat detection, security governance, and approval-controlled security operations orchestration.
+
+Use [the canonical project overview](PROJECT_OVERVIEW.md) for the current implementation baseline and explicit distinctions between implemented, experimental, design-in-progress, and not-yet-implemented capabilities. This roadmap describes objectives; it does not certify that those capabilities are shipped.
+
+### Strategic workstreams
+
+1. **Cryptographic intelligence:** expand evidence-backed discovery, asset relationships, cryptographic posture, and post-quantum migration workflows.
+2. **Cybersecurity intelligence and AI AppSec:** correlate application, dependency, identity, workload, and policy context; add explainable, evidence-linked AI analysis.
+3. **Active telemetry and AI-agent security:** develop collection, normalization, detection, and correlation for infrastructure, workloads, identities, and AI-agent activity.
+4. **Enterprise governance and sovereign controls:** complete tenant isolation, identity, authorization, trust registries, audit, retention, data-residency, and deployment controls.
+5. **Security operations orchestration:** deliver investigation workflows, AI-assisted playbooks, human approvals, and narrowly scoped auditable response actions.
+
+### Security foundation currently under review
+
+Draft engineering work is focused on PostgreSQL tenant authority, transaction-bound identity, trust-anchor/challenge verification, concurrency and lock-order contracts, and immutable audit/evidence. Tenant Assertion v1 remains a protocol proposal with unresolved owner conditions; Gate A remains open. These design/prototype tasks are prerequisites, not a production deployment or feature-completion claim.
+
+
 
 ### Phase 0 — Repository audit
 - [x] Inspect current source, workflows, tests, dependencies and documentation.

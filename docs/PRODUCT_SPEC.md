@@ -1,8 +1,11 @@
-# AEGIS-PQ Discover — Product Specification
+# SNARG-PQ — Cybersecurity Intelligence Platform Product Specification
 
-**Status:** Proposed MVP scope, derived from the repository audit  
-**Product vision:** Enterprise Cryptographic Intelligence & Post-Quantum Migration Platform  
-**Initial product wedge:** Evidence-based cryptographic inventory for Rust repositories
+**Status:** Evolving product specification; distinguish implemented capabilities from design work and roadmap objectives.  
+**Product vision:** Unified cybersecurity intelligence platform and security intelligence model for sovereign institutions and large enterprises.  
+**Initial developer-facing wedge:** Evidence-based cryptographic discovery and Rust repository inventory.  
+**Strategic workstreams:** Cryptographic posture management, AI application security, active security telemetry and AI-agent threat detection, enterprise governance, and approval-controlled security operations orchestration.
+
+SNARG-PQ is broader than a PQC library or dependency inventory tool. The initial discovery product is the first evidence source in a platform intended to connect cryptographic assets, applications, identities, workloads, policies, and security telemetry. The current implementation and security engineering status are summarized in [the canonical project overview](PROJECT_OVERVIEW.md). This specification must not be read as evidence that future platform capabilities are already shipped.
 
 ## 1. Problem and target user
 
@@ -16,7 +19,7 @@ The initial buyer/user is a product-security, application-security, or platform-
 
 ## 2. Product promise
 
-AEGIS-PQ Discover produces a reproducible, evidence-labelled inventory of recognized cryptographic dependencies and source-level API references in supported Rust projects. It distinguishes declarations and references from runtime-observed or independently verified behavior.
+SNARG-PQ Discover produces a reproducible, evidence-labelled inventory of recognized cryptographic dependencies and source-level API references in supported Rust projects. It distinguishes declarations and references from runtime-observed or independently verified behavior.
 
 It does not claim that a repository is quantum-safe, vulnerable, compliant, or using a dependency at runtime.
 
