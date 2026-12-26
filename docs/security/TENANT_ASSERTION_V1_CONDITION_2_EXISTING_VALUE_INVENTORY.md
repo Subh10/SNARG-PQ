@@ -54,3 +54,32 @@ Before accepting either proposed ASCII grammar, the owner/reviewer should:
 Retain the key_id ASCII grammar as a **candidate rule only**. For operation_scope, use the migration-aligned grammar as the compatibility candidate, not the earlier no-underscore proposal. Do not approve either rule based solely on the sample fixture or one experimental migration. The next review should complete the configuration/policy inventory and validate byte-exact database identity behavior before Condition 2 is accepted.
 
 **Condition 2 remains OPEN.** This inventory is documentation evidence only; it does not authorize code, schema, migration, grants, deployment, release, or merge changes.
+
+
+## 5. PostgreSQL issuer/subject comparison and collation review
+
+Reviewed against the canonical migration `services/snarg-pq-migrator/migrations/0001_canonical_authority.sql` (blob `7e5e6a9aad320962bb38c10a9ff6c5e15356b114`) and the broker contract.
+
+### Confirmed from the canonical DDL
+
+- `snarg_control.principals.issuer` and `subject` are PostgreSQL `text NOT NULL` columns.
+- Both have `CHECK (length(value) BETWEEN 1 AND 512)`. PostgreSQL `length(text)` measures characters, not UTF-8 octets; these checks do not implement a 512-octet limit.
+- `UNIQUE (issuer, subject)` creates the identity-pair uniqueness constraint using the columns' inherited collations and the default B-tree operator class. The migration does not specify `COLLATE` on either column or on the constraint/index.
+- `guard_principal_lifecycle()` rejects changes using `NEW.issuer IS DISTINCT FROM OLD.issuer` and the equivalent subject expression. These comparisons likewise inherit the column collation semantics.
+- The migration does not contain a principal-resolution SELECT/API. The broker contract says stable issuer + subject is the principal key, but explicitly describes a design contract and states that no production broker is implemented.
+
+### What this proves — and what it does not
+
+The schema enforces uniqueness under the effective collation semantics of the database where the migration is installed. It does **not** pin a bytewise identity contract independently of deployment configuration. The DDL does not declare a nondeterministic collation, but it also does not name or assert the effective database/column collation or its determinism. Therefore this repository review cannot certify the runtime comparison behavior of every deployment.
+
+The repository's experimental workload-identity repository performs tenant/environment-scoped equality predicates over its own DNS SAN and registry fields. That is a separate experimental workload-certificate registry, not the canonical `snarg_control.principals` issuer/subject lookup, and must not be treated as proof of the latter's semantics.
+
+### Required evidence before Condition 2 can close
+
+1. For each supported PostgreSQL 16/17 deployment profile, capture `pg_database.datcollate`, `datctype`, locale provider, and the effective `pg_collation.collisdeterministic` for the database default and the actual issuer/subject column collations.
+2. Inspect `pg_attribute.attcollation`, `pg_collation`, `pg_index.indcollation`, and `pg_opclass` for the deployed principal unique index; record the exact resolved collation and operator class.
+3. Identify and review the actual production principal-resolution query when a broker implementation exists. Confirm no `lower()`, `citext`, normalization, trimming, URI rewriting, or locale-sensitive transformations are applied before lookup.
+4. Add PG16/17 conformance tests for byte-distinct identifiers: case variants, NFC/NFD, composed/decomposed characters, and visually confusable characters. Verify both uniqueness behavior and lookup behavior under every supported deployment profile.
+5. If the protocol owner requires byte-exact identity, explicitly select and test a bytewise comparison profile (rather than relying on an unspecified database default) before authorizing any schema migration. Do not change production DDL as part of this inventory task.
+
+**Assessment:** canonical DDL establishes an issuer/subject uniqueness pair, but exact-byte deployment semantics and the actual production lookup path are not yet evidenced. The broker contract remains design-only. Condition 2 remains OPEN; no production changes are authorized.
