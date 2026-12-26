@@ -4,12 +4,20 @@
 -- Those interfaces require the verified transaction-bound identity protocol.
 SET LOCAL ROLE snarg_control_owner;
 
+DO $encoding_check$
+BEGIN
+    IF current_setting('server_encoding') <> 'UTF8' THEN
+        RAISE EXCEPTION 'SNARG-PQ canonical identity storage requires UTF8 database encoding';
+    END IF;
+END
+$encoding_check$;
+
 CREATE SCHEMA snarg_control AUTHORIZATION snarg_control_owner;
 REVOKE ALL ON SCHEMA snarg_control FROM PUBLIC;
 
 CREATE TABLE snarg_control.tenants (
-    tenant_id text PRIMARY KEY
-        CHECK (tenant_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'),
+    tenant_id text COLLATE "C" PRIMARY KEY
+        CHECK (octet_length(tenant_id) BETWEEN 1 AND 128),
     display_name text NOT NULL CHECK (length(display_name) BETWEEN 1 AND 200),
     status text NOT NULL CHECK (status IN ('active', 'suspended', 'disabled')),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -18,8 +26,8 @@ CREATE TABLE snarg_control.tenants (
 
 CREATE TABLE snarg_control.principals (
     principal_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    issuer text NOT NULL CHECK (length(issuer) BETWEEN 1 AND 512),
-    subject text NOT NULL CHECK (length(subject) BETWEEN 1 AND 512),
+    issuer text COLLATE "C" NOT NULL CHECK (octet_length(issuer) BETWEEN 1 AND 128),
+    subject text COLLATE "C" NOT NULL CHECK (octet_length(subject) BETWEEN 1 AND 256),
     principal_type text NOT NULL CHECK (principal_type IN ('human', 'service', 'worker')),
     status text NOT NULL CHECK (status IN ('active', 'suspended', 'revoked')),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -30,7 +38,7 @@ CREATE TABLE snarg_control.principals (
 
 CREATE TABLE snarg_control.memberships (
     membership_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    tenant_id text NOT NULL REFERENCES snarg_control.tenants(tenant_id)
+    tenant_id text COLLATE "C" NOT NULL REFERENCES snarg_control.tenants(tenant_id)
         ON UPDATE RESTRICT ON DELETE RESTRICT,
     principal_id bigint NOT NULL REFERENCES snarg_control.principals(principal_id)
         ON UPDATE RESTRICT ON DELETE RESTRICT,
@@ -48,7 +56,7 @@ CREATE INDEX memberships_principal_lookup_idx
     ON snarg_control.memberships (principal_id, tenant_id, status);
 
 CREATE TABLE snarg_control.tenant_authority_state (
-    tenant_id text PRIMARY KEY REFERENCES snarg_control.tenants(tenant_id)
+    tenant_id text COLLATE "C" PRIMARY KEY REFERENCES snarg_control.tenants(tenant_id)
         ON UPDATE RESTRICT ON DELETE RESTRICT,
     authorization_epoch bigint NOT NULL DEFAULT 1 CHECK (authorization_epoch > 0),
     updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
@@ -81,7 +89,7 @@ CREATE TABLE snarg_control.role_permissions (
     PRIMARY KEY (role_id, permission_id)
 );
 CREATE TABLE snarg_control.membership_roles (
-    tenant_id text NOT NULL,
+    tenant_id text COLLATE "C" NOT NULL,
     membership_id bigint NOT NULL,
     role_id bigint NOT NULL REFERENCES snarg_control.roles(role_id)
         ON UPDATE RESTRICT ON DELETE RESTRICT,
@@ -96,7 +104,7 @@ CREATE TABLE snarg_control.membership_roles (
 
 CREATE TABLE snarg_control.authorization_decisions (
     decision_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    tenant_id text NOT NULL REFERENCES snarg_control.tenants(tenant_id)
+    tenant_id text COLLATE "C" NOT NULL REFERENCES snarg_control.tenants(tenant_id)
         ON UPDATE RESTRICT ON DELETE RESTRICT,
     principal_id bigint REFERENCES snarg_control.principals(principal_id)
         ON UPDATE RESTRICT ON DELETE RESTRICT,
@@ -120,10 +128,10 @@ CREATE INDEX authorization_decisions_tenant_time_idx
 
 CREATE TABLE snarg_control.authority_audit (
     event_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    tenant_id text REFERENCES snarg_control.tenants(tenant_id)
+    tenant_id text COLLATE "C" REFERENCES snarg_control.tenants(tenant_id)
         ON UPDATE RESTRICT ON DELETE RESTRICT,
-    actor_issuer text NOT NULL CHECK (length(actor_issuer) BETWEEN 1 AND 512),
-    actor_subject text NOT NULL CHECK (length(actor_subject) BETWEEN 1 AND 512),
+    actor_issuer text COLLATE "C" NOT NULL CHECK (octet_length(actor_issuer) BETWEEN 1 AND 128),
+    actor_subject text COLLATE "C" NOT NULL CHECK (octet_length(actor_subject) BETWEEN 1 AND 256),
     actor_type text NOT NULL CHECK (actor_type IN ('human', 'service', 'worker', 'system')),
     event_type text NOT NULL CHECK (length(event_type) BETWEEN 1 AND 128),
     target_type text NOT NULL CHECK (length(target_type) BETWEEN 1 AND 128),
@@ -141,7 +149,7 @@ CREATE INDEX authority_audit_tenant_time_idx
 CREATE TABLE snarg_control.authority_audit_outbox (
     event_id bigint PRIMARY KEY REFERENCES snarg_control.authority_audit(event_id)
         ON UPDATE RESTRICT ON DELETE RESTRICT,
-    tenant_id text,
+    tenant_id text COLLATE "C",
     occurred_at timestamptz NOT NULL,
     event_type text NOT NULL,
     event_payload jsonb NOT NULL CHECK (jsonb_typeof(event_payload) = 'object'),

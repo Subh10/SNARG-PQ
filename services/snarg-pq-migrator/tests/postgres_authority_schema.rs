@@ -146,6 +146,23 @@ async fn canonical_authority_migration_enforces_ownership_lifecycle_and_audit_co
         .await
         .expect("idempotent migration rerun");
 
+    let byte_exact_columns: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_attribute a
+         JOIN pg_class c ON c.oid = a.attrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         JOIN pg_collation coll ON coll.oid = a.attcollation
+         WHERE n.nspname = 'snarg_control' AND a.attnum > 0 AND NOT a.attisdropped
+           AND ((c.relname = 'tenants' AND a.attname = 'tenant_id')
+             OR (c.relname = 'principals' AND a.attname IN ('issuer', 'subject')))",
+    )
+    .fetch_one(&mut admin)
+    .await
+    .expect("inspect canonical identity column collations");
+    assert_eq!(
+        byte_exact_columns, 3,
+        "tenant, issuer, and subject keys must use C collation"
+    );
+
     let ledger_rows: i64 = sqlx::query_scalar(&format!(
         "SELECT count(*) FROM {LEDGER_SCHEMA}._sqlx_migrations WHERE version = 1 AND success"
     ))
@@ -210,6 +227,79 @@ async fn canonical_authority_migration_enforces_ownership_lifecycle_and_audit_co
     .execute(&mut admin)
     .await
     .expect("insert test tenants");
+
+    // Exact UTF-8 bytes define tenant identity: no case folding, Unicode
+    // normalization, or whitespace trimming is permitted.
+    let tenant_nfc = "\u{00e9}";
+    let tenant_nfd = "e\u{0301}";
+    for tenant_id in ["Tenant-A", "tenant-a", tenant_nfc, tenant_nfd, " Tenant-A"] {
+        sqlx::query("INSERT INTO snarg_control.tenants (tenant_id, display_name, status) VALUES ($1, 'Exact-byte test', 'active')")
+            .bind(tenant_id).execute(&mut admin).await
+            .expect("distinct exact-byte tenant identifier must be accepted");
+    }
+    let exact_tenant_rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM snarg_control.tenants WHERE tenant_id IN ($1, $2, $3, $4, $5)",
+    )
+    .bind("Tenant-A")
+    .bind("tenant-a")
+    .bind(tenant_nfc)
+    .bind(tenant_nfd)
+    .bind(" Tenant-A")
+    .fetch_one(&mut admin)
+    .await
+    .expect("count exact-byte tenant identifiers");
+    assert_eq!(exact_tenant_rows, 5);
+
+    let max_tenant = "é".repeat(64);
+    sqlx::query("INSERT INTO snarg_control.tenants (tenant_id, display_name, status) VALUES ($1, '128-byte tenant', 'active')")
+        .bind(&max_tenant).execute(&mut admin).await
+        .expect("accept tenant identifier at 128 UTF-8 octets");
+    let overlong_tenant = "é".repeat(65);
+    let rejected_tenant = sqlx::query("INSERT INTO snarg_control.tenants (tenant_id, display_name, status) VALUES ($1, 'overlong tenant', 'active')")
+        .bind(&overlong_tenant).execute(&mut admin).await;
+    assert!(
+        rejected_tenant.is_err(),
+        "reject tenant identifier over 128 octets"
+    );
+
+    // Principal identity uniqueness is exact-byte issuer + subject.
+    for (issuer, subject) in [
+        ("https://ISSUER.example", "subject-1"),
+        ("https://issuer.example", "é"),
+        ("https://issuer.example", "e\u{0301}"),
+    ] {
+        sqlx::query("INSERT INTO snarg_control.principals (issuer, subject, principal_type, status) VALUES ($1, $2, 'human', 'active')")
+            .bind(issuer).bind(subject).execute(&mut admin).await
+            .expect("distinct issuer/subject bytes must remain distinct");
+    }
+    let distinct_principal_pairs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM snarg_control.principals WHERE (issuer, subject) IN (($1, $2), ($3, $4), ($5, $6))",
+    ).bind("https://ISSUER.example").bind("subject-1")
+     .bind("https://issuer.example").bind("é")
+     .bind("https://issuer.example").bind("e\u{0301}")
+     .fetch_one(&mut admin).await.expect("count exact-byte principal pairs");
+    assert_eq!(distinct_principal_pairs, 3);
+
+    let max_issuer = "é".repeat(64);
+    let max_subject = "é".repeat(128);
+    sqlx::query("INSERT INTO snarg_control.principals (issuer, subject, principal_type, status) VALUES ($1, $2, 'human', 'active')")
+        .bind(&max_issuer).bind(&max_subject).execute(&mut admin).await
+        .expect("accept issuer and subject at their UTF-8 octet limits");
+
+    let overlong_issuer = "i".repeat(129);
+    let rejected_issuer = sqlx::query("INSERT INTO snarg_control.principals (issuer, subject, principal_type, status) VALUES ($1, 'issuer-limit', 'human', 'active')")
+        .bind(&overlong_issuer).execute(&mut admin).await;
+    assert!(
+        rejected_issuer.is_err(),
+        "reject issuer over 128 UTF-8 octets"
+    );
+    let overlong_subject = "s".repeat(257);
+    let rejected_subject = sqlx::query("INSERT INTO snarg_control.principals (issuer, subject, principal_type, status) VALUES ('https://subject-limit.example', $1, 'human', 'active')")
+        .bind(&overlong_subject).execute(&mut admin).await;
+    assert!(
+        rejected_subject.is_err(),
+        "reject subject over 256 UTF-8 octets"
+    );
     sqlx::query(
         "INSERT INTO snarg_control.principals (issuer, subject, principal_type, status) VALUES ('https://issuer.example', 'subject-1', 'human', 'active')",
     )
