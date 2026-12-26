@@ -38,7 +38,47 @@ If accepted, the v1 specification should use these principles:
 | issuer | Opaque issuer identifier (URI syntax may be used by deployment convention) | Valid UTF-8; non-empty; no NUL; exact byte comparison against the registered issuer value. No URI parsing or canonicalization by the verifier. |
 | audience | Opaque audience identifier | Valid UTF-8; non-empty; no NUL; exact byte comparison against the registered audience value. No URI parsing or canonicalization by the verifier. |
 | key_id | ASCII trust-key selector | Proposed grammar: `[A-Za-z0-9][A-Za-z0-9._:-]{0,63}`. ASCII-only; case-sensitive; exact byte comparison. |
-| operation_scope | ASCII operation identifier | Proposed grammar: `[a-z][a-z0-9]*(\\.[a-z][a-z0-9]*)*`. ASCII lowercase dot-separated segments; exact byte comparison. |
+| operation_scope | ASCII operation identifier | Proposed candidate grammar, aligned with the existing authority migration: `^[a-z][a-z0-9_]*([.][a-z][a-z0-9_]*)+# Tenant Assertion v1 — Condition 2: Text and Identifier Canonicality Proposal
+
+**Status:** Owner decision proposal for review; NOT approved and NOT closed.  
+**Baseline:** PR #255 fixed-order binary candidate; PR #269 records the protocol-owner decision baseline.  
+**Scope:** Text-field semantics only. This document does not change the wire layout or authorize production implementation, migrations, grants, deployment, release, or merge.
+
+## 1. Decision requested
+
+Resolve one question for every text field: which exact byte sequence is signed, accepted, stored, and compared?
+
+The current Rust candidate:
+- accepts non-empty valid UTF-8 within the field's byte limit;
+- rejects embedded NUL;
+- preserves the supplied UTF-8 bytes;
+- does not normalize Unicode, case-fold, parse URIs, or enforce field-specific identifier grammars.
+
+The proposal below makes that behavior explicit and adds field-specific comparison rules. It is a review proposal, not a claim that the protocol owner has accepted these rules.
+
+## 2. Normative principles proposed
+
+If accepted, the v1 specification should use these principles:
+
+1. **Original bytes are authoritative.** The exact payload octets received are the bytes covered by the signature. A verifier MUST verify those original octets and MUST NOT normalize, trim, case-fold, decode-and-re-encode, or otherwise rewrite a text field before signature verification.
+2. **UTF-8 validity is mandatory.** Each length-prefixed text field is a non-empty, well-formed UTF-8 byte sequence within its existing field-specific octet limit.
+3. **No Unicode normalization.** NFC, NFD, NFKC, and NFKD transformations are not performed. Canonically equivalent Unicode strings with different UTF-8 encodings remain different identifiers.
+4. **No case folding.** Comparisons are case-sensitive unless a future separately versioned protocol explicitly says otherwise.
+5. **No implicit whitespace handling.** Leading/trailing whitespace is not trimmed; whitespace is not silently collapsed.
+6. **No implicit URI canonicalization.** URI-looking values are not parsed and rewritten for comparison. No scheme/host lowercasing, percent-decoding, default-port removal, path normalization, trailing-slash removal, or IDNA conversion is performed by the assertion verifier.
+7. **Octet limits remain octet limits.** The existing maxima are UTF-8 octets, not Unicode scalar values, grapheme clusters, or display characters.
+8. **No replacement decoding.** Invalid UTF-8 MUST be rejected; U+FFFD replacement or lossy decoding is forbidden.
+
+## 3. Proposed field-specific profile
+
+| Field | Proposed semantic type | Proposed validation and comparison |
+|---|---|---|
+| tenant_id | Opaque tenant identifier | Valid UTF-8; non-empty; no NUL; exact byte comparison. Broker and database MUST use the same canonical stored identifier bytes and MUST NOT apply collation-based equivalence. |
+| subject_id | Opaque subject identifier | Valid UTF-8; non-empty; no NUL; exact byte comparison. Issuer context remains part of the identity namespace; subject_id alone is not globally unique. |
+| issuer | Opaque issuer identifier (URI syntax may be used by deployment convention) | Valid UTF-8; non-empty; no NUL; exact byte comparison against the registered issuer value. No URI parsing or canonicalization by the verifier. |
+| audience | Opaque audience identifier | Valid UTF-8; non-empty; no NUL; exact byte comparison against the registered audience value. No URI parsing or canonicalization by the verifier. |
+| key_id | ASCII trust-key selector | Proposed grammar: `[A-Za-z0-9][A-Za-z0-9._:-]{0,63}`. ASCII-only; case-sensitive; exact byte comparison. |
+| operation_scope | ASCII operation identifier | . ASCII lowercase dot-separated segments; underscore is permitted within a segment; at least two segments are required; exact byte comparison. Owner approval and a complete value inventory are still required. |
 
 The existing byte maxima remain unchanged: tenant_id 128, subject_id 256, issuer 128, audience 128, key_id 64, operation_scope 128.
 
@@ -62,7 +102,111 @@ A deployment that wants URI canonicalization must perform it once at trusted reg
 
 The proposed key_id grammar prevents Unicode confusables and invisible Unicode characters from entering trust-key selection. Key IDs remain case-sensitive; `Key-A` and `key-a` are different selectors.
 
-The proposed operation_scope grammar is intentionally lowercase ASCII and dot-separated. It makes operation names stable for policy lookup and avoids Unicode/case-folding ambiguity. The exact grammar must be checked against all existing operation-scope values before approval; no existing value should be silently rewritten.
+The proposed operation_scope grammar is now aligned with the existing experimental authority migration's CHECK constraint: `^[a-z][a-z0-9_]*([.][a-z][a-z0-9_]*)+# Tenant Assertion v1 — Condition 2: Text and Identifier Canonicality Proposal
+
+**Status:** Owner decision proposal for review; NOT approved and NOT closed.  
+**Baseline:** PR #255 fixed-order binary candidate; PR #269 records the protocol-owner decision baseline.  
+**Scope:** Text-field semantics only. This document does not change the wire layout or authorize production implementation, migrations, grants, deployment, release, or merge.
+
+## 1. Decision requested
+
+Resolve one question for every text field: which exact byte sequence is signed, accepted, stored, and compared?
+
+The current Rust candidate:
+- accepts non-empty valid UTF-8 within the field's byte limit;
+- rejects embedded NUL;
+- preserves the supplied UTF-8 bytes;
+- does not normalize Unicode, case-fold, parse URIs, or enforce field-specific identifier grammars.
+
+The proposal below makes that behavior explicit and adds field-specific comparison rules. It is a review proposal, not a claim that the protocol owner has accepted these rules.
+
+## 2. Normative principles proposed
+
+If accepted, the v1 specification should use these principles:
+
+1. **Original bytes are authoritative.** The exact payload octets received are the bytes covered by the signature. A verifier MUST verify those original octets and MUST NOT normalize, trim, case-fold, decode-and-re-encode, or otherwise rewrite a text field before signature verification.
+2. **UTF-8 validity is mandatory.** Each length-prefixed text field is a non-empty, well-formed UTF-8 byte sequence within its existing field-specific octet limit.
+3. **No Unicode normalization.** NFC, NFD, NFKC, and NFKD transformations are not performed. Canonically equivalent Unicode strings with different UTF-8 encodings remain different identifiers.
+4. **No case folding.** Comparisons are case-sensitive unless a future separately versioned protocol explicitly says otherwise.
+5. **No implicit whitespace handling.** Leading/trailing whitespace is not trimmed; whitespace is not silently collapsed.
+6. **No implicit URI canonicalization.** URI-looking values are not parsed and rewritten for comparison. No scheme/host lowercasing, percent-decoding, default-port removal, path normalization, trailing-slash removal, or IDNA conversion is performed by the assertion verifier.
+7. **Octet limits remain octet limits.** The existing maxima are UTF-8 octets, not Unicode scalar values, grapheme clusters, or display characters.
+8. **No replacement decoding.** Invalid UTF-8 MUST be rejected; U+FFFD replacement or lossy decoding is forbidden.
+
+## 3. Proposed field-specific profile
+
+| Field | Proposed semantic type | Proposed validation and comparison |
+|---|---|---|
+| tenant_id | Opaque tenant identifier | Valid UTF-8; non-empty; no NUL; exact byte comparison. Broker and database MUST use the same canonical stored identifier bytes and MUST NOT apply collation-based equivalence. |
+| subject_id | Opaque subject identifier | Valid UTF-8; non-empty; no NUL; exact byte comparison. Issuer context remains part of the identity namespace; subject_id alone is not globally unique. |
+| issuer | Opaque issuer identifier (URI syntax may be used by deployment convention) | Valid UTF-8; non-empty; no NUL; exact byte comparison against the registered issuer value. No URI parsing or canonicalization by the verifier. |
+| audience | Opaque audience identifier | Valid UTF-8; non-empty; no NUL; exact byte comparison against the registered audience value. No URI parsing or canonicalization by the verifier. |
+| key_id | ASCII trust-key selector | Proposed grammar: `[A-Za-z0-9][A-Za-z0-9._:-]{0,63}`. ASCII-only; case-sensitive; exact byte comparison. |
+| operation_scope | ASCII operation identifier | Proposed candidate grammar, aligned with the existing authority migration: `^[a-z][a-z0-9_]*([.][a-z][a-z0-9_]*)+# Tenant Assertion v1 — Condition 2: Text and Identifier Canonicality Proposal
+
+**Status:** Owner decision proposal for review; NOT approved and NOT closed.  
+**Baseline:** PR #255 fixed-order binary candidate; PR #269 records the protocol-owner decision baseline.  
+**Scope:** Text-field semantics only. This document does not change the wire layout or authorize production implementation, migrations, grants, deployment, release, or merge.
+
+## 1. Decision requested
+
+Resolve one question for every text field: which exact byte sequence is signed, accepted, stored, and compared?
+
+The current Rust candidate:
+- accepts non-empty valid UTF-8 within the field's byte limit;
+- rejects embedded NUL;
+- preserves the supplied UTF-8 bytes;
+- does not normalize Unicode, case-fold, parse URIs, or enforce field-specific identifier grammars.
+
+The proposal below makes that behavior explicit and adds field-specific comparison rules. It is a review proposal, not a claim that the protocol owner has accepted these rules.
+
+## 2. Normative principles proposed
+
+If accepted, the v1 specification should use these principles:
+
+1. **Original bytes are authoritative.** The exact payload octets received are the bytes covered by the signature. A verifier MUST verify those original octets and MUST NOT normalize, trim, case-fold, decode-and-re-encode, or otherwise rewrite a text field before signature verification.
+2. **UTF-8 validity is mandatory.** Each length-prefixed text field is a non-empty, well-formed UTF-8 byte sequence within its existing field-specific octet limit.
+3. **No Unicode normalization.** NFC, NFD, NFKC, and NFKD transformations are not performed. Canonically equivalent Unicode strings with different UTF-8 encodings remain different identifiers.
+4. **No case folding.** Comparisons are case-sensitive unless a future separately versioned protocol explicitly says otherwise.
+5. **No implicit whitespace handling.** Leading/trailing whitespace is not trimmed; whitespace is not silently collapsed.
+6. **No implicit URI canonicalization.** URI-looking values are not parsed and rewritten for comparison. No scheme/host lowercasing, percent-decoding, default-port removal, path normalization, trailing-slash removal, or IDNA conversion is performed by the assertion verifier.
+7. **Octet limits remain octet limits.** The existing maxima are UTF-8 octets, not Unicode scalar values, grapheme clusters, or display characters.
+8. **No replacement decoding.** Invalid UTF-8 MUST be rejected; U+FFFD replacement or lossy decoding is forbidden.
+
+## 3. Proposed field-specific profile
+
+| Field | Proposed semantic type | Proposed validation and comparison |
+|---|---|---|
+| tenant_id | Opaque tenant identifier | Valid UTF-8; non-empty; no NUL; exact byte comparison. Broker and database MUST use the same canonical stored identifier bytes and MUST NOT apply collation-based equivalence. |
+| subject_id | Opaque subject identifier | Valid UTF-8; non-empty; no NUL; exact byte comparison. Issuer context remains part of the identity namespace; subject_id alone is not globally unique. |
+| issuer | Opaque issuer identifier (URI syntax may be used by deployment convention) | Valid UTF-8; non-empty; no NUL; exact byte comparison against the registered issuer value. No URI parsing or canonicalization by the verifier. |
+| audience | Opaque audience identifier | Valid UTF-8; non-empty; no NUL; exact byte comparison against the registered audience value. No URI parsing or canonicalization by the verifier. |
+| key_id | ASCII trust-key selector | Proposed grammar: `[A-Za-z0-9][A-Za-z0-9._:-]{0,63}`. ASCII-only; case-sensitive; exact byte comparison. |
+| operation_scope | ASCII operation identifier | . ASCII lowercase dot-separated segments; underscore is permitted within a segment; at least two segments are required; exact byte comparison. Owner approval and a complete value inventory are still required. |
+
+The existing byte maxima remain unchanged: tenant_id 128, subject_id 256, issuer 128, audience 128, key_id 64, operation_scope 128.
+
+### 3.1 Identifier storage and database comparison
+
+For tenant_id and subject_id, the broker's identity mapping and the database's authority lookup MUST be byte-consistent. The implementation must not rely on locale-sensitive collations, case-insensitive collations, Unicode-normalizing collations, or application-layer transformations that can make two distinct signed byte strings resolve to one database identity.
+
+Before approval, the schema owner must identify the actual PostgreSQL column types, collations, constraints, and lookup expressions used for these values. If the current schema cannot guarantee byte-exact identity resolution, that is an implementation blocker to record separately; this proposal does not authorize a schema change.
+
+### 3.2 Issuer and audience URI-looking values
+
+The verifier treats issuer and audience as opaque registered identifiers. URI syntax does not grant equivalence rules. For example, the following remain distinct unless the trust registry explicitly stores the exact same byte sequence:
+- `https://EXAMPLE.test/issuer` vs `https://example.test/issuer`
+- `https://example.test/a%2Fb` vs `https://example.test/a/b`
+- `https://example.test/issuer` vs `https://example.test/issuer/`
+- a Unicode hostname vs its IDNA A-label form.
+
+A deployment that wants URI canonicalization must perform it once at trusted registration/issuance boundaries, store the resulting canonical identifier, and then place and compare that exact value. The assertion verifier itself must not independently canonicalize either side. The owner must decide whether this registration-time approach is acceptable for v1 or whether issuer/audience should instead be restricted to a narrower ASCII profile.
+
+### 3.3 Key ID and operation scope
+
+The proposed key_id grammar prevents Unicode confusables and invisible Unicode characters from entering trust-key selection. Key IDs remain case-sensitive; `Key-A` and `key-a` are different selectors.
+
+. It is lowercase ASCII, requires at least two dot-separated segments, and permits underscores within segments. This is a compatibility candidate, not yet an approved v1 rule: the migration is experimental and does not prove every active or historical scope value. Inventory all scope values before approval; do not silently rewrite any existing value.
 
 ## 4. Unicode and byte-length behavior
 
@@ -106,7 +250,7 @@ The language-neutral corpus should record exact payload bytes, field name, expec
 | T2-022 | key_id with invalid punctuation or leading punctuation | Reject |
 | T2-023 | key_id with ASCII case variation | Distinct selectors |
 | T2-024 | operation_scope uppercase segment | Reject |
-| T2-025 | operation_scope underscore, whitespace, empty segment, or leading/trailing dot | Reject |
+| T2-025 | operation_scope whitespace, invalid punctuation, empty segment, or leading/trailing dot (underscore within a segment is permitted) | Reject |
 | T2-026 | operation_scope valid lowercase dotted name | Accept |
 | T2-027 | Signed payload altered only by normalization | Signature verification fails over altered bytes |
 | T2-028 | Database lookup under locale/case-insensitive collation | Must not collapse distinct identifier bytes |
@@ -130,7 +274,7 @@ Before Condition 2 can close, evidence must show:
 1. Accept opaque exact-byte UTF-8 semantics for tenant_id and subject_id?
 2. Accept issuer and audience as opaque exact-byte registry identifiers, with no verifier-side URI canonicalization?
 3. Accept the proposed ASCII key_id grammar?
-4. Accept the proposed lowercase dotted operation_scope grammar, after inventorying existing values?
+4. Accept the migration-aligned lowercase dotted operation_scope grammar (including underscores within segments and requiring at least two segments), after inventorying existing values?
 5. Are registration-time URI canonicalization rules required, or should issuer/audience be restricted to ASCII URI identifiers?
 6. Do the canonical PostgreSQL schema and actual lookup expressions guarantee byte-exact tenant/subject identity mapping?
 
