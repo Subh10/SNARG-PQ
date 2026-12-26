@@ -158,8 +158,10 @@ async fn canonical_authority_migration_enforces_ownership_lifecycle_and_audit_co
     .fetch_one(&mut admin)
     .await
     .expect("inspect canonical identity column collations");
-    assert_eq!(byte_exact_columns, 3, "tenant, issuer, and subject keys must use C collation");
-
+    assert_eq!(
+        byte_exact_columns, 3,
+        "tenant, issuer, and subject keys must use C collation"
+    );
 
     let ledger_rows: i64 = sqlx::query_scalar(&format!(
         "SELECT count(*) FROM {LEDGER_SCHEMA}._sqlx_migrations WHERE version = 1 AND success"
@@ -237,8 +239,15 @@ async fn canonical_authority_migration_enforces_ownership_lifecycle_and_audit_co
     }
     let exact_tenant_rows: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM snarg_control.tenants WHERE tenant_id IN ($1, $2, $3, $4, $5)",
-    ).bind("Tenant-A").bind("tenant-a").bind(tenant_nfc).bind(tenant_nfd).bind(" Tenant-A")
-      .fetch_one(&mut admin).await.expect("count exact-byte tenant identifiers");
+    )
+    .bind("Tenant-A")
+    .bind("tenant-a")
+    .bind(tenant_nfc)
+    .bind(tenant_nfd)
+    .bind(" Tenant-A")
+    .fetch_one(&mut admin)
+    .await
+    .expect("count exact-byte tenant identifiers");
     assert_eq!(exact_tenant_rows, 5);
 
     let max_tenant = "é".repeat(64);
@@ -248,7 +257,10 @@ async fn canonical_authority_migration_enforces_ownership_lifecycle_and_audit_co
     let overlong_tenant = "é".repeat(65);
     let rejected_tenant = sqlx::query("INSERT INTO snarg_control.tenants (tenant_id, display_name, status) VALUES ($1, 'overlong tenant', 'active')")
         .bind(&overlong_tenant).execute(&mut admin).await;
-    assert!(rejected_tenant.is_err(), "reject tenant identifier over 128 octets");
+    assert!(
+        rejected_tenant.is_err(),
+        "reject tenant identifier over 128 octets"
+    );
 
     // Principal identity uniqueness is exact-byte issuer + subject.
     for (issuer, subject) in [
@@ -277,11 +289,17 @@ async fn canonical_authority_migration_enforces_ownership_lifecycle_and_audit_co
     let overlong_issuer = "i".repeat(129);
     let rejected_issuer = sqlx::query("INSERT INTO snarg_control.principals (issuer, subject, principal_type, status) VALUES ($1, 'issuer-limit', 'human', 'active')")
         .bind(&overlong_issuer).execute(&mut admin).await;
-    assert!(rejected_issuer.is_err(), "reject issuer over 128 UTF-8 octets");
+    assert!(
+        rejected_issuer.is_err(),
+        "reject issuer over 128 UTF-8 octets"
+    );
     let overlong_subject = "s".repeat(257);
     let rejected_subject = sqlx::query("INSERT INTO snarg_control.principals (issuer, subject, principal_type, status) VALUES ('https://subject-limit.example', $1, 'human', 'active')")
         .bind(&overlong_subject).execute(&mut admin).await;
-    assert!(rejected_subject.is_err(), "reject subject over 256 UTF-8 octets");
+    assert!(
+        rejected_subject.is_err(),
+        "reject subject over 256 UTF-8 octets"
+    );
     sqlx::query(
         "INSERT INTO snarg_control.principals (issuer, subject, principal_type, status) VALUES ('https://issuer.example', 'subject-1', 'human', 'active')",
     )
