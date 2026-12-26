@@ -85,7 +85,25 @@ def main() -> int:
                             ORDER BY k.ord
                        ) AS key_columns,
                        pg_get_expr(i.indpred, i.indrelid, true) AS predicate,
-                       pg_get_indexdef(i.indexrelid)
+                       pg_get_indexdef(i.indexrelid),
+                       i.indnullsnotdistinct,
+                       (
+                           SELECT bool_and(opc.opcdefault)
+                             FROM unnest(i.indclass) WITH ORDINALITY AS oc(opclass_oid, ord)
+                             JOIN pg_opclass opc ON opc.oid = oc.opclass_oid
+                            WHERE oc.ord <= i.indnkeyatts
+                       ) AS all_default_operator_classes,
+                       (
+                           SELECT bool_and(
+                               k.attnum = 0 OR coll.collation_oid = a.attcollation
+                           )
+                             FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
+                             JOIN unnest(i.indcollation) WITH ORDINALITY
+                                  AS coll(collation_oid, ord) USING (ord)
+                             LEFT JOIN pg_attribute a
+                               ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+                            WHERE k.ord <= i.indnkeyatts
+                       ) AS collations_match_columns
                   FROM pg_index i
                   JOIN pg_class tbl ON tbl.oid = i.indrelid
                   JOIN pg_namespace n ON n.oid = tbl.relnamespace
@@ -99,7 +117,8 @@ def main() -> int:
                 (table, name, unique, primary, immediate, valid, ready,
                  tuple(columns), predicate)
                 for (table, name, _am, unique, primary, immediate, valid,
-                     ready, _live, columns, predicate, _definition) in rows
+                     ready, _live, columns, predicate, _definition, _nulls_nd,
+                     _default_opclasses, _collations_match) in rows
             }
             missing = sorted(EXPECTED_INDEXES - observed, key=repr)
             unexpected = sorted(observed - EXPECTED_INDEXES, key=repr)
@@ -108,13 +127,19 @@ def main() -> int:
                     f"Canonical index lock/conflict inventory changed: "
                     f"missing={missing}, unexpected={unexpected}"
                 )
-            non_btree = sorted((table, name, am) for
-                               (table, name, am, *_rest) in rows if am != "btree")
-            non_live = sorted((table, name) for
-                              (table, name, _am, _u, _p, _i, _v, _r, live, *_rest)
-                              in rows if not live)
-            if non_btree or non_live:
-                raise AssertionError(f"Unexpected index access/liveness: non_btree={non_btree}, non_live={non_live}")
+            non_btree = sorted((row[0], row[1], row[2]) for row in rows if row[2] != "btree")
+            non_live = sorted((row[0], row[1]) for row in rows if not row[8])
+            nulls_not_distinct = sorted((row[0], row[1]) for row in rows if row[12])
+            nondefault_opclasses = sorted((row[0], row[1]) for row in rows if row[13] is not True)
+            collation_mismatches = sorted((row[0], row[1]) for row in rows if row[14] is not True)
+            if non_btree or non_live or nulls_not_distinct or nondefault_opclasses or collation_mismatches:
+                raise AssertionError(
+                    "Unexpected index semantics: "
+                    f"non_btree={non_btree}, non_live={non_live}, "
+                    f"nulls_not_distinct={nulls_not_distinct}, "
+                    f"nondefault_opclasses={nondefault_opclasses}, "
+                    f"collation_mismatches={collation_mismatches}"
+                )
         result = {
             "schema": "snarg-pq.gate-a.index-lock-catalog.v1",
             "database": dbname,
@@ -126,12 +151,16 @@ def main() -> int:
                     "unique": unique, "primary": primary, "immediate": immediate,
                     "valid": valid, "ready": ready, "live": live,
                     "key_columns": columns, "predicate": predicate,
-                    "definition": definition,
+                    "definition": definition, "nulls_not_distinct": nulls_nd,
+                    "all_default_operator_classes": default_opclasses,
+                    "collations_match_columns": collations_match,
                 }
                 for (table, name, am, unique, primary, immediate, valid,
-                     ready, live, columns, predicate, definition) in rows
+                     ready, live, columns, predicate, definition, nulls_nd,
+                     default_opclasses, collations_match) in rows
             ],
             "expected_index_signatures_verified": len(EXPECTED_INDEXES),
+            "index_semantics_verified": ["btree", "default_operator_classes", "column_collation_inheritance", "NULLS DISTINCT"],
             "catalog_diagnostics_only": True,
             "concurrency_scenarios_run": False,
             "gate_a_acceptance": False,
