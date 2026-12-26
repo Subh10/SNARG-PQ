@@ -5,7 +5,7 @@ Recommended public listing metadata for the existing v0.1.0 developer preview.
 ## Listing identity
 
 - **Marketplace title:** SNARG-PQ Rust PQC Inventory
-- **Short description:** Inventory Rust cryptographic dependencies as an entry point to unified cryptographic intelligence.
+- **Short description:** Inventory Rust cryptographic dependencies as an entry point to unified cybersecurity intelligence.
 - **Primary category:** Code quality
 - **Secondary positioning:** Security (select if the Marketplace submission UI offers a suitable secondary category)
 - **Repository:** https://github.com/Subh10/SNARG-PQ
@@ -17,11 +17,19 @@ Recommended public listing metadata for the existing v0.1.0 developer preview.
 
 ## Product positioning
 
-SNARG-PQ is an early-stage platform for sovereign institutions and large enterprises, with a product direction spanning cryptographic intelligence, security governance, and authorization-aware security automation.
+SNARG-PQ is building a unified cybersecurity intelligence platform and security intelligence model for sovereign institutions and large enterprises. Its strategic direction combines:
 
-The currently published Action is narrower: it inventories recognized post-quantum package names and a documented selection of classical public-key dependency names in Rust projects. It generates a machine-readable JSON report and a human-readable Markdown summary.
+- **Cryptographic posture management:** cryptographic asset discovery, evidence provenance, dependency context, and post-quantum migration planning.
+- **Cybersecurity intelligence and AI AppSec:** contextual correlation of application, identity, workload, dependency, policy, and security evidence, with explainable AI-assisted analysis.
+- **Active telemetry:** continuous security telemetry and detection for workloads, infrastructure, identities, and AI-agent activity.
+- **Enterprise governance:** tenant isolation, authorization, trust controls, auditability, retention, and sovereign deployment options.
+- **Security operations orchestration:** investigation playbooks, human approval gates, and bounded, auditable response workflows.
 
-Position this Action as an initial inventory capability—not as the complete SNARG-PQ platform, a cryptographic security scanner, an audit, or a quantum-safety certification.
+These are platform objectives and development workstreams, not claims that the complete capabilities are currently available.
+
+The currently published Marketplace Action is narrower: it inventories recognized post-quantum package names and a documented selection of classical public-key dependency names in Rust projects. It generates a machine-readable JSON report and a human-readable Markdown summary.
+
+Position this Action as an initial developer-preview inventory capability—not as the complete SNARG-PQ platform, a cryptographic security scanner, an audit, or a quantum-safety certification. The Action does not deliver runtime telemetry, AI-agent threat detection, AI AppSec/AI SOC, hosted SaaS, or automated response.
 
 ## Features available in this Action
 
@@ -100,6 +108,9 @@ The Action does not provide cryptographic certification, compliance attestation,
 - cryptography inventory
 - quantum migration
 - cryptographic posture management
+- cybersecurity intelligence
+- AI AppSec
+- security telemetry
 
 ## Submission checklist
 
