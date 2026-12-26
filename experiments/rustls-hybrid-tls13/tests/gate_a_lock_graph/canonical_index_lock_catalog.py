@@ -22,7 +22,7 @@ EXPECTED_INDEXES = {
     ("principals", "principals_principal_id_issuer_subject_key", True, False, True, True, True, ("principal_id", "issuer", "subject"), None),
     ("memberships", "memberships_pkey", True, True, True, True, True, ("membership_id",), None),
     ("memberships", "memberships_tenant_id_membership_id_key", True, False, True, True, True, ("tenant_id", "membership_id"), None),
-    ("memberships", "memberships_one_live_episode_uq", True, False, True, True, True, ("tenant_id", "principal_id"), "((status = ANY (ARRAY['active'::text, 'suspended'::text])))"),
+    ("memberships", "memberships_one_live_episode_uq", True, False, True, True, True, ("tenant_id", "principal_id"), "status = ANY (ARRAY['active'::text, 'suspended'::text])"),
     ("memberships", "memberships_principal_lookup_idx", False, False, True, True, True, ("principal_id", "tenant_id", "status"), None),
     ("tenant_authority_state", "tenant_authority_state_pkey", True, True, True, True, True, ("tenant_id",), None),
     ("catalogue_state", "catalogue_state_pkey", True, True, True, True, True, ("singleton",), None),
@@ -37,7 +37,7 @@ EXPECTED_INDEXES = {
     ("authority_audit", "authority_audit_pkey", True, True, True, True, True, ("event_id",), None),
     ("authority_audit", "authority_audit_tenant_time_idx", False, False, True, True, True, ("tenant_id", "occurred_at", "event_id"), None),
     ("authority_audit_outbox", "authority_audit_outbox_pkey", True, True, True, True, True, ("event_id",), None),
-    ("authority_audit_outbox", "authority_audit_outbox_pending_idx", False, False, True, True, True, ("queued_at", "event_id"), "(exported_at IS NULL)"),
+    ("authority_audit_outbox", "authority_audit_outbox_pending_idx", False, False, True, True, True, ("queued_at", "event_id"), "exported_at IS NULL"),
 }
 
 
