@@ -13,7 +13,7 @@ pgrx::pg_module_magic!();
 /// SQL composite returned only after successful Tenant Assertion v1 verification.
 /// Unsigned 64-bit protocol values are decimal text so PostgreSQL bigint's
 /// signed range cannot silently truncate an otherwise valid v1 claim.
-#[derive(PostgresType)]
+#[derive(PostgresType, serde::Serialize, serde::Deserialize)]
 pub struct VerifiedTenantAssertionV1Sql {
     pub tenant_id: String,
     pub subject_id: String,
