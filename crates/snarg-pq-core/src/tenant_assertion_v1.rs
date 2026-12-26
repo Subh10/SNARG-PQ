@@ -53,6 +53,8 @@ pub enum AssertionError {
     InvalidPublicKeyLength,
     InvalidSignature,
     InvalidUtf8(&'static str),
+    InvalidKeyId,
+    InvalidOperationScope,
     TrailingBytes,
 }
 
@@ -110,6 +112,51 @@ impl<'a> PayloadCursor<'a> {
     }
 }
 
+/// key_id: [A-Za-z0-9][A-Za-z0-9._:-]{0,63}; ASCII and case-sensitive.
+fn validate_key_id(value: &str) -> Result<(), AssertionError> {
+    let bytes = value.as_bytes();
+    let is_alphanumeric = |b: u8| b.is_ascii_alphanumeric();
+    if bytes.is_empty()
+        || bytes.len() > 64
+        || !is_alphanumeric(bytes[0])
+        || !bytes[1..].iter().all(|b| {
+            is_alphanumeric(*b) || matches!(*b, b'.' | b'_' | b':' | b'-')
+        })
+    {
+        return Err(AssertionError::InvalidKeyId);
+    }
+    Ok(())
+}
+
+/// Lowercase ASCII dotted segments; each starts with a letter, permits
+/// lowercase letters/digits/underscores thereafter, and requires >= 2 segments.
+fn validate_operation_scope(value: &str) -> Result<(), AssertionError> {
+    let mut segments = value.split('.');
+    let valid_segment = |segment: &str| {
+        let bytes = segment.as_bytes();
+        !bytes.is_empty()
+            && bytes[0].is_ascii_lowercase()
+            && bytes[1..]
+                .iter()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
+    };
+    let first = segments.next().ok_or(AssertionError::InvalidOperationScope)?;
+    if !valid_segment(first) {
+        return Err(AssertionError::InvalidOperationScope);
+    }
+    let mut count = 1usize;
+    for segment in segments {
+        if !valid_segment(segment) {
+            return Err(AssertionError::InvalidOperationScope);
+        }
+        count += 1;
+    }
+    if count < 2 {
+        return Err(AssertionError::InvalidOperationScope);
+    }
+    Ok(())
+}
+
 fn put_string(
     out: &mut Vec<u8>,
     value: &str,
@@ -153,7 +200,9 @@ impl TenantAssertionV1 {
         let issuer = cursor.read_string("issuer", 128)?;
         let audience = cursor.read_string("audience", 128)?;
         let key_id = cursor.read_string("key_id", 64)?;
+        validate_key_id(&key_id)?;
         let operation_scope = cursor.read_string("operation_scope", 128)?;
+        validate_operation_scope(&operation_scope)?;
         let issued_at = cursor.read_u64()?;
         let expires_at = cursor.read_u64()?;
         if expires_at <= issued_at || expires_at - issued_at > 60 {
@@ -196,6 +245,9 @@ impl TenantAssertionV1 {
         if self.expires_at <= self.issued_at || self.expires_at - self.issued_at > 60 {
             return Err(AssertionError::InvalidLifetime);
         }
+
+        validate_key_id(&self.key_id)?;
+        validate_operation_scope(&self.operation_scope)?;
 
         let mut out = Vec::with_capacity(256);
         out.extend_from_slice(MAGIC);
@@ -346,6 +398,70 @@ mod tests {
         let mut value = fixture();
         value.key_id = "bad\0key".into();
         assert_eq!(value.encode(), Err(AssertionError::InvalidString("key_id")));
+    }
+
+    #[test]
+    fn enforces_approved_key_id_ascii_grammar() {
+        for invalid in ["", "-bad", "_bad", ".bad", "café", "bad/key", "bad key"] {
+            let mut value = fixture();
+            value.key_id = invalid.into();
+            assert_eq!(value.encode(), Err(AssertionError::InvalidKeyId), "{invalid}");
+        }
+        for valid in ["a", "A0", "test-key-1", "Key.A_1:beta"] {
+            let mut value = fixture();
+            value.key_id = valid.into();
+            assert!(value.encode().is_ok(), "{valid}");
+        }
+        let mut too_long = fixture();
+        too_long.key_id = format!("a{}", "b".repeat(64));
+        assert_eq!(too_long.encode(), Err(AssertionError::InvalidKeyId));
+    }
+
+    #[test]
+    fn enforces_migration_aligned_operation_scope_grammar() {
+        for invalid in [
+            "", "single", ".leading", "trailing.", "double..dot",
+            "Upper.case", "bad-segment.name", "bad segment.name", "é.name",
+            "1start.name",
+        ] {
+            let mut value = fixture();
+            value.operation_scope = invalid.into();
+            assert_eq!(
+                value.encode(),
+                Err(AssertionError::InvalidOperationScope),
+                "{invalid}"
+            );
+        }
+        for valid in [
+            "telemetry.events.read",
+            "tenant_admin.membership_revoke",
+            "a.b",
+            "a1_b.c2_d",
+        ] {
+            let mut value = fixture();
+            value.operation_scope = valid.into();
+            assert!(value.encode().is_ok(), "{valid}");
+        }
+    }
+
+    #[test]
+    fn decoder_rejects_invalid_key_id_and_operation_scope_bytes() {
+        let mut invalid_key = fixture().encode().unwrap();
+        // key_id begins after the length-prefixed tenant, subject, issuer and audience fields.
+        let key_len_offset = 10 + (2 + 12) + (2 + 8) + 1 + (2 + 22) + (2 + 19);
+        invalid_key[key_len_offset + 2] = b'!';
+        assert_eq!(
+            TenantAssertionV1::decode(&invalid_key),
+            Err(AssertionError::InvalidKeyId)
+        );
+
+        let mut invalid_scope = fixture().encode().unwrap();
+        let scope_len_offset = key_len_offset + (2 + 10);
+        invalid_scope[scope_len_offset + 2] = b'U';
+        assert_eq!(
+            TenantAssertionV1::decode(&invalid_scope),
+            Err(AssertionError::InvalidOperationScope)
+        );
     }
 
     #[test]
@@ -555,7 +671,7 @@ mod tests {
             issuer: "i".repeat(128),
             audience: "a".repeat(128),
             key_id: "k".repeat(64),
-            operation_scope: "o".repeat(128),
+            operation_scope: format!("a.{}", "o".repeat(126)),
             issued_at: 1_700_000_000,
             expires_at: 1_700_000_060,
             backend_pid: u32::MAX,
