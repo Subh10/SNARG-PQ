@@ -58,21 +58,24 @@ The scenario runs after the canonical migration contract on PostgreSQL 16 and
 17.
 
 The current membership-provisioning scenario,
-`scenarios/membership_provisioning.py`, exercises three schedules against the
-canonical migration: provisioning wins before revocation, revocation wins
-before provisioning, and two concurrent provisioners target the same
-principal/tenant. It observes the principal-row blocker with
-`pg_blocking_pids`, verifies that a revoked principal cannot receive a new
-membership, confirms the partial unique index permits only one live episode,
-and checks the real membership/principal epoch-trigger effects. The fixture
-uses separate physical connections and the candidate principal -> tenant ->
-membership -> tenant-authority-state lock order. In the revocation-first
-schedule, no membership exists yet, so the canonical principal trigger has no
-tenant row to fan out to and the tenant authorization epoch correctly remains
-unchanged. The original expected increment was an incorrect fixture assertion,
-not a migration or PostgreSQL failure. It does not invoke a
-production provisioning function, issue runtime grants, or establish Gate A
-acceptance. It runs on PostgreSQL 16 and 17 after the canonical migration test.
+`scenarios/membership_provisioning.py`, exercises five schedules against the
+canonical migration: single-tenant provisioning wins before revocation,
+single-tenant revocation wins before provisioning, two concurrent
+single-tenant provisioners target the same principal/tenant, and both winner
+orders for a principal that already has memberships in two tenants while a
+third tenant is the provisioning target. The multi-tenant schedules lock the
+principal, enumerate all existing membership tenants plus the target, lock
+all tenant rows in C (bytewise) order, lock all principal memberships by ID,
+and lock all affected tenant-authority-state rows in C order before mutation.
+They verify that the trigger fan-out updates every affected tenant epoch,
+including the newly provisioned tenant when provisioning wins, and that
+revocation winning first prevents creation of the third-tenant membership.
+The scenarios observe principal-row blockers with `pg_blocking_pids`, confirm
+the partial unique index permits only one live episode, and check the real
+membership/principal epoch-trigger effects. They use separate physical
+connections and fixture functions only. They do not invoke a production
+provisioning function, issue runtime grants, or establish Gate A acceptance.
+The scenario runs on PostgreSQL 16 and 17 after the canonical migration test.
 
 The remaining production-interface scenarios still require reviewed identity
 migrations and controlled authorization/provisioning APIs. Until those exist,
