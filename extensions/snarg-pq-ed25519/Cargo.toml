@@ -18,6 +18,7 @@ pg_test = ["dep:pgrx-tests"]
 
 [dependencies]
 pgrx = { version = "=0.20.0", default-features = false }
+serde = { version = "1", features = ["derive"] }
 pgrx-tests = { version = "=0.20.0", optional = true }
 snarg-pq-core = { path = "../../crates/snarg-pq-core", features = ["tenant-assertion-v1"] }
 hex = "=0.4.3"
