@@ -609,4 +609,46 @@ mod tests {
             Err(AssertionError::InvalidSignature)
         );
     }
+    #[test]
+    fn opaque_text_identifiers_preserve_exact_utf8_bytes_without_normalization() {
+        let mut claims = fixture();
+        // These fields are opaque, case-sensitive identifiers under the
+        // approved Condition 2 profile. Their byte sequences must not be
+        // normalized, trimmed, case-folded, or URI-rewritten by the codec.
+        claims.tenant_id = "é".to_string(); // NFC: U+00E9
+        claims.subject_id = "e\\u{301}".to_string(); // NFD: U+0065 U+0301
+        claims.issuer = "HTTPS://Example.test/a%2Fb".to_string();
+        claims.audience = " audience ".to_string();
+
+        let payload = claims.encode().unwrap();
+        let decoded = TenantAssertionV1::decode(&payload).unwrap();
+
+        assert_eq!(decoded, claims);
+        assert_eq!(decoded.tenant_id.as_bytes(), &[0xc3, 0xa9]);
+        assert_eq!(decoded.subject_id.as_bytes(), &[0x65, 0xcc, 0x81]);
+        assert_ne!(decoded.tenant_id.as_bytes(), decoded.subject_id.as_bytes());
+        assert_eq!(decoded.issuer.as_bytes(), b"HTTPS://Example.test/a%2Fb");
+        assert_eq!(decoded.audience.as_bytes(), b" audience ");
+        assert_eq!(decoded.encode().unwrap(), payload);
+    }
+
+    #[test]
+    fn opaque_identifier_case_and_uri_variants_remain_distinct() {
+        let mut upper = fixture();
+        upper.issuer = "https://EXAMPLE.test/issuer".to_string();
+        upper.audience = "Tenant-A".to_string();
+
+        let mut lower = upper.clone();
+        lower.issuer = "https://example.test/issuer".to_string();
+        lower.audience = "tenant-a".to_string();
+
+        let upper_payload = upper.encode().unwrap();
+        let lower_payload = lower.encode().unwrap();
+
+        assert_ne!(upper_payload, lower_payload);
+        assert_ne!(upper.issuer.as_bytes(), lower.issuer.as_bytes());
+        assert_ne!(upper.audience.as_bytes(), lower.audience.as_bytes());
+        assert_eq!(TenantAssertionV1::decode(&upper_payload).unwrap(), upper);
+        assert_eq!(TenantAssertionV1::decode(&lower_payload).unwrap(), lower);
+    }
 }
