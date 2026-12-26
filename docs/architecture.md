@@ -2,7 +2,11 @@
 
 ## Goals
 
-AEGIS-PQ is a Rust-first platform for adopting standardized post-quantum cryptography (PQC) in applications and enterprise trust systems. The architecture separates stable application-facing APIs, enterprise integrations, and experimental research.
+SNARG-PQ is a unified cybersecurity intelligence platform and security intelligence model for sovereign institutions and large enterprises. Cryptographic posture management and post-quantum migration intelligence are foundational capabilities, but the platform objective also includes AI application security, active telemetry for workloads and AI-agent activity, enterprise security governance, and approval-controlled security operations orchestration.
+
+The architecture is evidence-first and separates discovery, intelligence, trust/governance, orchestration, and deployment planes. It must distinguish released tooling from experimental implementations, design proposals, and roadmap objectives. The [canonical project overview](PROJECT_OVERVIEW.md) is the source of truth for current capability status.
+
+The current Rust-first discovery and cryptographic evaluation components remain important foundations. They do not, by themselves, constitute the broader enterprise platform.
 
 ## Workspace boundaries
 
@@ -39,6 +43,18 @@ Before any production release: threat-model review, dependency audit, interopera
 The current repository has a composite GitHub Action backed by a Python standard-library scanner, a three-crate Rust workspace, and an opt-in ML-KEM evaluation module. The Trust and Research crates remain scaffolds. There is no SaaS API, persistence layer, tenant model, frontend, authentication, billing, or deployment stack.
 
 The Marketplace Action and its v0.1.0 interface are compatibility surfaces. Do not silently change the published release behavior or output schema.
+
+## Platform intelligence and security operations planes
+
+The long-term target platform is organized around five cooperating planes:
+
+1. **Discovery and evidence:** inventory cryptographic dependencies and assets, collect provenance, and progressively add application, infrastructure, certificate, and runtime evidence.
+2. **Cybersecurity intelligence:** correlate asset, identity, workload, application, policy, and telemetry context. AI-assisted findings must cite supporting evidence, show uncertainty, and avoid unsupported security verdicts.
+3. **Trust and governance:** provide tenant-scoped identity, authorization, policy, trust registries, immutable audit evidence, retention, and sovereign control boundaries.
+4. **Telemetry and orchestration:** collect active security signals, detect suspicious workload and AI-agent behavior, coordinate investigations, and execute only explicitly authorized response actions with approval and audit controls.
+5. **Deployment and operations:** support local and customer-controlled execution first; hosted single-tenant, multi-tenant SaaS, private cloud, or on-premises models only after security, isolation, and operational gates pass.
+
+Active telemetry, AI-agent threat detection, AI SOC, AI AppSec analysis, and response automation are target capabilities—not claims about released production features. Current status and security-review caveats are maintained in `docs/PROJECT_OVERVIEW.md`.
 
 ## Target architecture: staged modular platform
 
