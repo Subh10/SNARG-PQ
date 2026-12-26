@@ -24,6 +24,17 @@ EXPECTED_TRIGGER_FUNCTIONS = {
     "permission_catalogue_version": ("permissions", "bump_catalogue_version", "catalogue_state"),
     "role_permission_catalogue_version": ("role_permissions", "bump_catalogue_version", "catalogue_state"),
     "authority_audit_enqueue_outbox": ("authority_audit", "enqueue_authority_audit_outbox", "authority_audit_outbox"),
+
+    # Reviewed lifecycle and append-only guards: these constrain source-row
+    # mutation and do not write additional relations or add lock-graph edges.
+    "tenant_lifecycle_guard": ("tenants", "guard_tenant_lifecycle", ""),
+    "principal_lifecycle_guard": ("principals", "guard_principal_lifecycle", ""),
+    "membership_lifecycle_guard": ("memberships", "guard_membership_lifecycle", ""),
+    "membership_role_binding_guard": ("membership_roles", "guard_membership_role_binding", ""),
+    "authority_audit_no_row_mutation": ("authority_audit", "reject_audit_mutation", ""),
+    "authority_audit_no_truncate": ("authority_audit", "reject_audit_mutation", ""),
+    "authorization_decisions_no_row_mutation": ("authorization_decisions", "reject_audit_mutation", ""),
+    "authorization_decisions_no_truncate": ("authorization_decisions", "reject_audit_mutation", ""),
 }
 EXPECTED_FK_EDGES = {
     ("memberships", "tenants"),
@@ -99,13 +110,21 @@ def main() -> int:
                         raise AssertionError(
                             f"{name} attached to {table}/{function}, expected {expected_table}/{expected_function}"
                         )
-                    if target not in function_def:
+                    if target and target not in function_def:
                         raise AssertionError(f"{name} function no longer references expected target {target}")
-                    observed[name]["function_mentions_expected_target"] = True
+                    observed[name]["function_mentions_expected_target"] = bool(target)
 
             missing_triggers = sorted(set(EXPECTED_TRIGGER_FUNCTIONS) - set(observed))
             if missing_triggers:
                 raise AssertionError(f"Missing canonical lock-relevant triggers: {missing_triggers}")
+
+            # Any additional user-defined trigger can introduce an implicit lock edge.
+            # Require an explicit review and update to this allowlist before accepting it.
+            unexpected_triggers = sorted(set(observed) - set(EXPECTED_TRIGGER_FUNCTIONS))
+            if unexpected_triggers:
+                raise AssertionError(
+                    f"Unreviewed canonical-schema triggers alter the lock graph: {unexpected_triggers}"
+                )
 
             cur.execute("""
                 SELECT child.relname, parent.relname, con.conname,
