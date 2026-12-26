@@ -613,7 +613,7 @@ mod tests {
     fn opaque_text_identifiers_preserve_exact_utf8_bytes_without_normalization() {
         let mut claims = fixture();
         // These fields are opaque, case-sensitive identifiers under the
-        // approved Condition 2 profile. Their byte sequences must not be
+        // proposed Condition 2 profile. Their byte sequences must not be
         // normalized, trimmed, case-folded, or URI-rewritten by the codec.
         claims.tenant_id = "é".to_string(); // NFC: U+00E9
         claims.subject_id = "e\u{301}".to_string(); // NFD: U+0065 U+0301
