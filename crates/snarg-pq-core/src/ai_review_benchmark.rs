@@ -38,7 +38,7 @@ impl AiReviewBenchmarkReport {
     /// Fraction of fixed cases whose observed result matched the expectation.
     /// Returns no value for an empty benchmark.
     pub fn pass_rate(&self) -> Option<f64> {
-        (self.total > 0).then(|| self.passed as f64 / self.total as f64)
+        (self.total > 0).then_some(self.passed as f64 / self.total as f64)
     }
 }
 
