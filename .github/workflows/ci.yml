@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Validate Tenant Assertion v1 framing corpus
+        run: python3 docs/security/vectors/validate_tenant_assertion_v1_framing_corpus.py
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
