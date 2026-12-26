@@ -1,0 +1,67 @@
+name: Gate A PostgreSQL lock primitives
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/gate-a-postgresql-lock-primitives.yml"
+      - "experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/**"
+      - "services/snarg-pq-migrator/migrations/0001_canonical_authority.sql"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gate-a-lock-primitives-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lock-primitives:
+    name: PostgreSQL ${{ matrix.postgres }} row-lock primitives
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["16", "17"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: snarg_gate_a_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d snarg_gate_a_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test-only PostgreSQL driver
+        run: python -m pip install --disable-pip-version-check psycopg2-binary
+      - name: Prove row-lock, revocation-order, and challenge-consumption primitives
+        env:
+          GATE_A_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/snarg_gate_a_ci
+        run: python experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/lock_primitives.py
+      - name: Apply and inspect canonical authority migration
+        env:
+          GATE_A_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/snarg_gate_a_ci
+        run: python experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/canonical_schema_contract.py
+      - name: Run canonical principal-revocation lock schedules (fixture only)
+        env:
+          GATE_A_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/snarg_gate_a_ci
+        run: python experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/scenarios/principal_revocation.py
+      - name: Run canonical membership-provisioning race schedules (fixture only)
+        env:
+          GATE_A_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/snarg_gate_a_ci
+        run: python experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/scenarios/membership_provisioning.py
+      - name: Inspect canonical trigger and foreign-key lock edges
+        env:
+          GATE_A_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/snarg_gate_a_ci
+        run: python experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/canonical_lock_graph_catalog.py
