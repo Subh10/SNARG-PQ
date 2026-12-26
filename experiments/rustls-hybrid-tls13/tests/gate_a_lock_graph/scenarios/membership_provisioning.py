@@ -320,6 +320,231 @@ def run_two_provisioners(dsn: str, admin, suffix: str) -> dict:
     }
 
 
+
+def seed_multi_tenant(admin, suffix: str) -> tuple[str, int, list[str], dict[str, int]]:
+    """Create two existing tenant memberships plus a third provisioning target."""
+    tenant_ids = [
+        f"fixture-membership-multi-{suffix}-a",
+        f"fixture-membership-multi-{suffix}-b",
+        f"fixture-membership-multi-{suffix}-c",
+    ]
+    target = tenant_ids[2]
+    with admin.cursor() as cur:
+        for tenant in tenant_ids:
+            cur.execute(
+                "INSERT INTO snarg_control.tenants(tenant_id, display_name, status) "
+                "VALUES (%s, %s, 'active')",
+                (tenant, tenant),
+            )
+        cur.execute(
+            "INSERT INTO snarg_control.principals(issuer, subject, principal_type, status) "
+            "VALUES (%s, %s, 'service', 'active') RETURNING principal_id",
+            (f"https://fixture.invalid/multi/{suffix}", f"principal-multi-{suffix}"),
+        )
+        principal_id = cur.fetchone()[0]
+        for tenant in tenant_ids[:2]:
+            cur.execute(
+                "INSERT INTO snarg_control.memberships(tenant_id, principal_id, status) "
+                "VALUES (%s, %s, 'active')",
+                (tenant, principal_id),
+            )
+        cur.execute(
+            "SELECT tenant_id, authorization_epoch FROM snarg_control.tenant_authority_state "
+            "WHERE tenant_id = ANY(%s) ORDER BY tenant_id COLLATE \"C\"",
+            (tenant_ids,),
+        )
+        epochs = dict(cur.fetchall())
+    admin.commit()
+    return target, principal_id, tenant_ids, epochs
+
+
+def lock_multi_tenant_graph(conn, target: str, principal_id: int) -> tuple[str, list[str], list[int]]:
+    """Lock principal, all affected tenants, memberships, then all affected states."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT status FROM snarg_control.principals "
+            "WHERE principal_id = %s FOR UPDATE",
+            (principal_id,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            raise AssertionError("multi-tenant fixture principal disappeared")
+        status = row[0]
+
+        cur.execute(
+            "SELECT tenant_id, membership_id FROM snarg_control.memberships "
+            "WHERE principal_id = %s ORDER BY tenant_id COLLATE \"C\", membership_id",
+            (principal_id,),
+        )
+        memberships = cur.fetchall()
+        tenant_ids = sorted({row[0] for row in memberships} | {target})
+
+        cur.execute(
+            'SELECT tenant_id FROM snarg_control.tenants '
+            'WHERE tenant_id = ANY(%s) ORDER BY tenant_id COLLATE "C" FOR UPDATE',
+            (tenant_ids,),
+        )
+        locked_tenants = [row[0] for row in cur.fetchall()]
+        if locked_tenants != tenant_ids:
+            raise AssertionError(f"multi-tenant tenant lock mismatch: {locked_tenants!r}")
+
+        cur.execute(
+            "SELECT membership_id FROM snarg_control.memberships "
+            "WHERE principal_id = %s ORDER BY membership_id FOR UPDATE",
+            (principal_id,),
+        )
+        locked_memberships = [row[0] for row in cur.fetchall()]
+        expected_memberships = sorted(row[1] for row in memberships)
+        if locked_memberships != expected_memberships:
+            raise AssertionError("multi-tenant membership lock set changed")
+
+        cur.execute(
+            'SELECT tenant_id FROM snarg_control.tenant_authority_state '
+            'WHERE tenant_id = ANY(%s) ORDER BY tenant_id COLLATE "C" FOR UPDATE',
+            (tenant_ids,),
+        )
+        locked_states = [row[0] for row in cur.fetchall()]
+        if locked_states != tenant_ids:
+            raise AssertionError(f"multi-tenant state lock mismatch: {locked_states!r}")
+    return status, tenant_ids, locked_memberships
+
+
+def multi_tenant_provision(conn, target: str, principal_id: int) -> dict:
+    status, tenant_ids, existing = lock_multi_tenant_graph(conn, target, principal_id)
+    if status != "active":
+        return {"outcome": "rejected_principal_not_active", "tenant_ids": tenant_ids}
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT membership_id FROM snarg_control.memberships "
+            "WHERE tenant_id = %s AND principal_id = %s "
+            "AND status IN ('active', 'suspended') ORDER BY membership_id",
+            (target, principal_id),
+        )
+        if cur.fetchall():
+            return {"outcome": "already_has_live_membership", "tenant_ids": tenant_ids}
+        cur.execute(
+            "INSERT INTO snarg_control.memberships(tenant_id, principal_id, status) "
+            "VALUES (%s, %s, 'active') RETURNING membership_id",
+            (target, principal_id),
+        )
+        membership_id = cur.fetchone()[0]
+    return {"outcome": "created", "membership_id": membership_id, "tenant_ids": tenant_ids}
+
+
+def multi_tenant_revoke(conn, target: str, principal_id: int) -> dict:
+    status, tenant_ids, membership_ids = lock_multi_tenant_graph(conn, target, principal_id)
+    if status == "revoked":
+        return {"outcome": "already_revoked", "tenant_ids": tenant_ids}
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE snarg_control.principals SET status = 'revoked' "
+            "WHERE principal_id = %s",
+            (principal_id,),
+        )
+    return {"outcome": "revoked", "tenant_ids": tenant_ids, "membership_ids": membership_ids}
+
+
+def run_multi_tenant_race(dsn: str, admin, first: str, suffix: str) -> dict:
+    target, principal_id, tenant_ids, before_epochs = seed_multi_tenant(admin, suffix)
+    holder = connect(dsn, f"gate-a-multi-tenant-{first}-holder")
+    waiter_pid_q: queue.Queue[int] = queue.Queue()
+    result_q: queue.Queue = queue.Queue()
+    done = threading.Event()
+    holder_pid = holder.get_backend_pid()
+
+    if first == "provisioning":
+        holder_result = multi_tenant_provision(holder, target, principal_id)
+        if holder_result["outcome"] != "created":
+            raise AssertionError(f"multi-tenant provisioner did not win: {holder_result!r}")
+    elif first == "revocation":
+        holder_result = multi_tenant_revoke(holder, target, principal_id)
+        if holder_result["outcome"] != "revoked":
+            raise AssertionError(f"multi-tenant revoker did not win: {holder_result!r}")
+    else:
+        raise ValueError(first)
+
+    def waiter():
+        conn = connect(dsn, f"gate-a-multi-tenant-{first}-waiter")
+        try:
+            waiter_pid_q.put(conn.get_backend_pid())
+            outcome = (
+                multi_tenant_revoke(conn, target, principal_id)
+                if first == "provisioning"
+                else multi_tenant_provision(conn, target, principal_id)
+            )
+            conn.commit()
+            result_q.put(outcome)
+        except Exception as exc:
+            conn.rollback()
+            result_q.put(exc)
+        finally:
+            conn.close()
+            done.set()
+
+    thread = threading.Thread(target=waiter, daemon=True)
+    thread.start()
+    waiter_pid = waiter_pid_q.get(timeout=5)
+    blocked = wait_for_blocker(dsn, waiter_pid, holder_pid)
+    holder.commit()
+    if not done.wait(12):
+        raise AssertionError("multi-tenant waiter did not finish after holder commit")
+    thread.join(timeout=1)
+    waiter_result = result_q.get_nowait()
+    if isinstance(waiter_result, Exception):
+        raise waiter_result
+
+    with admin.cursor() as cur:
+        cur.execute(
+            "SELECT status FROM snarg_control.principals WHERE principal_id = %s",
+            (principal_id,),
+        )
+        final_status = cur.fetchone()[0]
+        cur.execute(
+            "SELECT tenant_id, authorization_epoch FROM snarg_control.tenant_authority_state "
+            "WHERE tenant_id = ANY(%s) ORDER BY tenant_id COLLATE \"C\"",
+            (tenant_ids,),
+        )
+        after_epochs = dict(cur.fetchall())
+        cur.execute(
+            "SELECT membership_id, status FROM snarg_control.memberships "
+            "WHERE tenant_id = %s AND principal_id = %s ORDER BY membership_id",
+            (target, principal_id),
+        )
+        target_memberships = cur.fetchall()
+    admin.commit()
+
+    expected_epochs = dict(before_epochs)
+    if first == "provisioning":
+        expected_epochs[target] += 2  # membership INSERT, then principal revocation fan-out
+        if len(target_memberships) != 1 or waiter_result["outcome"] != "revoked":
+            raise AssertionError("multi-tenant provisioning-first schedule mismatch")
+    else:
+        for tenant in tenant_ids[:2]:
+            expected_epochs[tenant] += 1  # revocation fans out to the two existing memberships
+        if target_memberships or waiter_result["outcome"] != "rejected_principal_not_active":
+            raise AssertionError("multi-tenant revocation-first schedule mismatch")
+
+    if final_status != "revoked" or after_epochs != expected_epochs:
+        raise AssertionError(
+            f"multi-tenant final state mismatch: status={final_status!r}, "
+            f"epochs={after_epochs!r}, expected={expected_epochs!r}"
+        )
+    return {
+        "winner": first,
+        "tenant_ids_locked_in_C_order": tenant_ids,
+        "lock_order": ["principal", "all affected tenants(C)", "all memberships(id)", "all affected tenant authority states(C)"],
+        "holder_result": holder_result,
+        "waiter_result": waiter_result,
+        "blocked_wait": blocked,
+        "before_epochs": before_epochs,
+        "after_epochs": after_epochs,
+        "target_memberships": target_memberships,
+        "multi_tenant_lock_set_verified": True,
+        "fixture_only": True,
+        "production_api_tested": False,
+        "gate_a_acceptance": False,
+    }
+
 def main() -> int:
     dsn = os.environ.get("GATE_A_DATABASE_URL")
     if not dsn:
@@ -351,6 +576,8 @@ def main() -> int:
             run_order_race(dsn, admin, "provisioning", uuid.uuid4().hex),
             run_order_race(dsn, admin, "revocation", uuid.uuid4().hex),
             run_two_provisioners(dsn, admin, uuid.uuid4().hex),
+            run_multi_tenant_race(dsn, admin, "provisioning", uuid.uuid4().hex),
+            run_multi_tenant_race(dsn, admin, "revocation", uuid.uuid4().hex),
         ]
         print(json.dumps({
             "schema": "snarg-pq.gate-a.membership-provisioning-fixture.v1",
