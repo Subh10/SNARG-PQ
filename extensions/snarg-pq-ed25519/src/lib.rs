@@ -95,6 +95,23 @@ mod tests {
             boundary_holds,
             "runtime role must not own, install, or directly execute the provider"
         );
+
+        // Exercise the actual privilege boundary, not only catalog metadata.
+        // The valid vector must still be rejected after switching to the app role.
+        Spi::run("SET ROLE snarg_pq_runtime_boundary_test")
+            .expect("switch to least-privilege runtime role");
+        Spi::run(
+            "DO $snarg$ BEGIN \
+             PERFORM public.snarg_pq_verify_tenant_assertion_v1(\
+                 decode('534e4152475449440101000c74656e616e742d616c7068610008757365722d31323301001668747470733a2f2f6973737565722e6578616d706c650013736e6172672d70712d706f737467726573716c000a746573742d6b65792d31001574656c656d657472792e6576656e74732e72656164000000006553f100000000006553f13c00001092000000003ade68b100112233445566778899aabbccddeeff00112233445566778899aabbccddeeff0000000000000007102132435465768798a9bacbdcedfe0f', 'hex'), \
+                 decode('ebc198b8b8bfae7723278c3b31629f29de72829797ccc8c2ccce6d9436a4cff2', 'hex'), \
+                 decode('d0d142a796a594ca68a991e4270ac86b0bdf5e91a27a791d70a0ff17938b8f9c6da6d01a4762676f99d69be8f9a813462716cf9d12c39f6f4d7685d116569d01', 'hex')); \
+             RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'runtime role unexpectedly executed low-level verifier'; \
+             EXCEPTION WHEN insufficient_privilege THEN NULL; \
+             END $snarg$;",
+        )
+        .expect("runtime role must receive insufficient_privilege on direct call");
+        Spi::run("RESET ROLE").expect("restore extension test role");
     }
 
 }
