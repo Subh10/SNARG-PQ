@@ -146,6 +146,21 @@ async fn canonical_authority_migration_enforces_ownership_lifecycle_and_audit_co
         .await
         .expect("idempotent migration rerun");
 
+    let byte_exact_columns: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_attribute a
+         JOIN pg_class c ON c.oid = a.attrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         JOIN pg_collation coll ON coll.oid = a.attcollation
+         WHERE n.nspname = 'snarg_control' AND a.attnum > 0 AND NOT a.attisdropped
+           AND ((c.relname = 'tenants' AND a.attname = 'tenant_id')
+             OR (c.relname = 'principals' AND a.attname IN ('issuer', 'subject')))",
+    )
+    .fetch_one(&mut admin)
+    .await
+    .expect("inspect canonical identity column collations");
+    assert_eq!(byte_exact_columns, 3, "tenant, issuer, and subject keys must use C collation");
+
+
     let ledger_rows: i64 = sqlx::query_scalar(&format!(
         "SELECT count(*) FROM {LEDGER_SCHEMA}._sqlx_migrations WHERE version = 1 AND success"
     ))
@@ -252,6 +267,12 @@ async fn canonical_authority_migration_enforces_ownership_lifecycle_and_audit_co
      .bind("https://issuer.example").bind("e\u{0301}")
      .fetch_one(&mut admin).await.expect("count exact-byte principal pairs");
     assert_eq!(distinct_principal_pairs, 3);
+
+    let max_issuer = "é".repeat(64);
+    let max_subject = "é".repeat(128);
+    sqlx::query("INSERT INTO snarg_control.principals (issuer, subject, principal_type, status) VALUES ($1, $2, 'human', 'active')")
+        .bind(&max_issuer).bind(&max_subject).execute(&mut admin).await
+        .expect("accept issuer and subject at their UTF-8 octet limits");
 
     let overlong_issuer = "i".repeat(129);
     let rejected_issuer = sqlx::query("INSERT INTO snarg_control.principals (issuer, subject, principal_type, status) VALUES ($1, 'issuer-limit', 'human', 'active')")
