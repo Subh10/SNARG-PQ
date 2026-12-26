@@ -167,9 +167,9 @@ The implementation must prove the distinction between a committed policy denial 
 The following are not settled by this proposal:
 
 1. Whether trust-anchor revisions use a global bigint sequence or a per-tuple monotonic version allocator, and how concurrent registration/rotation serializes.
-2. Exact issuer, subject, audience and key-ID octet limits and their consistency with the full Tenant Assertion v1 identifier inventory.
-3. Exact signature algorithm/key-length allow-list and any future multi-algorithm migration.
-4. Exact challenge entropy, wire encoding, digest construction, issuance scope and maximum TTL.
+2. The v1 wire-format bounds are already fixed in `crates/snarg-pq-core/src/tenant_assertion_v1.rs`: tenant ID 128 octets, subject ID 256, issuer 128, audience 128, key ID 64, and operation scope 128; strings must be non-empty UTF-8 without NUL. The remaining review item is a complete cross-component inventory proving database constraints, indexes, API validation and any external issuer/key registry use the same bounds and byte-exact comparison rules. Do not invent a second set of limits.
+3. Tenant Assertion v1 currently fixes algorithm identifier `1` to Ed25519 in the wire-format implementation; the provider enforces a 32-byte public key and 64-byte signature. The unresolved item is whether the database registration schema must accept only this v1 combination (recommended for v1 conformance) and how a future protocol-versioned multi-algorithm migration would be introduced. Do not treat an unimplemented algorithm as supported.
+4. Exact challenge entropy, wire encoding, digest construction and issuance scope. The signed assertion lifetime is already bounded to a positive interval of at most 60 seconds; that protocol bound does not by itself determine the separate challenge TTL, which still requires an explicit decision.
 5. Whether challenge secret digests use a plain cryptographic hash or a keyed construction, and where any pepper/key is held.
 6. Exact challenge/binding expiry and cleanup semantics under long-running transactions and transaction-pool reuse.
 7. Exact FK layout for challenge/binding and whether a binding needs a separate consumed state or can be made single-use by decision linkage.
