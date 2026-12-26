@@ -119,9 +119,9 @@ fn validate_key_id(value: &str) -> Result<(), AssertionError> {
     if bytes.is_empty()
         || bytes.len() > 64
         || !is_alphanumeric(bytes[0])
-        || !bytes[1..].iter().all(|b| {
-            is_alphanumeric(*b) || matches!(*b, b'.' | b'_' | b':' | b'-')
-        })
+        || !bytes[1..]
+            .iter()
+            .all(|b| is_alphanumeric(*b) || matches!(*b, b'.' | b'_' | b':' | b'-'))
     {
         return Err(AssertionError::InvalidKeyId);
     }
@@ -140,7 +140,9 @@ fn validate_operation_scope(value: &str) -> Result<(), AssertionError> {
                 .iter()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
     };
-    let first = segments.next().ok_or(AssertionError::InvalidOperationScope)?;
+    let first = segments
+        .next()
+        .ok_or(AssertionError::InvalidOperationScope)?;
     if !valid_segment(first) {
         return Err(AssertionError::InvalidOperationScope);
     }
@@ -405,7 +407,11 @@ mod tests {
         for invalid in ["", "-bad", "_bad", ".bad", "café", "bad/key", "bad key"] {
             let mut value = fixture();
             value.key_id = invalid.into();
-            assert_eq!(value.encode(), Err(AssertionError::InvalidKeyId), "{invalid}");
+            assert_eq!(
+                value.encode(),
+                Err(AssertionError::InvalidKeyId),
+                "{invalid}"
+            );
         }
         for valid in ["a", "A0", "test-key-1", "Key.A_1:beta"] {
             let mut value = fixture();
@@ -420,8 +426,15 @@ mod tests {
     #[test]
     fn enforces_migration_aligned_operation_scope_grammar() {
         for invalid in [
-            "", "single", ".leading", "trailing.", "double..dot",
-            "Upper.case", "bad-segment.name", "bad segment.name", "é.name",
+            "",
+            "single",
+            ".leading",
+            "trailing.",
+            "double..dot",
+            "Upper.case",
+            "bad-segment.name",
+            "bad segment.name",
+            "é.name",
             "1start.name",
         ] {
             let mut value = fixture();
