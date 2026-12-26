@@ -117,7 +117,8 @@ def main() -> int:
                 (table, name, unique, primary, immediate, valid, ready,
                  tuple(columns), predicate)
                 for (table, name, _am, unique, primary, immediate, valid,
-                     ready, _live, columns, predicate, _definition) in rows
+                     ready, _live, columns, predicate, _definition, _nulls_nd,
+                     _default_opclasses, _collations_match) in rows
             }
             missing = sorted(EXPECTED_INDEXES - observed, key=repr)
             unexpected = sorted(observed - EXPECTED_INDEXES, key=repr)
