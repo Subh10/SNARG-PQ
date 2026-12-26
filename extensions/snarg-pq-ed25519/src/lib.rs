@@ -75,6 +75,28 @@ mod tests {
             payload, vector().1, short_signature
         ));
     }
+    #[pg_test]
+    fn runtime_role_is_denied_direct_provider_execution_and_extension_ownership() {
+        Spi::run(
+            "CREATE ROLE snarg_pq_runtime_boundary_test              NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT",
+        )
+        .expect("create isolated runtime test role");
+
+        Spi::run(include_str!("../sql/runtime_privilege_hardening.sql"))
+            .expect("apply provider execute hardening");
+
+        let boundary_holds = Spi::get_one::<bool>(
+            "SELECT NOT r.rolsuper              AND NOT has_database_privilege(r.rolname, current_database(), 'CREATE')              AND NOT has_function_privilege(r.rolname, p.oid, 'EXECUTE')              AND p.proowner <> r.oid              AND e.extowner <> r.oid              AND NOT pg_has_role(r.oid, e.extowner, 'MEMBER')              AND v.superuser              FROM pg_roles r              JOIN pg_proc p ON p.oid =                  'public.snarg_pq_verify_tenant_assertion_v1(bytea,bytea,bytea)'::regprocedure              JOIN pg_extension e ON e.extname = 'snarg_pq_ed25519'              JOIN pg_available_extension_versions v                ON v.name = 'snarg_pq_ed25519' AND v.version = '0.1.0'              WHERE r.rolname = 'snarg_pq_runtime_boundary_test'",
+        )
+        .expect("query provider privilege boundary")
+        .expect("runtime role and provider extension must exist");
+
+        assert!(
+            boundary_holds,
+            "runtime role must not own, install, or directly execute the provider"
+        );
+    }
+
 }
 
 #[cfg(test)]
