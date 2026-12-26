@@ -51,7 +51,21 @@ Verification and revocation/retirement MUST serialize on the same exact trust-an
 - A transaction must not verify under one version and later record evidence as another version.
 - No unlocked pre-check may be relied upon after a lock wait; state must be re-read under the transaction's correct snapshot/locking semantics.
 
-Tests must exercise both lock-winner orders, rollback, cancellation, expiry, key rotation, and connection-pool reuse on PostgreSQL 16 and 17.
+### 3.1 Controlled overlap during rotation
+
+The approved rotation policy allows the old and new trust-anchor revisions to remain valid simultaneously during an explicitly bounded overlap window. Each revision has its own immutable validity interval and lifecycle state; overlap does not mutate or extend the old revision implicitly.
+
+Tenant Assertion v1 currently carries `key_id` but has no established signed `key_version` claim. Therefore:
+
+- The old and new keys MUST use distinct key IDs during an overlap window.
+- The resolver MUST resolve exactly one eligible immutable revision for the assertion's issuer, key ID, and audience at verification time.
+- Two simultaneously eligible revisions MUST NOT share the same issuer/key-ID/audience tuple. Such a state is ambiguous and MUST fail closed.
+- The old key may be retired or revoked after the overlap window, subject to the same transaction-lock serialization rules.
+- Reuse of a key ID for a different key is not permitted while any prior revision with that tuple can still be accepted or referenced as active. Any future key-ID reuse policy requires a separately versioned protocol and migration review.
+
+This policy preserves service continuity without adding an unsigned or caller-selected version selector. If future protocol work introduces a signed key-version claim, it must be separately specified, encoded in the signed bytes, and tested for downgrade and ambiguity resistance before same-key-ID overlapping revisions are considered.
+
+Tests must exercise both lock-winner orders, overlapping distinct-key-ID rotation, ambiguity rejection, rollback, cancellation, expiry, and connection-pool reuse on PostgreSQL 16 and 17.
 
 ## 4. SQL exposure and least privilege
 
