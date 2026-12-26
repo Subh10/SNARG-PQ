@@ -5,6 +5,7 @@
 //! establish a production signing-key custody model.
 
 use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
+use sha2::{Digest, Sha256};
 
 pub const DOMAIN: &[u8; 29] = b"SNARG-PQ/TENANT-ASSERTION/v1\0";
 pub const MAX_PAYLOAD_LEN: usize = 939;
@@ -27,6 +28,16 @@ pub struct TenantAssertionV1 {
     pub nonce: [u8; 32],
     pub membership_version: u64,
     pub decision_id: [u8; 16],
+}
+
+/// Claims returned only after the exact signed payload has been verified.
+/// `signed_payload` preserves the original bytes; consumers must not re-encode
+/// claims when computing evidence digests or making byte-canonicality decisions.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VerifiedTenantAssertionV1 {
+    pub claims: TenantAssertionV1,
+    pub signed_payload: Vec<u8>,
+    pub payload_sha256: [u8; 32],
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -213,12 +224,11 @@ impl TenantAssertionV1 {
 }
 
 /// Verify a detached Ed25519 signature over DOMAIN || the exact payload bytes.
-pub fn verify_detached(
+fn verify_signature_bytes(
     payload: &[u8],
     public_key: &[u8],
     signature: &[u8],
 ) -> Result<(), AssertionError> {
-    TenantAssertionV1::decode(payload)?;
     if public_key.len() != 32 {
         return Err(AssertionError::InvalidPublicKeyLength);
     }
@@ -231,6 +241,37 @@ pub fn verify_detached(
     UnparsedPublicKey::new(&ED25519, public_key)
         .verify(&message, signature)
         .map_err(|_| AssertionError::InvalidSignature)
+}
+
+/// Verify and decode one assertion through the shared protocol implementation.
+///
+/// The returned claims are trustworthy only because this function verifies
+/// the detached signature over the original payload bytes. The original bytes
+/// and their SHA-256 digest are returned together so callers cannot accidentally
+/// substitute a re-encoded representation for signed-byte evidence.
+pub fn verify_and_decode(
+    payload: &[u8],
+    public_key: &[u8],
+    signature: &[u8],
+) -> Result<VerifiedTenantAssertionV1, AssertionError> {
+    let claims = TenantAssertionV1::decode(payload)?;
+    verify_signature_bytes(payload, public_key, signature)?;
+    let payload_sha256: [u8; 32] = Sha256::digest(payload).into();
+    Ok(VerifiedTenantAssertionV1 {
+        claims,
+        signed_payload: payload.to_vec(),
+        payload_sha256,
+    })
+}
+
+/// Verify a detached Ed25519 signature and validate the complete v1 envelope.
+pub fn verify_detached(
+    payload: &[u8],
+    public_key: &[u8],
+    signature: &[u8],
+) -> Result<(), AssertionError> {
+    TenantAssertionV1::decode(payload)?;
+    verify_signature_bytes(payload, public_key, signature)
 }
 
 #[cfg(test)]
@@ -541,5 +582,31 @@ mod tests {
                 "accepted prefix ending at byte {end}"
             );
         }
+    }
+    #[test]
+    fn verified_result_preserves_claims_exact_bytes_and_sha256_evidence() {
+        let payload = hex::decode(PAYLOAD_HEX).unwrap();
+        let public_key = hex::decode(PUBLIC_KEY_HEX).unwrap();
+        let signature = hex::decode(SIGNATURE_HEX).unwrap();
+
+        let verified = verify_and_decode(&payload, &public_key, &signature).unwrap();
+        assert_eq!(verified.claims, fixture());
+        assert_eq!(verified.signed_payload, payload);
+        assert_eq!(
+            verified.payload_sha256,
+            <[u8; 32]>::from(Sha256::digest(&verified.signed_payload))
+        );
+    }
+
+    #[test]
+    fn verified_result_is_not_returned_for_tampered_or_invalid_signatures() {
+        let mut payload = hex::decode(PAYLOAD_HEX).unwrap();
+        let public_key = hex::decode(PUBLIC_KEY_HEX).unwrap();
+        let signature = hex::decode(SIGNATURE_HEX).unwrap();
+        payload[12] ^= 1;
+        assert_eq!(
+            verify_and_decode(&payload, &public_key, &signature),
+            Err(AssertionError::InvalidSignature)
+        );
     }
 }
