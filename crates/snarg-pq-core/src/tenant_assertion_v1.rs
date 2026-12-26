@@ -616,7 +616,7 @@ mod tests {
         // approved Condition 2 profile. Their byte sequences must not be
         // normalized, trimmed, case-folded, or URI-rewritten by the codec.
         claims.tenant_id = "é".to_string(); // NFC: U+00E9
-        claims.subject_id = "e\\u{301}".to_string(); // NFD: U+0065 U+0301
+        claims.subject_id = "e\u{301}".to_string(); // NFD: U+0065 U+0301
         claims.issuer = "HTTPS://Example.test/a%2Fb".to_string();
         claims.audience = " audience ".to_string();
 
