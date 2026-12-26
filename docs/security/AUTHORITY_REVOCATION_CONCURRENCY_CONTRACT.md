@@ -39,6 +39,24 @@ Within a class, acquire all required locks in the stated deterministic order. Ne
 
 Use `FOR SHARE` for the authority rows held stable by an authorization decision. Use `FOR UPDATE` for rows whose lifecycle or assignment is being changed. A mutation must retain its locks through the commit or rollback of the protected transaction.
 
+### 3.0 Transaction-bound identity lock prefix and Model A preparatory-write exception
+
+The transaction-bound identity protocol adds three lock classes before the canonical authority classes above:
+
+1. **Trust-anchor rows**, ordered by the exact immutable tuple (issuer, key ID, audience, record version).
+2. **Challenge rows**, ordered by challenge ID.
+3. **Verified-binding rows**, ordered by binding ID.
+
+When a protected operation uses a verified assertion, acquire every required identity lock in this prefix before acquiring any principal, tenant, membership, catalogue, or tenant-authority-state lock. Verification resolves the trust anchor from protected state; a caller-supplied public key or record version is never authoritative. Hold the revocation-conflicting trust-anchor lock through the top-level transaction. Consume the challenge exactly once, then create/lock the verifier-owned binding bound to the same PostgreSQL backend and top-level transaction ID. The authority phase must independently derive and lock its complete authority row set in the canonical order above.
+
+**Model A is selected for design reconciliation only.** It permits only these isolated preparatory identity writes before the complete canonical authority lock set is acquired: (a) challenge issuance before broker signing; (b) conditional single-use challenge consumption after signature verification; and (c) verified-binding creation after successful verification and consumption. This is a narrow exception to the blanket “all locks before first write” wording, not permission for early authority writes. All three effects remain in the same explicit top-level transaction and pinned backend as authorization and protected work; none may be committed separately.
+
+The exception is valid only if challenge/binding tables have no trigger, foreign-key action, cascade, deferred side effect, or audit/outbox path that acquires or mutates canonical authority rows. Preparatory writes must not touch principals, tenants, memberships, catalogue rows, tenant-authority state, decisions, or authority audit. Runtime roles receive no direct table access; only narrowly owned protected functions may access identity state. The identity prefix must be complete before the authority phase begins, and no later operation may request an earlier lock class.
+
+Challenge issuance is the one preparatory phase that necessarily precedes trust-anchor verification because the broker signs after issuance. Its INSERT must be analyzed by its actual PostgreSQL relation/tuple/FK/trigger lock effects; do not infer an inversion merely from the later trust-anchor lookup. The corrected PostgreSQL lock-semantics review supersedes the withdrawn INSERT-only inversion claim. Test the real schema and both directions of the lifecycle/cleanup races on PostgreSQL 16 and 17.
+
+No cross-transaction binding, autocommit gap, backend switch, caller-asserted identity, or fixture-inserted binding is acceptable. Cancellation, timeout, backend termination, rollback, and pool reuse must leave no committed reusable challenge/binding state. The combined order is therefore identity prefix (where applicable), then the complete canonical authority order; every authority mutation still pre-acquires all authority locks before its first authority write.
+
 ### 3.1 Authorization lock sequence
 
 For a verified immutable identity and requested tenant:
