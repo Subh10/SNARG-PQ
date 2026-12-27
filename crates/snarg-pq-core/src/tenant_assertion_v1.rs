@@ -183,9 +183,7 @@ impl IssuedChallengeContext {
             backend_pid,
             transaction_id,
         };
-        if context.expires_at <= context.issued_at
-            || context.expires_at - context.issued_at > 60
-        {
+        if context.expires_at <= context.issued_at || context.expires_at - context.issued_at > 60 {
             return Err(AssertionError::InvalidChallengeContext);
         }
         Ok(context)
