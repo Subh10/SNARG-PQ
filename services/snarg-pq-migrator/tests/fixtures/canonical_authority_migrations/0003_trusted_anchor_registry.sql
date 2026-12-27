@@ -10,9 +10,6 @@ CREATE TABLE snarg_control.trust_anchor_scopes (
     audience text COLLATE "C" NOT NULL CHECK (octet_length(audience) BETWEEN 1 AND 128),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (issuer, key_id, audience),
-    CHECK (position(chr(0) in issuer) = 0),
-    CHECK (position(chr(0) in key_id) = 0),
-    CHECK (position(chr(0) in audience) = 0),
     CHECK (key_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$')
 );
 
