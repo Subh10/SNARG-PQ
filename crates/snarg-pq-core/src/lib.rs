@@ -115,6 +115,10 @@ pub mod ml_kem_aead;
 #[cfg(feature = "ml-kem-aead")]
 mod aead_backend_probe;
 
+/// Cryptographic material for one-time Tenant Assertion v1 challenges.
+#[cfg(feature = "tenant-assertion-v1")]
+pub mod challenge_v1;
+
 /// Proposed, feature-gated binary tenant assertion v1 encoder and verifier.
 #[cfg(feature = "tenant-assertion-v1")]
 pub mod tenant_assertion_v1;
