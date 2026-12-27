@@ -469,15 +469,23 @@ mod tests {
         for (issued, expires) in [
             (1_800_000_000_100_000, 1_800_000_000_100_000),
             (1_800_000_000_100_000, 1_800_000_060_100_001),
-            // The exact interval is within 60 seconds, but flooring both
-            // endpoints would encode a 61-second integer window.
-            (1_800_000_000_900_000, 1_800_000_060_000_000),
         ] {
             assert_eq!(
                 IssuedChallengeContext::from_unix_micros(issued, expires, 4242, 9_876_543_210),
                 Err(AssertionError::InvalidChallengeContext)
             );
         }
+
+        // A fractional interval below 60 seconds may floor to exactly 60
+        // integer seconds, but never to more than 60.
+        let conservative = IssuedChallengeContext::from_unix_micros(
+            1_800_000_000_900_000,
+            1_800_000_060_000_000,
+            4242,
+            9_876_543_210,
+        )
+        .unwrap();
+        assert_eq!(conservative.expires_at - conservative.issued_at, 60);
     }
 
     #[test]
