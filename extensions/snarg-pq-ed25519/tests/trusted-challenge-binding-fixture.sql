@@ -43,6 +43,67 @@ GRANT EXECUTE ON FUNCTION snarg_control.issue_tenant_assertion_challenge(bytea,t
 GRANT EXECUTE ON FUNCTION snarg_control.consume_tenant_assertion_challenge(bytea,text,text)
   TO snarg_identity_owner;
 
+ALTER FUNCTION snarg_provider.snarg_pq_tenant_assertion_v1_execution_context(bytea)
+  OWNER TO snarg_identity_owner;
+REVOKE ALL ON FUNCTION snarg_provider.snarg_pq_tenant_assertion_v1_execution_context(bytea)
+  FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION snarg_provider.snarg_pq_tenant_assertion_v1_execution_context(bytea)
+  TO snarg_identity_owner;
+
+-- Stronger fixture entry point: authenticate the original bytes, compare the
+-- signed execution claims to this live transaction without lossy conversion,
+-- and only then delegate to the challenge-consuming composition below.
+CREATE FUNCTION snarg_provider.verify_and_consume_tenant_assertion_v1_bound(
+  p_payload bytea,p_signature bytea
+)
+RETURNS TABLE(
+  trust_anchor_id bigint,
+  record_version bigint,
+  challenge_id bigint,
+  backend_pid integer,
+  transaction_id text
+)
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,snarg_provider,snarg_control
+AS $claim_bound$
+DECLARE
+  v_anchor_id bigint;
+  v_record_version bigint;
+  v_execution_context text[];
+BEGIN
+  SELECT verified.trust_anchor_id,verified.record_version
+    INTO STRICT v_anchor_id,v_record_version
+    FROM snarg_provider.verify_trusted_tenant_assertion_v1(p_payload,p_signature) AS verified;
+
+  v_execution_context:=
+    snarg_provider.snarg_pq_tenant_assertion_v1_execution_context(p_payload);
+  IF v_execution_context IS NULL OR cardinality(v_execution_context)<>2 THEN
+    RAISE EXCEPTION 'Tenant Assertion v1 execution claims are malformed'
+      USING ERRCODE='22000';
+  END IF;
+
+  -- Decimal text comparison preserves the full unsigned u32/u64 values.
+  -- Neither claim is converted through signed bigint or floating point.
+  IF v_execution_context[1] IS DISTINCT FROM pg_backend_pid()::text
+     OR v_execution_context[2] IS DISTINCT FROM pg_current_xact_id()::text THEN
+    RAISE EXCEPTION 'signed backend/transaction claims do not match live PostgreSQL context'
+      USING ERRCODE='28000';
+  END IF;
+
+  RETURN QUERY
+    SELECT bound.trust_anchor_id,bound.record_version,bound.challenge_id,
+           bound.backend_pid,bound.transaction_id
+      FROM snarg_provider.verify_and_consume_tenant_assertion_v1(p_payload,p_signature)
+        AS bound;
+END
+$claim_bound$;
+ALTER FUNCTION snarg_provider.verify_and_consume_tenant_assertion_v1_bound(bytea,bytea)
+  OWNER TO snarg_identity_owner;
+REVOKE ALL ON FUNCTION snarg_provider.verify_and_consume_tenant_assertion_v1_bound(bytea,bytea)
+  FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION snarg_provider.verify_and_consume_tenant_assertion_v1_bound(bytea,bytea)
+  TO snarg_identity_owner;
+
 CREATE FUNCTION snarg_provider.verify_and_consume_tenant_assertion_v1(
   p_payload bytea,p_signature bytea
 )
@@ -100,6 +161,24 @@ SELECT * FROM snarg_control.issue_tenant_assertion_challenge(
   decode('4773d12e2371bb935b9a0f5439b4a1c3ad3f2414b86980f8418d1cfabdfadfef','hex'),
   'https://issuer.example','snarg-pq-postgresql'
 );
+
+-- The fixed signed vector has deliberately stale execution claims.
+-- The bound entry point must reject it before the underlying challenge is consumed;
+-- the existing retry test below proves the same challenge remains pending.
+SET ROLE snarg_identity_owner;
+DO $claim_mismatch$
+DECLARE
+  v_payload bytea:=decode('534e4152475449440101000c74656e616e742d616c7068610008757365722d31323301001668747470733a2f2f6973737565722e6578616d706c650013736e6172672d70712d706f737467726573716c000a746573742d6b65792d31001574656c656d657472792e6576656e74732e72656164000000006553f100000000006553f13c00001092000000003ade68b100112233445566778899aabbccddeeff00112233445566778899aabbccddeeff0000000000000007102132435465768798a9bacbdcedfe0f','hex');
+  v_sig bytea:=decode('d0d142a796a594ca68a991e4270ac86b0bdf5e91a27a791d70a0ff17938b8f9c6da6d01a4762676f99d69be8f9a813462716cf9d12c39f6f4d7685d116569d01','hex');
+BEGIN
+  BEGIN
+    PERFORM * FROM snarg_provider.verify_and_consume_tenant_assertion_v1_bound(v_payload,v_sig);
+    RAISE EXCEPTION 'stale signed execution claims unexpectedly accepted';
+  EXCEPTION WHEN SQLSTATE '28000' THEN NULL;
+  END;
+END
+$claim_mismatch$;
+RESET ROLE;
 
 -- Invalid signatures must not consume the challenge.
 SET ROLE snarg_identity_owner;
