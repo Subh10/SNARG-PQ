@@ -70,3 +70,14 @@ fn parse_positive_env(name: &str, default: u64) -> Result<u64, Box<dyn std::erro
         Err(error) => Err(format!("{name} must be valid UTF-8: {error}").into()),
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::MIGRATOR;
+
+    #[test]
+    fn production_migrator_embeds_no_unapproved_migrations() {
+        assert!(MIGRATOR.migrations.is_empty());
+    }
+}
