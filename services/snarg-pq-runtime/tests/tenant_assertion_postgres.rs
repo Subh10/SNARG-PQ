@@ -66,16 +66,4 @@ async fn sqlx_decoder_reads_live_postgres_context_on_one_transaction_and_retry_i
     );
     retry.rollback().await.expect("rollback retry transaction");
 
-    // Also assert the values are sourced from the returned row, not a test-side
-    // reconstruction or lossy timestamp/xid conversion.
-    let _ = row_backend_pid_sanity(&mut connection).await;
-}
-
-async fn row_backend_pid_sanity(connection: &mut PgConnection) -> i32 {
-    sqlx::query("SELECT pg_backend_pid()")
-        .fetch_one(connection)
-        .await
-        .expect("read backend PID")
-        .try_get(0)
-        .expect("decode backend PID")
 }
