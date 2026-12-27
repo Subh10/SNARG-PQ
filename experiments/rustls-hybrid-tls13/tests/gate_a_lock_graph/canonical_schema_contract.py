@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 import psycopg2
 from psycopg2 import sql
 
-MIGRATION = Path(__file__).resolve().parents[4] / "services/snarg-pq-migrator/tests/fixtures/canonical_authority_migrations/0001_canonical_authority.sql"
+MIGRATION = Path(__file__).resolve().parents[4] / "services/snarg-pq-migrator/tests/fixtures/canonical_authority_migrations/0001_canonical_authority.sql"\nCHALLENGE_MIGRATION = Path(__file__).resolve().parents[4] / "services/snarg-pq-migrator/tests/fixtures/canonical_authority_migrations/0002_tenant_assertion_challenges.sql"
 EXPECTED_TABLES = {
     "tenants", "principals", "memberships", "tenant_authority_state",
     "catalogue_state", "roles", "permissions", "role_permissions",
@@ -171,10 +171,10 @@ def main() -> int:
             "schema": "snarg-pq.gate-a.canonical-schema-contract.v1",
             "database": dbname,
             "postgres_server_version_num": version,
-            "canonical_migration_sha256": migration_sha256,
+            "canonical_migration_sha256": migration_sha256,\n            "challenge_fixture_migration_sha256": challenge_migration_sha256,
             "tables_verified": sorted(tables),
             "expected_triggers_verified": sorted(EXPECTED_TRIGGERS),
-            "transaction_id_absent_as_expected": True,
+            "transaction_id_absent_as_expected": True,\n            "challenge_digest_only_fixture_present": "tenant_assertion_challenges" in tables,
             "public_table_acl_entries": public_table_acl_entries,
             "public_function_execute_entries": public_function_execute_entries,
             "migration_applied": True,
