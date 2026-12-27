@@ -152,6 +152,46 @@ pub struct IssuedChallengeContext {
     pub transaction_id: u64,
 }
 
+impl IssuedChallengeContext {
+    /// Convert PostgreSQL timestamps returned as Unix-epoch microseconds into
+    /// the integer-second fields required by Tenant Assertion v1.
+    ///
+    /// The adapter must obtain these values from PostgreSQL without floating
+    /// point conversion. Flooring each endpoint is conservative: it never
+    /// rounds the signed validity window outward. Validate the exact
+    /// microsecond interval before reducing precision.
+    pub fn from_unix_micros(
+        issued_at_micros: u64,
+        expires_at_micros: u64,
+        backend_pid: u32,
+        transaction_id: u64,
+    ) -> Result<Self, AssertionError> {
+        const MICROS_PER_SECOND: u64 = 1_000_000;
+        const MAX_TTL_MICROS: u64 = 60 * MICROS_PER_SECOND;
+
+        if backend_pid == 0
+            || transaction_id == 0
+            || expires_at_micros <= issued_at_micros
+            || expires_at_micros - issued_at_micros > MAX_TTL_MICROS
+        {
+            return Err(AssertionError::InvalidChallengeContext);
+        }
+
+        let context = Self {
+            issued_at: issued_at_micros / MICROS_PER_SECOND,
+            expires_at: expires_at_micros / MICROS_PER_SECOND,
+            backend_pid,
+            transaction_id,
+        };
+        if context.expires_at <= context.issued_at
+            || context.expires_at - context.issued_at > 60
+        {
+            return Err(AssertionError::InvalidChallengeContext);
+        }
+        Ok(context)
+    }
+}
+
 impl TenantAssertionV1 {
     /// Overwrite all transaction-bound assertion fields with the database
     /// issuance result and the exact CSPRNG nonce whose digest was persisted.
@@ -399,6 +439,45 @@ mod tests {
         let rendered = format!("{assertion:?}");
         assert!(rendered.contains("[REDACTED]"));
         assert!(!rendered.contains(&hex::encode(assertion.nonce)));
+    }
+
+    #[test]
+    fn postgres_timestamp_microseconds_are_floored_without_extending_ttl() {
+        let context = IssuedChallengeContext::from_unix_micros(
+            1_800_000_000_900_000,
+            1_800_000_060_100_000,
+            4242,
+            9_876_543_210,
+        )
+        .unwrap();
+        assert_eq!(context.issued_at, 1_800_000_000);
+        assert_eq!(context.expires_at, 1_800_000_060);
+
+        // Fractional endpoints with an exact 60-second interval remain valid.
+        let exact_limit = IssuedChallengeContext::from_unix_micros(
+            1_800_000_000_900_000,
+            1_800_000_060_900_000,
+            4242,
+            9_876_543_210,
+        )
+        .unwrap();
+        assert_eq!(exact_limit.expires_at - exact_limit.issued_at, 60);
+    }
+
+    #[test]
+    fn postgres_timestamp_microseconds_reject_zero_and_overlong_windows() {
+        for (issued, expires) in [
+            (1_800_000_000_100_000, 1_800_000_000_100_000),
+            (1_800_000_000_100_000, 1_800_000_060_100_001),
+            // The exact interval is within 60 seconds, but flooring both
+            // endpoints would encode a 61-second integer window.
+            (1_800_000_000_900_000, 1_800_000_060_000_000),
+        ] {
+            assert_eq!(
+                IssuedChallengeContext::from_unix_micros(issued, expires, 4242, 9_876_543_210),
+                Err(AssertionError::InvalidChallengeContext)
+            );
+        }
     }
 
     #[test]
