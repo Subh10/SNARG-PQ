@@ -32,7 +32,9 @@ fn parse_canonical_u64(value: &str, field: &'static str) -> Result<u64, InvalidI
     {
         return Err(InvalidIssuedChallengeRow(field));
     }
-    value.parse::<u64>().map_err(|_| InvalidIssuedChallengeRow(field))
+    value
+        .parse::<u64>()
+        .map_err(|_| InvalidIssuedChallengeRow(field))
 }
 
 /// Decode exact DB-projected fields without converting through floating point
@@ -52,7 +54,7 @@ pub fn decode_issued_challenge_context(
     let pid = u32::try_from(backend_pid)
         .ok()
         .filter(|value| *value != 0)
-        .ok_or(InvalidIssuedChallengeRow("invalid backend_pid"))?;
+        .ok_or("invalid backend_pid")?;
 
     IssuedChallengeContext::from_unix_micros(issued, expires, pid, xid8)
         .map_err(|_| "invalid database-issued challenge context")
@@ -66,9 +68,8 @@ pub fn decode_issued_challenge_row(row: &PgRow) -> Result<IssuedChallengeContext
     let pid: i32 = row.try_get("backend_pid")?;
     let xid8: String = row.try_get("transaction_id")?;
 
-    decode_issued_challenge_context(&issued, &expires, pid, &xid8).map_err(|message| {
-        sqlx::Error::Decode(Box::new(InvalidIssuedChallengeRow(message)))
-    })
+    decode_issued_challenge_context(&issued, &expires, pid, &xid8)
+        .map_err(|message| sqlx::Error::Decode(Box::new(InvalidIssuedChallengeRow(message))))
 }
 
 #[cfg(test)]
@@ -80,13 +81,8 @@ mod tests {
 
     #[test]
     fn decodes_microseconds_and_xid8_above_signed_bigint_max() {
-        let context = decode_issued_challenge_context(
-            ISSUED,
-            EXPIRES,
-            4242,
-            "18446744073709551615",
-        )
-        .unwrap();
+        let context =
+            decode_issued_challenge_context(ISSUED, EXPIRES, 4242, "18446744073709551615").unwrap();
 
         assert_eq!(context.issued_at, 1_800_000_000);
         assert_eq!(context.expires_at, 1_800_000_060);
