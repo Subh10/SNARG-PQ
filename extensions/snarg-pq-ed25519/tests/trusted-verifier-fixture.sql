@@ -161,18 +161,5 @@ END
 $runtime_denial$;
 RESET ROLE;
 
-UPDATE snarg_control.trust_anchor_revisions SET lifecycle_state='revoked'
- WHERE issuer='https://issuer.example' AND key_id='test-key-1'
- AND audience='snarg-pq-postgresql';
-SET ROLE snarg_identity_owner;
-DO $revoked_denial$
-BEGIN
- BEGIN
-  PERFORM * FROM snarg_provider.verify_trusted_tenant_assertion_v1(
-   decode('534e4152475449440101000c74656e616e742d616c7068610008757365722d31323301001668747470733a2f2f6973737565722e6578616d706c650013736e6172672d70712d706f737467726573716c000a746573742d6b65792d31001574656c656d657472792e6576656e74732e72656164000000006553f100000000006553f13c00001092000000003ade68b100112233445566778899aabbccddeeff00112233445566778899aabbccddeeff0000000000000007102132435465768798a9bacbdcedfe0f','hex'),
-   decode('d0d142a796a594ca68a991e4270ac86b0bdf5e91a27a791d70a0ff17938b8f9c6da6d01a4762676f99d69be8f9a813462716cf9d12c39f6f4d7685d116569d01','hex'));
-  RAISE EXCEPTION 'accepted revoked trust anchor';
- EXCEPTION WHEN SQLSTATE 'P0002' THEN NULL; END;
-END
-$revoked_denial$;
-RESET ROLE;
+-- Revocation denial is exercised after the composed challenge/verifier flow.
+
