@@ -6,12 +6,14 @@
 
 use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 
+use crate::challenge_v1::ChallengeMaterial;
+
 pub const DOMAIN: &[u8; 29] = b"SNARG-PQ/TENANT-ASSERTION/v1\0";
 pub const MAX_PAYLOAD_LEN: usize = 939;
 pub const SIGNATURE_LEN: usize = 64;
 const MAGIC: &[u8; 8] = b"SNARGTID";
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub struct TenantAssertionV1 {
     pub tenant_id: String,
     pub subject_id: String,
@@ -41,6 +43,7 @@ pub enum AssertionError {
     InvalidSignatureLength,
     InvalidPublicKeyLength,
     InvalidSignature,
+    InvalidChallengeContext,
     InvalidUtf8(&'static str),
     TrailingBytes,
 }
@@ -115,7 +118,106 @@ fn put_string(
     Ok(())
 }
 
+impl std::fmt::Debug for TenantAssertionV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TenantAssertionV1")
+            .field("tenant_id", &self.tenant_id)
+            .field("subject_id", &self.subject_id)
+            .field("actor_type", &self.actor_type)
+            .field("issuer", &self.issuer)
+            .field("audience", &self.audience)
+            .field("key_id", &self.key_id)
+            .field("operation_scope", &self.operation_scope)
+            .field("issued_at", &self.issued_at)
+            .field("expires_at", &self.expires_at)
+            .field("backend_pid", &self.backend_pid)
+            .field("transaction_id", &self.transaction_id)
+            .field("nonce", &"[REDACTED]")
+            .field("membership_version", &self.membership_version)
+            .field("decision_id", &self.decision_id)
+            .finish()
+    }
+}
+
+/// Database-returned execution context for one challenge issuance.
+///
+/// Construct this only from the protected PostgreSQL issuance function's
+/// result on the connection that remains pinned for the whole transaction.
+/// The fields are not caller-controlled identity claims.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IssuedChallengeContext {
+    pub issued_at: u64,
+    pub expires_at: u64,
+    pub backend_pid: u32,
+    pub transaction_id: u64,
+}
+
+impl IssuedChallengeContext {
+    /// Convert PostgreSQL timestamps returned as Unix-epoch microseconds into
+    /// the integer-second fields required by Tenant Assertion v1.
+    ///
+    /// The adapter must obtain these values from PostgreSQL without floating
+    /// point conversion. Flooring each endpoint is conservative: it never
+    /// rounds the signed validity window outward. Validate the exact
+    /// microsecond interval before reducing precision.
+    pub fn from_unix_micros(
+        issued_at_micros: u64,
+        expires_at_micros: u64,
+        backend_pid: u32,
+        transaction_id: u64,
+    ) -> Result<Self, AssertionError> {
+        const MICROS_PER_SECOND: u64 = 1_000_000;
+        const MAX_TTL_MICROS: u64 = 60 * MICROS_PER_SECOND;
+
+        if backend_pid == 0
+            || transaction_id == 0
+            || expires_at_micros <= issued_at_micros
+            || expires_at_micros - issued_at_micros > MAX_TTL_MICROS
+        {
+            return Err(AssertionError::InvalidChallengeContext);
+        }
+
+        let context = Self {
+            issued_at: issued_at_micros / MICROS_PER_SECOND,
+            expires_at: expires_at_micros / MICROS_PER_SECOND,
+            backend_pid,
+            transaction_id,
+        };
+        if context.expires_at <= context.issued_at || context.expires_at - context.issued_at > 60 {
+            return Err(AssertionError::InvalidChallengeContext);
+        }
+        Ok(context)
+    }
+}
+
 impl TenantAssertionV1 {
+    /// Overwrite all transaction-bound assertion fields with the database
+    /// issuance result and the exact CSPRNG nonce whose digest was persisted.
+    ///
+    /// Call only after the challenge row has been inserted in the current
+    /// explicit top-level transaction. The broker must sign the encoded result
+    /// without accepting caller overrides for these fields.
+    pub fn bind_issued_challenge(
+        &mut self,
+        context: IssuedChallengeContext,
+        material: &ChallengeMaterial,
+    ) -> Result<(), AssertionError> {
+        if context.backend_pid == 0
+            || context.transaction_id == 0
+            || context.expires_at <= context.issued_at
+            || context.expires_at - context.issued_at > 60
+        {
+            return Err(AssertionError::InvalidChallengeContext);
+        }
+
+        self.issued_at = context.issued_at;
+        self.expires_at = context.expires_at;
+        self.backend_pid = context.backend_pid;
+        self.transaction_id = context.transaction_id;
+        self.nonce = *material.nonce_bytes();
+        Ok(())
+    }
+
     /// Decode the complete fixed-order v1 payload. Rejects malformed strings,
     /// invalid field values, truncation, and any trailing bytes.
     pub fn decode(payload: &[u8]) -> Result<Self, AssertionError> {
@@ -236,6 +338,7 @@ pub fn verify_detached(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
 
     const PAYLOAD_HEX: &str = "534e4152475449440101000c74656e616e742d616c7068610008757365722d31323301001668747470733a2f2f6973737565722e6578616d706c650013736e6172672d70712d706f737467726573716c000a746573742d6b65792d31001574656c656d657472792e6576656e74732e72656164000000006553f100000000006553f13c00001092000000003ade68b100112233445566778899aabbccddeeff00112233445566778899aabbccddeeff0000000000000007102132435465768798a9bacbdcedfe0f";
     const PUBLIC_KEY_HEX: &str = "ebc198b8b8bfae7723278c3b31629f29de72829797ccc8c2ccce6d9436a4cff2";
@@ -326,6 +429,128 @@ mod tests {
             verify_detached(&changed, &public_key, &signature),
             Err(AssertionError::InvalidSignature)
         );
+    }
+
+    #[test]
+    fn assertion_debug_output_redacts_one_time_nonce() {
+        let assertion = fixture();
+        let rendered = format!("{assertion:?}");
+        assert!(rendered.contains("[REDACTED]"));
+        assert!(!rendered.contains(&hex::encode(assertion.nonce)));
+    }
+
+    #[test]
+    fn postgres_timestamp_microseconds_are_floored_without_extending_ttl() {
+        let context = IssuedChallengeContext::from_unix_micros(
+            1_800_000_000_900_000,
+            1_800_000_060_100_000,
+            4242,
+            9_876_543_210,
+        )
+        .unwrap();
+        assert_eq!(context.issued_at, 1_800_000_000);
+        assert_eq!(context.expires_at, 1_800_000_060);
+
+        // Fractional endpoints with an exact 60-second interval remain valid.
+        let exact_limit = IssuedChallengeContext::from_unix_micros(
+            1_800_000_000_900_000,
+            1_800_000_060_900_000,
+            4242,
+            9_876_543_210,
+        )
+        .unwrap();
+        assert_eq!(exact_limit.expires_at - exact_limit.issued_at, 60);
+    }
+
+    #[test]
+    fn postgres_timestamp_microseconds_reject_zero_and_overlong_windows() {
+        for (issued, expires) in [
+            (1_800_000_000_100_000, 1_800_000_000_100_000),
+            (1_800_000_000_100_000, 1_800_000_060_100_001),
+        ] {
+            assert_eq!(
+                IssuedChallengeContext::from_unix_micros(issued, expires, 4242, 9_876_543_210),
+                Err(AssertionError::InvalidChallengeContext)
+            );
+        }
+
+        // A fractional interval below 60 seconds may floor to exactly 60
+        // integer seconds, but never to more than 60.
+        let conservative = IssuedChallengeContext::from_unix_micros(
+            1_800_000_000_900_000,
+            1_800_000_060_000_000,
+            4242,
+            9_876_543_210,
+        )
+        .unwrap();
+        assert_eq!(conservative.expires_at - conservative.issued_at, 60);
+    }
+
+    #[test]
+    fn issued_challenge_binding_overwrites_caller_context() {
+        let mut assertion = fixture();
+        assertion.issued_at = 1;
+        assertion.expires_at = 2;
+        assertion.backend_pid = 7;
+        assertion.transaction_id = 8;
+        assertion.nonce = [0x11; 32];
+
+        let material = ChallengeMaterial::generate().unwrap();
+        let context = IssuedChallengeContext {
+            issued_at: 1_800_000_000,
+            expires_at: 1_800_000_060,
+            backend_pid: 4242,
+            transaction_id: 9_876_543_210,
+        };
+        assertion.bind_issued_challenge(context, &material).unwrap();
+
+        assert_eq!(assertion.issued_at, context.issued_at);
+        assert_eq!(assertion.expires_at, context.expires_at);
+        assert_eq!(assertion.backend_pid, context.backend_pid);
+        assert_eq!(assertion.transaction_id, context.transaction_id);
+        assert_eq!(assertion.nonce, *material.nonce_bytes());
+        assert_eq!(
+            hex::encode(Sha256::digest(assertion.nonce)),
+            hex::encode(material.digest())
+        );
+        assert!(TenantAssertionV1::decode(&assertion.encode().unwrap()).is_ok());
+    }
+
+    #[test]
+    fn issued_challenge_binding_rejects_invalid_database_context() {
+        let mut assertion = fixture();
+        let material = ChallengeMaterial::generate().unwrap();
+        for context in [
+            IssuedChallengeContext {
+                issued_at: 10,
+                expires_at: 10,
+                backend_pid: 1,
+                transaction_id: 1,
+            },
+            IssuedChallengeContext {
+                issued_at: 10,
+                expires_at: 71,
+                backend_pid: 1,
+                transaction_id: 1,
+            },
+            IssuedChallengeContext {
+                issued_at: 10,
+                expires_at: 11,
+                backend_pid: 0,
+                transaction_id: 1,
+            },
+            IssuedChallengeContext {
+                issued_at: 10,
+                expires_at: 11,
+                backend_pid: 1,
+                transaction_id: 0,
+            },
+        ] {
+            assert_eq!(
+                assertion.bind_issued_challenge(context, &material),
+                Err(AssertionError::InvalidChallengeContext)
+            );
+        }
     }
 
     #[test]

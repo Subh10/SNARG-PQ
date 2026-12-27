@@ -156,15 +156,11 @@ REVOKE ALL ON FUNCTION snarg_provider.verify_and_consume_tenant_assertion_v1(byt
 GRANT EXECUTE ON FUNCTION snarg_provider.verify_and_consume_tenant_assertion_v1(bytea,bytea)
   TO snarg_identity_owner;
 
--- Challenge digest corresponds to the 32-byte nonce embedded in the signed vector.
-SELECT * FROM snarg_control.issue_tenant_assertion_challenge(
-  decode('4773d12e2371bb935b9a0f5439b4a1c3ad3f2414b86980f8418d1cfabdfadfef','hex'),
-  'https://issuer.example','snarg-pq-postgresql'
-);
+-- The fixed signed vector below is intentionally stale. Challenge lifecycle
+-- tests use fresh digests issued and consumed inside explicit transactions.
 
 -- The fixed signed vector has deliberately stale execution claims.
--- The bound entry point must reject it before the underlying challenge is consumed;
--- the existing retry test below proves the same challenge remains pending.
+-- The bound entry point must reject it before any challenge lookup or consumption.
 SET ROLE snarg_identity_owner;
 DO $claim_mismatch$
 DECLARE
@@ -180,7 +176,7 @@ END
 $claim_mismatch$;
 RESET ROLE;
 
--- Invalid signatures must not consume the challenge.
+-- Invalid signatures must be rejected before challenge consumption.
 SET ROLE snarg_identity_owner;
 DO $invalid_signature$
 DECLARE
@@ -195,44 +191,78 @@ END
 $invalid_signature$;
 RESET ROLE;
 
--- A valid consumption followed by top-level rollback must restore pending state.
+-- Transaction-scoped issuance and consumption: rollback discards both.
+-- Retry uses a fresh digest in a fresh top-level transaction.
 BEGIN;
 SET LOCAL ROLE snarg_identity_owner;
-SELECT * FROM snarg_provider.verify_and_consume_tenant_assertion_v1(
- decode('534e4152475449440101000c74656e616e742d616c7068610008757365722d31323301001668747470733a2f2f6973737565722e6578616d706c650013736e6172672d70712d706f737467726573716c000a746573742d6b65792d31001574656c656d657472792e6576656e74732e72656164000000006553f100000000006553f13c00001092000000003ade68b100112233445566778899aabbccddeeff00112233445566778899aabbccddeeff0000000000000007102132435465768798a9bacbdcedfe0f','hex'),
- decode('d0d142a796a594ca68a991e4270ac86b0bdf5e91a27a791d70a0ff17938b8f9c6da6d01a4762676f99d69be8f9a813462716cf9d12c39f6f4d7685d116569d01','hex'));
-ROLLBACK;
-
--- Retry after rollback must succeed; prove same backend and top-level xid8.
-BEGIN;
-SET LOCAL ROLE snarg_identity_owner;
-DO $retry$
+DO $rollback_attempt$
 DECLARE
-  v_payload bytea:=decode('534e4152475449440101000c74656e616e742d616c7068610008757365722d31323301001668747470733a2f2f6973737565722e6578616d706c650013736e6172672d70712d706f737467726573716c000a746573742d6b65792d31001574656c656d657472792e6576656e74732e72656164000000006553f100000000006553f13c00001092000000003ade68b100112233445566778899aabbccddeeff00112233445566778899aabbccddeeff0000000000000007102132435465768798a9bacbdcedfe0f','hex');
-  v_sig bytea:=decode('d0d142a796a594ca68a991e4270ac86b0bdf5e91a27a791d70a0ff17938b8f9c6da6d01a4762676f99d69be8f9a813462716cf9d12c39f6f4d7685d116569d01','hex');
-  v_result record;
+  v_digest bytea := decode(repeat('a1',32),'hex');
+  v_issued record;
+  v_consumed record;
 BEGIN
-  SELECT * INTO STRICT v_result
-    FROM snarg_provider.verify_and_consume_tenant_assertion_v1(v_payload,v_sig);
-  IF v_result.trust_anchor_id IS NULL OR v_result.record_version<>1
-     OR v_result.challenge_id IS NULL
-     OR v_result.backend_pid<>pg_backend_pid()
-     OR v_result.transaction_id<>pg_current_xact_id()::text THEN
-    RAISE EXCEPTION 'verified challenge binding evidence mismatch';
+  SELECT * INTO STRICT v_issued
+    FROM snarg_control.issue_tenant_assertion_challenge(
+      v_digest,'https://issuer.example','snarg-pq-postgresql');
+  IF v_issued.backend_pid<>pg_backend_pid()
+     OR v_issued.transaction_id<>pg_current_xact_id()::text THEN
+    RAISE EXCEPTION 'issued challenge did not bind to live backend/xid8';
+  END IF;
+  SELECT * INTO STRICT v_consumed
+    FROM snarg_control.consume_tenant_assertion_challenge(
+      v_digest,'https://issuer.example','snarg-pq-postgresql');
+  IF v_consumed.backend_pid<>pg_backend_pid()
+     OR v_consumed.transaction_id<>pg_current_xact_id()::text THEN
+    RAISE EXCEPTION 'consumed challenge escaped issuing transaction';
   END IF;
 END
-$retry$;
+$rollback_attempt$;
+ROLLBACK;
+
+-- A new transaction must issue a fresh challenge; the rolled-back digest
+-- must not exist, and the new challenge is consumed and committed atomically.
+BEGIN;
+SET LOCAL ROLE snarg_identity_owner;
+DO $fresh_retry$
+DECLARE
+  v_old_digest bytea := decode(repeat('a1',32),'hex');
+  v_new_digest bytea := decode(repeat('b2',32),'hex');
+  v_issued record;
+  v_consumed record;
+BEGIN
+  BEGIN
+    PERFORM * FROM snarg_control.consume_tenant_assertion_challenge(
+      v_old_digest,'https://issuer.example','snarg-pq-postgresql');
+    RAISE EXCEPTION 'rolled-back challenge unexpectedly persisted';
+  EXCEPTION WHEN SQLSTATE 'P0002' THEN NULL;
+  END;
+  SELECT * INTO STRICT v_issued
+    FROM snarg_control.issue_tenant_assertion_challenge(
+      v_new_digest,'https://issuer.example','snarg-pq-postgresql');
+  IF v_issued.backend_pid<>pg_backend_pid()
+     OR v_issued.transaction_id<>pg_current_xact_id()::text THEN
+    RAISE EXCEPTION 'fresh challenge did not bind to retry transaction';
+  END IF;
+  SELECT * INTO STRICT v_consumed
+    FROM snarg_control.consume_tenant_assertion_challenge(
+      v_new_digest,'https://issuer.example','snarg-pq-postgresql');
+  IF v_consumed.consumed_challenge_id<>v_issued.issued_challenge_id
+     OR v_consumed.backend_pid<>pg_backend_pid()
+     OR v_consumed.transaction_id<>pg_current_xact_id()::text THEN
+    RAISE EXCEPTION 'fresh challenge consumption evidence mismatch';
+  END IF;
+END
+$fresh_retry$;
 COMMIT;
 
 -- A committed challenge cannot be replayed.
 SET ROLE snarg_identity_owner;
 DO $replay$
-DECLARE
-  v_payload bytea:=decode('534e4152475449440101000c74656e616e742d616c7068610008757365722d31323301001668747470733a2f2f6973737565722e6578616d706c650013736e6172672d70712d706f737467726573716c000a746573742d6b65792d31001574656c656d657472792e6576656e74732e72656164000000006553f100000000006553f13c00001092000000003ade68b100112233445566778899aabbccddeeff00112233445566778899aabbccddeeff0000000000000007102132435465768798a9bacbdcedfe0f','hex');
-  v_sig bytea:=decode('d0d142a796a594ca68a991e4270ac86b0bdf5e91a27a791d70a0ff17938b8f9c6da6d01a4762676f99d69be8f9a813462716cf9d12c39f6f4d7685d116569d01','hex');
 BEGIN
   BEGIN
-    PERFORM * FROM snarg_provider.verify_and_consume_tenant_assertion_v1(v_payload,v_sig);
+    PERFORM * FROM snarg_control.consume_tenant_assertion_challenge(
+      decode(repeat('b2',32),'hex'),
+      'https://issuer.example','snarg-pq-postgresql');
     RAISE EXCEPTION 'committed challenge replay unexpectedly succeeded';
   EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
   END;
