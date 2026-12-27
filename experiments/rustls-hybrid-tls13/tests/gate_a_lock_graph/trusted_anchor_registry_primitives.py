@@ -87,7 +87,7 @@ def main() -> int:
                         "FROM snarg_control.resolve_trusted_tenant_assertion_anchor(%s,%s,%s)",
                         (issuer,key_id,audience))
             resolved = cur.fetchone()
-            if resolved != (anchor_id,version_id,1,public_key):
+            if (resolved[0], resolved[1], resolved[2], bytes(resolved[3])) != (anchor_id,version_id,1,public_key):
                 raise AssertionError(f"Resolver returned unexpected registered key: {resolved!r}")
         conn.commit()
         tests.append({"test":"exact issuer/key-id/audience resolves DB-registered key and immutable version",
