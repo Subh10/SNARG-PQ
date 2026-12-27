@@ -70,8 +70,8 @@ BEGIN
   END IF;
 
   -- Authenticate exact original bytes before consuming the one-time challenge.
-  SELECT trust_anchor_id,record_version INTO STRICT v_anchor_id,v_record_version
-    FROM snarg_provider.verify_trusted_tenant_assertion_v1(p_payload,p_signature);
+  SELECT verified.trust_anchor_id,verified.record_version INTO STRICT v_anchor_id,v_record_version
+    FROM snarg_provider.verify_trusted_tenant_assertion_v1(p_payload,p_signature) AS verified;
 
   SELECT consumed_challenge_id,backend_pid,transaction_id
     INTO STRICT v_challenge_id,v_backend_pid,v_transaction_id
