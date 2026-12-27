@@ -147,3 +147,16 @@ A caller-provided boolean, arbitrary SQL parameter, custom GUC, or ordinary appl
 - Runtime authority grants: remain absent.
 
 Do not mark Day 2 complete until the provider/trust boundary is selected and the challenge, verification, and binding path is implemented and adversarially tested. This source-reconciliation update is documentation only and is not CI or implementation evidence.
+
+
+## 9. Approved challenge transaction model — 2026-12-27
+
+The project owner approved the transaction-scoped challenge model recorded in `GATE_A_TRANSACTION_SCOPED_CHALLENGE_ADR.md`. This supersedes the earlier open choice between transaction models and the prior committed-challenge/rollback-retry assumptions.
+
+The required flow is one explicit top-level transaction on one pinned PostgreSQL backend: issue an uncommitted challenge; return its raw nonce once plus database-derived backend PID and top-level `xid8`; have the authenticated broker sign those exact values and trusted identity/scope claims; verify the exact signed bytes; consume the challenge; create the trusted binding; evaluate canonical authority; write decision/audit/outbox evidence; perform protected work; then commit. Autocommit-split calls and backend/transaction switching are prohibited.
+
+Rollback discards the challenge and every dependent effect. A retry MUST obtain a new challenge and a new broker signature in a new transaction. The previous promise that rollback restores a pending challenge is superseded. A committed challenge cannot be replayed.
+
+The broker round-trip occurs while the database transaction is open. Before production use, benchmark and enforce finite challenge, statement, transaction, idle-in-transaction, broker, and pool deadlines, plus bounded concurrency/rate limits. No production timeout values or runtime grants are approved by this documentation amendment.
+
+This decision resolves the transaction-model choice only. Production crypto-provider selection, canonical trust-anchor resolver integration, authority/binding implementation, audit/outbox, broker implementation, and PostgreSQL 16/17 non-owner adversarial acceptance remain separate open gates. Day 2 is not complete solely by this ADR or documentation update.
