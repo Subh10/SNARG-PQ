@@ -21,11 +21,13 @@ ROOT = Path(__file__).resolve().parents[4]
 MIGRATIONS = ROOT / "services/snarg-pq-migrator/tests/fixtures/canonical_authority_migrations"
 MIGRATION = MIGRATIONS / "0001_canonical_authority.sql"
 CHALLENGE_MIGRATION = MIGRATIONS / "0002_tenant_assertion_challenges.sql"
+TRUST_ANCHOR_MIGRATION = MIGRATIONS / "0003_trusted_anchor_registry.sql"
 EXPECTED_TABLES = {
     "tenants", "principals", "memberships", "tenant_authority_state",
     "catalogue_state", "roles", "permissions", "role_permissions",
     "membership_roles", "authorization_decisions", "authority_audit",
     "authority_audit_outbox", "tenant_assertion_challenges",
+    "trust_anchor_scopes", "trust_anchor_revisions",
 }
 EXPECTED_TRIGGERS = {
     "tenant_epoch_insert", "tenant_epoch_update", "principal_epoch_update",
@@ -34,6 +36,9 @@ EXPECTED_TRIGGERS = {
     "role_permission_catalogue_version", "authority_audit_enqueue_outbox",
     "tenant_assertion_challenge_lifecycle_guard",
     "tenant_assertion_challenge_no_truncate",
+    "trust_anchor_scope_permanent", "trust_anchor_scope_no_truncate",
+    "trust_anchor_revision_immutable", "trust_anchor_revision_no_truncate",
+    "trust_anchor_registration_scope_lock",
 }
 
 
@@ -58,11 +63,12 @@ def main() -> int:
     if not dsn:
         raise SystemExit("GATE_A_DATABASE_URL is required")
     dbname = validate_dsn(dsn)
-    for migration in (MIGRATION, CHALLENGE_MIGRATION):
+    for migration in (MIGRATION, CHALLENGE_MIGRATION, TRUST_ANCHOR_MIGRATION):
         if not migration.is_file():
             raise SystemExit(f"Fixture migration not found: {migration}")
     migration_sql = MIGRATION.read_text(encoding="utf-8")
     challenge_sql = CHALLENGE_MIGRATION.read_text(encoding="utf-8")
+    trust_anchor_sql = TRUST_ANCHOR_MIGRATION.read_text(encoding="utf-8")
 
     conn = psycopg2.connect(
         dsn, connect_timeout=5, application_name="gate-a-canonical-schema-contract"
@@ -96,6 +102,7 @@ def main() -> int:
         with conn.cursor() as cur:
             cur.execute(migration_sql)
             cur.execute(challenge_sql)
+            cur.execute(trust_anchor_sql)
         conn.commit()
 
         conn.autocommit = True
@@ -141,6 +148,16 @@ def main() -> int:
                 raise AssertionError(f"PUBLIC table ACL entries found: {public_table_acl_entries}")
 
             cur.execute("""
+                SELECT count(*) FROM pg_constraint
+                 WHERE conrelid = 'snarg_control.trust_anchor_revisions'::regclass
+                   AND contype = 'f'
+                   AND confrelid <> 'snarg_control.trust_anchor_scopes'::regclass
+            """)
+            trust_anchor_external_foreign_keys = cur.fetchone()[0]
+            if trust_anchor_external_foreign_keys:
+                raise AssertionError("Trust-anchor revisions unexpectedly reference authority relations")
+
+            cur.execute("""
                 SELECT count(*)
                   FROM pg_proc p
                   JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -169,7 +186,8 @@ def main() -> int:
                   JOIN pg_roles r ON r.oid = p.proowner
                  WHERE n.nspname = 'snarg_control'
                    AND p.proname IN ('issue_tenant_assertion_challenge',
-                                     'consume_tenant_assertion_challenge')
+                                     'consume_tenant_assertion_challenge',
+                                     'resolve_trusted_tenant_assertion_anchor')
                    AND (NOT p.prosecdef OR r.rolname <> 'snarg_control_owner'
                         OR NOT ('search_path=pg_catalog, snarg_control' = ANY(p.proconfig)))
             """)
@@ -183,9 +201,11 @@ def main() -> int:
             "postgres_server_version_num": version,
             "canonical_migration_sha256": hashlib.sha256(MIGRATION.read_bytes()).hexdigest(),
             "challenge_fixture_migration_sha256": hashlib.sha256(CHALLENGE_MIGRATION.read_bytes()).hexdigest(),
+            "trust_anchor_fixture_migration_sha256": hashlib.sha256(TRUST_ANCHOR_MIGRATION.read_bytes()).hexdigest(),
             "tables_verified": sorted(tables),
             "expected_triggers_verified": sorted(EXPECTED_TRIGGERS),
             "challenge_foreign_keys": challenge_foreign_keys,
+            "trust_anchor_external_foreign_keys": trust_anchor_external_foreign_keys,
             "public_table_acl_entries": public_table_acl_entries,
             "public_function_execute_entries": public_function_execute_entries,
             "challenge_definer_contract_failures": unsafe_definers,
