@@ -71,8 +71,7 @@ mod tests {
         assert_eq!(material.nonce_bytes().len(), CHALLENGE_LEN);
         assert_eq!(
             material.digest(),
-            <[u8; CHALLENGE_LEN]>::from(Sha256::digest(material.nonce_bytes()))
-                .as_ref()
+            <[u8; CHALLENGE_LEN]>::from(Sha256::digest(material.nonce_bytes())).as_ref()
         );
     }
 
