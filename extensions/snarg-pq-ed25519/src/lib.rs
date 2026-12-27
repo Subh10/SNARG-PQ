@@ -41,6 +41,18 @@ fn snarg_pq_tenant_assertion_v1_scope(payload: Vec<u8>) -> Option<Vec<String>> {
         .map(|claims| vec![claims.issuer, claims.key_id, claims.audience])
 }
 
+/// Extract the signed backend PID and top-level transaction claim without lossy conversion.
+///
+/// Decimal strings preserve the complete unsigned u32/u64 ranges across the SQL
+/// boundary. These are untrusted signed claims; callers must compare them with
+/// values independently derived from the current PostgreSQL transaction.
+#[pg_extern(immutable, strict, parallel_safe)]
+fn snarg_pq_tenant_assertion_v1_execution_context(payload: Vec<u8>) -> Option<Vec<String>> {
+    tenant_assertion_v1::TenantAssertionV1::decode(&payload)
+        .ok()
+        .map(|claims| vec![claims.backend_pid.to_string(), claims.transaction_id.to_string()])
+}
+
 /// Return the SQL-visible version of the installed verifier provider.
 /// This is intentionally a small, stable metadata API that can be added by
 /// the 0.1.0-to-0.1.1 extension migration and checked after ALTER EXTENSION.
@@ -82,6 +94,18 @@ mod tests {
     #[pg_test]
     fn malformed_payload_has_no_trust_anchor_scope() {
         assert!(super::snarg_pq_tenant_assertion_v1_scope(vec![0; 9]).is_none());
+    }
+
+    #[pg_test]
+    fn extracts_unsigned_execution_claims_as_exact_decimal_strings() {
+        let (payload, _, _) = vector();
+        let claims = super::snarg_pq_tenant_assertion_v1_execution_context(payload).unwrap();
+        assert_eq!(claims, vec!["4242".to_string(), "987654321".to_string()]);
+    }
+
+    #[pg_test]
+    fn malformed_payload_has_no_execution_context() {
+        assert!(super::snarg_pq_tenant_assertion_v1_execution_context(vec![0; 9]).is_none());
     }
 
     #[pg_test]
