@@ -41,7 +41,7 @@ impl ChallengeMaterial {
             raw.zeroize();
             return Err(ChallengeGenerationError);
         }
-        let digest: [u8; CHALLENGE_LEN] = Sha256::digest(raw).into();
+        let digest: [u8; CHALLENGE_LEN] = Sha256::digest(&raw).into();
         Ok(Self { raw, digest })
     }
 
