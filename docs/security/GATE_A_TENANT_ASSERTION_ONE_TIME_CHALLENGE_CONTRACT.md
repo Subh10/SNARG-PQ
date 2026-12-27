@@ -180,3 +180,19 @@ Before executable DDL/API:
 - approve least-privilege ownership, SECURITY DEFINER, fixed `search_path`, RLS, migration/recovery, and independent security review.
 
 Gate A remains OPEN. This contract is a design proposal, not an implemented one-time challenge system or proof of replay protection.
+
+
+## 11. Approved lifecycle amendment — 2026-12-27
+
+**This section supersedes Sections 4, 6 (rollback and issuance-race semantics), and any statement above that a committed challenge survives rollback.** The approved architecture is recorded in `GATE_A_TRANSACTION_SCOPED_CHALLENGE_ADR.md`.
+
+- Issue the challenge inside the same explicit, still-open top-level transaction and pinned backend that will perform verification, authority evaluation, and protected work.
+- The database returns the minimal broker challenge response, including the raw nonce exactly once, opaque handle, issue/expiry instants, and database-derived backend PID and top-level `xid8`. Persist only the nonce SHA-256 digest.
+- The broker signs those exact database-issued transaction claims together with identity and scope derived from independently validated broker context. Caller overrides are forbidden.
+- Verification, trust-anchor resolution, challenge consumption, binding, authority, audit/outbox, and protected work remain in that same transaction.
+- On rollback, challenge issuance and all dependent effects disappear. A retry MUST begin a new transaction and obtain a fresh challenge, nonce, PID/`xid8`, and broker signature. Rollback does not restore a pending challenge.
+- On commit, the challenge remains consumed and replay fails. Concurrent attempts must yield at most one committed protected operation.
+- The challenge TTL is bounded by the Tenant Assertion v1 60-second ceiling. Enforce expiry using database time after relevant locks are acquired.
+- The external broker round-trip requires finite measured statement, transaction, idle-in-transaction, and broker deadlines; production values remain unapproved until benchmarked.
+
+The former committed-preissuance flow and rollback-restores-pending behavior are retired. This amendment remains design-only; executable DDL, runtime grants, and production acceptance are separate gates.
