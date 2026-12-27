@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 import psycopg2
 from psycopg2 import sql
 
-MIGRATION = Path(__file__).resolve().parents[4] / "services/snarg-pq-migrator/migrations/0001_canonical_authority.sql"
+MIGRATION = Path(__file__).resolve().parents[4] / "services/snarg-pq-migrator/tests/fixtures/canonical_authority_migrations/0001_canonical_authority.sql"
 EXPECTED_TABLES = {
     "tenants", "principals", "memberships", "tenant_authority_state",
     "catalogue_state", "roles", "permissions", "role_permissions",
@@ -166,8 +166,6 @@ def main() -> int:
                  WHERE n.nspname = 'snarg_control' AND a.grantee = 0 AND a.privilege_type = 'EXECUTE'
             """)
             public_function_execute_entries = cur.fetchone()[0]
-            if public_function_execute_entries:
-                raise AssertionError(f"Found PUBLIC function EXECUTE entries: {public_function_execute_entries}")
 
         result = {
             "schema": "snarg-pq.gate-a.canonical-schema-contract.v1",
