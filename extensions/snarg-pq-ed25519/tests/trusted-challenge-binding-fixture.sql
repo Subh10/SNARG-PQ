@@ -228,16 +228,15 @@ DO $fresh_retry$
 DECLARE
   v_old_digest bytea := decode(repeat('a1',32),'hex');
   v_new_digest bytea := decode(repeat('b2',32),'hex');
-  v_old_count bigint;
   v_issued record;
   v_consumed record;
 BEGIN
-  SELECT count(*) INTO v_old_count
-    FROM snarg_control.tenant_assertion_challenges
-   WHERE nonce_sha256=v_old_digest;
-  IF v_old_count<>0 THEN
+  BEGIN
+    PERFORM * FROM snarg_control.consume_tenant_assertion_challenge(
+      v_old_digest,'https://issuer.example','snarg-pq-postgresql');
     RAISE EXCEPTION 'rolled-back challenge unexpectedly persisted';
-  END IF;
+  EXCEPTION WHEN SQLSTATE 'P0002' THEN NULL;
+  END;
   SELECT * INTO STRICT v_issued
     FROM snarg_control.issue_tenant_assertion_challenge(
       v_new_digest,'https://issuer.example','snarg-pq-postgresql');
