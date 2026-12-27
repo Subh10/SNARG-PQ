@@ -7,6 +7,7 @@
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest, Sha256};
+use zeroize::Zeroize;
 
 /// Tenant Assertion v1 carries exactly 32 nonce bytes.
 pub const CHALLENGE_LEN: usize = 32;
@@ -19,19 +20,27 @@ pub const CHALLENGE_TTL_SECS: u64 = 60;
 ///
 /// The raw value is returned to the caller once and must never be persisted
 /// or logged. Persist only `digest`.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub struct ChallengeMaterial {
     raw: [u8; CHALLENGE_LEN],
     digest: [u8; CHALLENGE_LEN],
+}
+
+impl Drop for ChallengeMaterial {
+    fn drop(&mut self) {
+        self.raw.zeroize();
+        self.digest.zeroize();
+    }
 }
 
 impl ChallengeMaterial {
     /// Generate 256 bits from the operating system CSPRNG.
     pub fn generate() -> Result<Self, ChallengeGenerationError> {
         let mut raw = [0u8; CHALLENGE_LEN];
-        SystemRandom::new()
-            .fill(&mut raw)
-            .map_err(|_| ChallengeGenerationError)?;
+        if SystemRandom::new().fill(&mut raw).is_err() {
+            raw.zeroize();
+            return Err(ChallengeGenerationError);
+        }
         let digest: [u8; CHALLENGE_LEN] = Sha256::digest(raw).into();
         Ok(Self { raw, digest })
     }
