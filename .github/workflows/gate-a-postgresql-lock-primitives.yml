@@ -7,6 +7,7 @@ on:
       - "experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/**"
       - "services/snarg-pq-migrator/tests/fixtures/canonical_authority_migrations/0001_canonical_authority.sql"
       - "services/snarg-pq-migrator/tests/fixtures/canonical_authority_migrations/0002_tenant_assertion_challenges.sql"
+      - "services/snarg-pq-migrator/tests/fixtures/canonical_authority_migrations/0003_trusted_anchor_registry.sql"
   workflow_dispatch:
 
 permissions:
@@ -58,6 +59,10 @@ jobs:
         env:
           GATE_A_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/snarg_gate_a_ci
         run: python experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/challenge_database_primitives.py
+      - name: Exercise trusted-anchor registry and resolver primitives (fixture only)
+        env:
+          GATE_A_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/snarg_gate_a_ci
+        run: python experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/trusted_anchor_registry_primitives.py
       - name: Run canonical principal-revocation lock schedules (fixture only)
         env:
           GATE_A_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/snarg_gate_a_ci
