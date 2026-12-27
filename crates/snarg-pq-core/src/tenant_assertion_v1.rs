@@ -13,7 +13,7 @@ pub const MAX_PAYLOAD_LEN: usize = 939;
 pub const SIGNATURE_LEN: usize = 64;
 const MAGIC: &[u8; 8] = b"SNARGTID";
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub struct TenantAssertionV1 {
     pub tenant_id: String,
     pub subject_id: String,
@@ -116,6 +116,27 @@ fn put_string(
     out.extend_from_slice(&len.to_be_bytes());
     out.extend_from_slice(bytes);
     Ok(())
+}
+
+impl std::fmt::Debug for TenantAssertionV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TenantAssertionV1")
+            .field("tenant_id", &self.tenant_id)
+            .field("subject_id", &self.subject_id)
+            .field("actor_type", &self.actor_type)
+            .field("issuer", &self.issuer)
+            .field("audience", &self.audience)
+            .field("key_id", &self.key_id)
+            .field("operation_scope", &self.operation_scope)
+            .field("issued_at", &self.issued_at)
+            .field("expires_at", &self.expires_at)
+            .field("backend_pid", &self.backend_pid)
+            .field("transaction_id", &self.transaction_id)
+            .field("nonce", &"[REDACTED]")
+            .field("membership_version", &self.membership_version)
+            .field("decision_id", &self.decision_id)
+            .finish()
+    }
 }
 
 /// Database-returned execution context for one challenge issuance.
@@ -370,6 +391,14 @@ mod tests {
             verify_detached(&changed, &public_key, &signature),
             Err(AssertionError::InvalidSignature)
         );
+    }
+
+    #[test]
+    fn assertion_debug_output_redacts_one_time_nonce() {
+        let assertion = fixture();
+        let rendered = format!("{assertion:?}");
+        assert!(rendered.contains("[REDACTED]"));
+        assert!(!rendered.contains(&hex::encode(assertion.nonce)));
     }
 
     #[test]
