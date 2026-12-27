@@ -6,6 +6,8 @@
 
 use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 
+use crate::challenge_v1::ChallengeMaterial;
+
 pub const DOMAIN: &[u8; 29] = b"SNARG-PQ/TENANT-ASSERTION/v1\0";
 pub const MAX_PAYLOAD_LEN: usize = 939;
 pub const SIGNATURE_LEN: usize = 64;
@@ -41,6 +43,7 @@ pub enum AssertionError {
     InvalidSignatureLength,
     InvalidPublicKeyLength,
     InvalidSignature,
+    InvalidChallengeContext,
     InvalidUtf8(&'static str),
     TrailingBytes,
 }
@@ -115,7 +118,47 @@ fn put_string(
     Ok(())
 }
 
+/// Database-returned execution context for one challenge issuance.
+///
+/// Construct this only from the protected PostgreSQL issuance function's
+/// result on the connection that remains pinned for the whole transaction.
+/// The fields are not caller-controlled identity claims.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IssuedChallengeContext {
+    pub issued_at: u64,
+    pub expires_at: u64,
+    pub backend_pid: u32,
+    pub transaction_id: u64,
+}
+
 impl TenantAssertionV1 {
+    /// Overwrite all transaction-bound assertion fields with the database
+    /// issuance result and the exact CSPRNG nonce whose digest was persisted.
+    ///
+    /// Call only after the challenge row has been inserted in the current
+    /// explicit top-level transaction. The broker must sign the encoded result
+    /// without accepting caller overrides for these fields.
+    pub fn bind_issued_challenge(
+        &mut self,
+        context: IssuedChallengeContext,
+        material: &ChallengeMaterial,
+    ) -> Result<(), AssertionError> {
+        if context.backend_pid == 0
+            || context.transaction_id == 0
+            || context.expires_at <= context.issued_at
+            || context.expires_at - context.issued_at > 60
+        {
+            return Err(AssertionError::InvalidChallengeContext);
+        }
+
+        self.issued_at = context.issued_at;
+        self.expires_at = context.expires_at;
+        self.backend_pid = context.backend_pid;
+        self.transaction_id = context.transaction_id;
+        self.nonce = *material.nonce_bytes();
+        Ok(())
+    }
+
     /// Decode the complete fixed-order v1 payload. Rejects malformed strings,
     /// invalid field values, truncation, and any trailing bytes.
     pub fn decode(payload: &[u8]) -> Result<Self, AssertionError> {
@@ -326,6 +369,53 @@ mod tests {
             verify_detached(&changed, &public_key, &signature),
             Err(AssertionError::InvalidSignature)
         );
+    }
+
+    #[test]
+    fn issued_challenge_binding_overwrites_caller_context() {
+        let mut assertion = fixture();
+        assertion.issued_at = 1;
+        assertion.expires_at = 2;
+        assertion.backend_pid = 7;
+        assertion.transaction_id = 8;
+        assertion.nonce = [0x11; 32];
+
+        let material = ChallengeMaterial::generate().unwrap();
+        let context = IssuedChallengeContext {
+            issued_at: 1_800_000_000,
+            expires_at: 1_800_000_060,
+            backend_pid: 4242,
+            transaction_id: 9_876_543_210,
+        };
+        assertion.bind_issued_challenge(context, &material).unwrap();
+
+        assert_eq!(assertion.issued_at, context.issued_at);
+        assert_eq!(assertion.expires_at, context.expires_at);
+        assert_eq!(assertion.backend_pid, context.backend_pid);
+        assert_eq!(assertion.transaction_id, context.transaction_id);
+        assert_eq!(assertion.nonce, *material.nonce_bytes());
+        assert_eq!(
+            hex::encode(Sha256::digest(assertion.nonce)),
+            hex::encode(material.digest())
+        );
+        assert!(TenantAssertionV1::decode(&assertion.encode().unwrap()).is_ok());
+    }
+
+    #[test]
+    fn issued_challenge_binding_rejects_invalid_database_context() {
+        let mut assertion = fixture();
+        let material = ChallengeMaterial::generate().unwrap();
+        for context in [
+            IssuedChallengeContext { issued_at: 10, expires_at: 10, backend_pid: 1, transaction_id: 1 },
+            IssuedChallengeContext { issued_at: 10, expires_at: 71, backend_pid: 1, transaction_id: 1 },
+            IssuedChallengeContext { issued_at: 10, expires_at: 11, backend_pid: 0, transaction_id: 1 },
+            IssuedChallengeContext { issued_at: 10, expires_at: 11, backend_pid: 1, transaction_id: 0 },
+        ] {
+            assert_eq!(
+                assertion.bind_issued_challenge(context, &material),
+                Err(AssertionError::InvalidChallengeContext)
+            );
+        }
     }
 
     #[test]
