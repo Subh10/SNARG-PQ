@@ -5,7 +5,7 @@ on:
     paths:
       - ".github/workflows/gate-a-postgresql-lock-primitives.yml"
       - "experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/**"
-      - "services/snarg-pq-migrator/tests/fixtures/canonical_authority_migrations/0001_canonical_authority.sql"
+      - "services/snarg-pq-migrator/tests/fixtures/canonical_authority_migrations/0001_canonical_authority.sql"\n      - "services/snarg-pq-migrator/tests/fixtures/canonical_authority_migrations/0002_tenant_assertion_challenges.sql"\n      - "experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/canonical_schema_contract.py"\n      - "experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/challenge_database_primitives.py"
   workflow_dispatch:
 
 permissions:
@@ -53,7 +53,7 @@ jobs:
         env:
           GATE_A_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/snarg_gate_a_ci
         run: python experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/canonical_schema_contract.py
-      - name: Run canonical principal-revocation lock schedules (fixture only)
+      - name: Exercise one-time challenge database primitives (fixture only)\n        env:\n          GATE_A_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/snarg_gate_a_ci\n        run: python experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/challenge_database_primitives.py\n      - name: Run canonical principal-revocation lock schedules (fixture only)
         env:
           GATE_A_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/snarg_gate_a_ci
         run: python experiments/rustls-hybrid-tls13/tests/gate_a_lock_graph/scenarios/principal_revocation.py
