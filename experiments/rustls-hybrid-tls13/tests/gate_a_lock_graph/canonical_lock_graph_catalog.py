@@ -26,6 +26,8 @@ EXPECTED_TRIGGER_FUNCTIONS = {
     "authority_audit_enqueue_outbox": ("authority_audit", "enqueue_authority_audit_outbox", "authority_audit_outbox"),
 }
 EXPECTED_FK_EDGES = {
+    # Trusted-anchor revision rows reference their permanent exact-scope lock row.
+    ("trust_anchor_revisions", "trust_anchor_scopes"),
     ("memberships", "tenants"),
     ("memberships", "principals"),
     ("membership_roles", "roles"),
