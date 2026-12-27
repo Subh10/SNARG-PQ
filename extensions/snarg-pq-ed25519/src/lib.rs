@@ -28,6 +28,19 @@ fn snarg_pq_verify_tenant_assertion_v1(
     tenant_assertion_v1::verify_detached(&payload, &public_key, &signature).is_ok()
 }
 
+/// Extract the exact trust-anchor lookup tuple from a canonical Tenant Assertion v1 payload.
+///
+/// This is a parsing helper only: the returned issuer, key ID, and audience are
+/// untrusted selectors until a protected verifier resolves them against the
+/// database registry. It deliberately returns no public key and makes no
+/// authentication or authorization decision. Malformed payloads return NULL.
+#[pg_extern(immutable, strict, parallel_safe)]
+fn snarg_pq_tenant_assertion_v1_scope(payload: Vec<u8>) -> Option<Vec<String>> {
+    tenant_assertion_v1::TenantAssertionV1::decode(&payload)
+        .ok()
+        .map(|claims| vec![claims.issuer, claims.key_id, claims.audience])
+}
+
 /// Return the SQL-visible version of the installed verifier provider.
 /// This is intentionally a small, stable metadata API that can be added by
 /// the 0.1.0-to-0.1.1 extension migration and checked after ALTER EXTENSION.
@@ -53,6 +66,23 @@ mod tests {
             hex::decode(PUBLIC_KEY_HEX).expect("valid public key fixture"),
             hex::decode(SIGNATURE_HEX).expect("valid signature fixture"),
         )
+    }
+
+    #[pg_test]
+    #[pg_test]
+    fn extracts_only_the_signed_trust_anchor_scope_tuple() {
+        let (payload, _, _) = vector();
+        let scope = super::snarg_pq_tenant_assertion_v1_scope(payload).unwrap();
+        assert_eq!(scope, vec![
+            "https://issuer.example".to_string(),
+            "test-key-1".to_string(),
+            "snarg-pq-postgresql".to_string(),
+        ]);
+    }
+
+    #[pg_test]
+    fn malformed_payload_has_no_trust_anchor_scope() {
+        assert!(super::snarg_pq_tenant_assertion_v1_scope(vec![0; 9]).is_none());
     }
 
     #[pg_test]
