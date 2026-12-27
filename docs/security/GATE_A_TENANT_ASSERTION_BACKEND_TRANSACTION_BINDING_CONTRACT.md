@@ -148,7 +148,7 @@ For the database comparison:
 - If binary comparison is used, compare the exact eight-byte big-endian value against PostgreSQL's `xid8` binary representation; do not cast through signed `int8`.
 - Treat the decoded backend claim as u32. Compare it to the positive database PID using an exact unsigned/numeric representation; do not cast an arbitrary u32 to signed int32 before range validation.
 
-The wire-width mapping is established; the protocol-level meaning of the v1 transaction claim must still be confirmed to be the PostgreSQL top-level transaction identifier before it is used for authorization binding. The implementation must not silently assign that meaning merely because the widths match.
+The v1 wire-format document alone defines only an unsigned u64 and does not state the field's semantics. However, the repository's `PRODUCTION_IDENTITY_BROKER_CONTRACT.md` and `TRANSACTION_BOUND_IDENTITY_VERIFIER_GATE_A_DECISIONS.md` explicitly define the intended contract: the database challenge carries the current top-level transaction ID, and the broker copies that challenge value into the signed `transaction_id` claim. Accordingly, the intended v1 meaning for this integration is the PostgreSQL top-level `xid8` captured when the challenge is issued. This is a repository-level design contract, not evidence of a working issuer: the broker is not implemented. Before production use, issuer implementation and end-to-end tests must prove it copies the database-issued challenge value unchanged and cannot accept a caller-selected transaction ID. The verifier must independently compare the claim with `pg_current_xact_id()` on the same pinned backend and transaction.
 
 ### Required numeric boundary/conformance tests
 
@@ -166,8 +166,7 @@ These are representation/conformance tests, not proof that the full controlled i
 
 Before executable implementation:
 
-- confirm from the protocol specification and issuer implementation that the v1 `transaction_id` claim denotes the PostgreSQL top-level transaction identifier, not an issuer-local or unrelated transaction value;
-- confirm the backend/transaction claims' required/optional semantics for every supported assertion profile;
+- implement and test the broker so `transaction_id` is copied only from the database-issued challenge's top-level `xid8`, with no caller override; retain this as a production acceptance gate because no issuer implementation currently proves the contract;
 - finalize binding relation schema, uniqueness constraints, indexes, and retention;
 - finalize transaction coordinator API and supported pool/proxy modes;
 - reconcile binding, challenge, authority, audit, and outbox lock graph;
