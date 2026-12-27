@@ -5,8 +5,8 @@
 
 use std::env;
 
-use sqlx::{Connection, PgConnection};
 use snarg_pq_runtime::tenant_assertion::decode_issued_challenge_row;
+use sqlx::{Connection, PgConnection};
 
 async fn fetch_live_context(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -31,7 +31,9 @@ async fn fetch_live_context(
 #[tokio::test]
 async fn sqlx_decoder_reads_live_postgres_context_on_one_transaction_and_retry_is_fresh() {
     let Ok(url) = env::var("SNARG_PQ_TEST_DATABASE_URL") else {
-        eprintln!("skipping PostgreSQL integration test: SNARG_PQ_TEST_DATABASE_URL is not configured");
+        eprintln!(
+            "skipping PostgreSQL integration test: SNARG_PQ_TEST_DATABASE_URL is not configured"
+        );
         return;
     };
     let mut connection = PgConnection::connect(&url)
