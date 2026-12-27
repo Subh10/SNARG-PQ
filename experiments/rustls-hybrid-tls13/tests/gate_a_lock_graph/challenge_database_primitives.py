@@ -184,11 +184,16 @@ def main() -> int:
         digest5 = hashlib.sha256(raw5).digest()
         expired_id, _, _, _, _ = issue(conn, digest5)
         with conn.cursor() as cur:
+            # Disposable-fixture-only time control. The lifecycle guard keeps
+            # expiry immutable during normal operation; disable it only around
+            # this synthetic expiry setup, then restore it before consumption.
+            cur.execute("ALTER TABLE snarg_control.tenant_assertion_challenges DISABLE TRIGGER USER")
             cur.execute("""
                 UPDATE snarg_control.tenant_assertion_challenges
                    SET expires_at = clock_timestamp() + interval '100 milliseconds'
                  WHERE challenge_id = %s
             """, (expired_id,))
+            cur.execute("ALTER TABLE snarg_control.tenant_assertion_challenges ENABLE TRIGGER USER")
         time.sleep(0.2)
         expect_sqlstate(lambda: consume(conn, digest5), "22023")
         conn.rollback()
