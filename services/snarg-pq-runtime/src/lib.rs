@@ -82,6 +82,9 @@ async fn readiness(State(state): State<AppState>) -> (StatusCode, Json<serde_jso
 
 pub mod postgres;
 
+/// Exact SQLx decoding for DB-issued Tenant Assertion v1 challenge context.
+pub mod tenant_assertion;
+
 #[cfg(test)]
 mod tests {
     use super::*;
