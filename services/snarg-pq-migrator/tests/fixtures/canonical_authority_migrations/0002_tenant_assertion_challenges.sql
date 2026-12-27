@@ -19,7 +19,7 @@ CREATE TABLE snarg_control.tenant_assertion_challenges (
     consumed_at timestamptz,
     consumed_backend_pid integer,
     consumed_transaction_id xid8,
-    CHECK (expires_at > issued_at),
+    CHECK (expires_at > issued_at AND expires_at <= issued_at + interval '60 seconds'),
     CHECK (
         (state = 'pending'
          AND consumed_at IS NULL
@@ -30,7 +30,9 @@ CREATE TABLE snarg_control.tenant_assertion_challenges (
          AND consumed_at IS NOT NULL
          AND consumed_backend_pid IS NOT NULL
          AND consumed_backend_pid > 0
-         AND consumed_transaction_id IS NOT NULL)
+         AND consumed_transaction_id IS NOT NULL
+         AND consumed_at >= issued_at
+         AND consumed_at < expires_at)
     )
 );
 
@@ -59,7 +61,11 @@ BEGIN
        OR NEW.expires_at IS DISTINCT FROM OLD.expires_at
        OR NEW.consumed_at IS NULL
        OR NEW.consumed_backend_pid IS NULL
-       OR NEW.consumed_transaction_id IS NULL THEN
+       OR NEW.consumed_transaction_id IS NULL
+       OR NEW.consumed_at < OLD.issued_at
+       OR NEW.consumed_at >= OLD.expires_at
+       OR NEW.consumed_backend_pid IS DISTINCT FROM pg_backend_pid()
+       OR NEW.consumed_transaction_id IS DISTINCT FROM pg_current_xact_id() THEN
         RAISE EXCEPTION 'challenge permits only one pending-to-consumed transition'
             USING ERRCODE = '55000';
     END IF;
