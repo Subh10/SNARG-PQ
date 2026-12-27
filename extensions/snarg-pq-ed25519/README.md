@@ -9,9 +9,10 @@ root workspace lint policy.
 
 ## Scope
 
-The extension exposes two SQL functions:
+The extension exposes these SQL functions:
 
-- `snarg_pq_verify_tenant_assertion_v1(payload bytea, public_key bytea, signature bytea) returns boolean`
+- `snarg_pq_verify_tenant_assertion_v1(payload bytea, public_key bytea, signature bytea) returns boolean` — low-level cryptographic primitive; never grant to application runtime roles.
+- `snarg_pq_tenant_assertion_v1_scope(payload bytea) returns text[]` — strict parser returning `[issuer, key_id, audience]` from the exact signed payload, or NULL for malformed input. These values are untrusted lookup selectors only; this helper does not authenticate them.
 - `snarg_pq_ed25519_provider_version() returns text`
 
 The verifier delegates all envelope parsing and Ed25519 verification to the
@@ -23,6 +24,9 @@ details are not surfaced as SQL errors.
 The metadata function returns the compiled extension version. It was introduced
 in 0.1.1 and is added to an existing 0.1.0 installation by the versioned
 `sql/snarg_pq_ed25519--0.1.0--0.1.1.sql` migration.
+
+
+The scope parser is deliberately separate from trust resolution. A future protected verifier must use its output only to query the immutable registry, obtain the registered key internally, verify the original payload bytes, and keep the registry lock through the surrounding transaction. This parser alone does not perform that operation and does not close the trusted-verification gate.
 
 The extension has no key-generation API, accepts no private key material, and
 does not issue challenges, establish identity, authorize operations, or create

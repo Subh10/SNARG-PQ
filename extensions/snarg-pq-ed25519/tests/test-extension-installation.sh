@@ -19,20 +19,13 @@ trap 'rm -rf "$old_root"' EXIT
 git cat-file -e "${baseline_commit}^{commit}"
 git archive "$baseline_commit" | tar -x -C "$old_root"
 old_manifest="$old_root/extensions/snarg-pq-ed25519/Cargo.toml"
-old_lock="$(dirname "$old_manifest")/Cargo.lock"
-cp extensions/snarg-pq-ed25519/Cargo.lock "$old_lock"
-python3 - "$old_lock" <<'PY'
-from pathlib import Path
-import sys
-
-lock = Path(sys.argv[1])
-text = lock.read_text()
-old = 'name = "snarg-pq-ed25519"\nversion = "0.1.1"'
-new = 'name = "snarg-pq-ed25519"\nversion = "0.1.0"'
-if text.count(old) != 1:
-    raise SystemExit("could not safely adapt the pinned extension lockfile to the 0.1.0 source")
-lock.write_text(text.replace(old, new))
-PY
+old_lock="$old_root/extensions/snarg-pq-ed25519/Cargo.lock"
+if [[ ! -s "$old_lock" ]]; then
+  echo "the 0.1.0 baseline commit is missing its own dependency lockfile" >&2
+  exit 1
+fi
+# Keep the historical source paired with the lockfile committed alongside it.
+# Reusing the 0.1.1 lockfile can mismatch path-dependency metadata.
 
 # Install the real 0.1.0 source and start the managed PostgreSQL instance.
 printf '\\q\n' | cargo pgrx run --manifest-path "$old_manifest" \
