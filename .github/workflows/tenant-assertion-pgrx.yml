@@ -109,6 +109,11 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Download PostgreSQL 16 verified dependency lockfile
+        uses: actions/download-artifact@v4
+        with:
+          name: tenant-assertion-cargo-lock-pg16
+          path: extensions/snarg-pq-ed25519
       - name: Install isolated Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
