@@ -136,12 +136,37 @@ Required adversarial tests:
 
 Tests must include two concurrent requests, cancellation, timeout, rollback, and pool reuse. Fixture-only evidence is not Gate A acceptance.
 
-## 9. Decisions still required
+## 9. Unsigned wire representation and PostgreSQL `xid8` mapping
+
+The canonical Tenant Assertion v1 decoder represents the backend claim as an unsigned 32-bit integer and the transaction claim as an unsigned 64-bit integer. The 64-bit transaction value is decoded from its exact eight-byte big-endian representation; implementations must preserve all 64 bits.
+
+For the database comparison:
+
+- Treat the decoded transaction claim as an unsigned 64-bit integer. Do not route it through a signed Rust/SQL `bigint`, JavaScript `Number`, floating-point value, or any intermediate that cannot represent the full range exactly.
+- PostgreSQL `xid8` is the unsigned 64-bit top-level transaction identifier. `pg_current_xact_id()` returns the top-level ID, including when called from a subtransaction.
+- A lossless comparison may use canonical unsigned decimal text: convert the decoded u64 to its canonical base-10 representation and compare it with `pg_current_xact_id()::text`. Alternatively, parse the canonical unsigned decimal representation as `xid8` and compare typed `xid8` values. The implementation must reject non-canonical text and parse errors.
+- If binary comparison is used, compare the exact eight-byte big-endian value against PostgreSQL's `xid8` binary representation; do not cast through signed `int8`.
+- Treat the decoded backend claim as u32. Compare it to the positive database PID using an exact unsigned/numeric representation; do not cast an arbitrary u32 to signed int32 before range validation.
+
+The v1 wire-format document alone defines only an unsigned u64 and does not state the field's semantics. However, the repository's `PRODUCTION_IDENTITY_BROKER_CONTRACT.md` and `TRANSACTION_BOUND_IDENTITY_VERIFIER_GATE_A_DECISIONS.md` explicitly define the intended contract: the database challenge carries the current top-level transaction ID, and the broker copies that challenge value into the signed `transaction_id` claim. Accordingly, the intended v1 meaning for this integration is the PostgreSQL top-level `xid8` captured when the challenge is issued. This is a repository-level design contract, not evidence of a working issuer: the broker is not implemented. Before production use, issuer implementation and end-to-end tests must prove it copies the database-issued challenge value unchanged and cannot accept a caller-selected transaction ID. The verifier must independently compare the claim with `pg_current_xact_id()` on the same pinned backend and transaction.
+
+### Required numeric boundary/conformance tests
+
+Run on PostgreSQL 16 and 17, and against the canonical Rust decoder:
+
+1. Round-trip transaction values `0`, `1`, `2^32 + 5`, `2^63 + 7`, and `2^64 - 1` through the u64 decoder/encoder and verify exact eight-byte big-endian equality.
+2. For values representable by the test PostgreSQL `xid8` input path, verify canonical unsigned decimal input/output equality and exact `xid8` binary encoding; explicitly test values above `2^63 - 1` to catch signed coercion.
+3. Verify that `pg_current_xact_id()::text` is compared without signed conversion or floating-point parsing.
+4. Verify backend PID comparisons reject values outside the actual positive PostgreSQL PID range without wrapping or truncation.
+5. Verify malformed lengths, non-canonical encodings, and overflow are rejected before any challenge/binding/authority mutation.
+
+These are representation/conformance tests, not proof that the full controlled interface is secure or that the protocol claim semantically denotes the current top-level transaction.
+
+## 10. Decisions still required
 
 Before executable implementation:
 
-- confirm the exact Tenant Assertion v1 backend/transaction claim encodings, signedness, range, and required/optional semantics from the canonical protocol decoder;
-- confirm whether the v1 `transaction_id` claim denotes the PostgreSQL top-level transaction identifier and how its wire representation maps losslessly to `xid8`;
+- implement and test the broker so `transaction_id` is copied only from the database-issued challenge's top-level `xid8`, with no caller override; retain this as a production acceptance gate because no issuer implementation currently proves the contract;
 - finalize binding relation schema, uniqueness constraints, indexes, and retention;
 - finalize transaction coordinator API and supported pool/proxy modes;
 - reconcile binding, challenge, authority, audit, and outbox lock graph;
