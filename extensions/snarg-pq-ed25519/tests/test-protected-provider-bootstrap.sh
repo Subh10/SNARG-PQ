@@ -191,4 +191,7 @@ END
 $install$;
 SQL
 
+# Exercise the trusted verifier composition against a disposable registered anchor.
+"${psql_admin[@]}" -d snarg_identity_bootstrap_gate -f extensions/snarg-pq-ed25519/tests/trusted-verifier-fixture.sql
+
 echo "Protected provider bootstrap boundary passed on $pg_version"
