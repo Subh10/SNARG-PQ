@@ -300,7 +300,7 @@ pub fn verify_detached(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sha2::Digest;
+    use sha2::{Digest, Sha256};
 
     const PAYLOAD_HEX: &str = "534e4152475449440101000c74656e616e742d616c7068610008757365722d31323301001668747470733a2f2f6973737565722e6578616d706c650013736e6172672d70712d706f737467726573716c000a746573742d6b65792d31001574656c656d657472792e6576656e74732e72656164000000006553f100000000006553f13c00001092000000003ade68b100112233445566778899aabbccddeeff00112233445566778899aabbccddeeff0000000000000007102132435465768798a9bacbdcedfe0f";
     const PUBLIC_KEY_HEX: &str = "ebc198b8b8bfae7723278c3b31629f29de72829797ccc8c2ccce6d9436a4cff2";
@@ -436,10 +436,30 @@ mod tests {
         let mut assertion = fixture();
         let material = ChallengeMaterial::generate().unwrap();
         for context in [
-            IssuedChallengeContext { issued_at: 10, expires_at: 10, backend_pid: 1, transaction_id: 1 },
-            IssuedChallengeContext { issued_at: 10, expires_at: 71, backend_pid: 1, transaction_id: 1 },
-            IssuedChallengeContext { issued_at: 10, expires_at: 11, backend_pid: 0, transaction_id: 1 },
-            IssuedChallengeContext { issued_at: 10, expires_at: 11, backend_pid: 1, transaction_id: 0 },
+            IssuedChallengeContext {
+                issued_at: 10,
+                expires_at: 10,
+                backend_pid: 1,
+                transaction_id: 1,
+            },
+            IssuedChallengeContext {
+                issued_at: 10,
+                expires_at: 71,
+                backend_pid: 1,
+                transaction_id: 1,
+            },
+            IssuedChallengeContext {
+                issued_at: 10,
+                expires_at: 11,
+                backend_pid: 0,
+                transaction_id: 1,
+            },
+            IssuedChallengeContext {
+                issued_at: 10,
+                expires_at: 11,
+                backend_pid: 1,
+                transaction_id: 0,
+            },
         ] {
             assert_eq!(
                 assertion.bind_issued_challenge(context, &material),
