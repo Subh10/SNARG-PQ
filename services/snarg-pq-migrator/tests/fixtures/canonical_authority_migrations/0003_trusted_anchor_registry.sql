@@ -186,6 +186,10 @@ DECLARE
     v_now timestamptz;
     v_count bigint;
 BEGIN
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'trusted-anchor resolution requires READ COMMITTED isolation'
+            USING ERRCODE = '25001';
+    END IF;
     IF p_issuer IS NULL OR p_key_id IS NULL OR p_audience IS NULL THEN
         RAISE EXCEPTION 'issuer, key ID, and audience are required'
             USING ERRCODE = '22023';
