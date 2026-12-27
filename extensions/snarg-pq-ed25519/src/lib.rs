@@ -69,7 +69,6 @@ mod tests {
     }
 
     #[pg_test]
-    #[pg_test]
     fn extracts_only_the_signed_trust_anchor_scope_tuple() {
         let (payload, _, _) = vector();
         let scope = super::snarg_pq_tenant_assertion_v1_scope(payload).unwrap();
