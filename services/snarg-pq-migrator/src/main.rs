@@ -71,7 +71,6 @@ fn parse_positive_env(name: &str, default: u64) -> Result<u64, Box<dyn std::erro
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::MIGRATOR;
