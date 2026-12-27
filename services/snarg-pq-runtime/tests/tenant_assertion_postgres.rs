@@ -5,7 +5,7 @@
 
 use std::env;
 
-use sqlx::{Connection, PgConnection, Row};
+use sqlx::{Connection, PgConnection};
 use snarg_pq_runtime::tenant_assertion::decode_issued_challenge_row;
 
 async fn fetch_live_context(
