@@ -160,8 +160,7 @@ GRANT EXECUTE ON FUNCTION snarg_provider.verify_and_consume_tenant_assertion_v1(
 -- tests use fresh digests issued and consumed inside explicit transactions.
 
 -- The fixed signed vector has deliberately stale execution claims.
--- The bound entry point must reject it before the underlying challenge is consumed;
--- the existing retry test below proves the same challenge remains pending.
+-- The bound entry point must reject it before any challenge lookup or consumption.
 SET ROLE snarg_identity_owner;
 DO $claim_mismatch$
 DECLARE
@@ -177,7 +176,7 @@ END
 $claim_mismatch$;
 RESET ROLE;
 
--- Invalid signatures must not consume the challenge.
+-- Invalid signatures must be rejected before challenge consumption.
 SET ROLE snarg_identity_owner;
 DO $invalid_signature$
 DECLARE
