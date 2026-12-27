@@ -28,6 +28,7 @@ CREATE TABLE snarg_control.tenant_assertion_challenges (
         OR
         (state = 'consumed'
          AND consumed_at IS NOT NULL
+         AND consumed_backend_pid IS NOT NULL
          AND consumed_backend_pid > 0
          AND consumed_transaction_id IS NOT NULL)
     )
