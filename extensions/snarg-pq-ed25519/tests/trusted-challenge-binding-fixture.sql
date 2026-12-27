@@ -76,7 +76,7 @@ BEGIN
   SELECT consumed.consumed_challenge_id,consumed.backend_pid,consumed.transaction_id
     INTO STRICT v_challenge_id,v_backend_pid,v_transaction_id
     FROM snarg_control.consume_tenant_assertion_challenge(
-      snarg_control.tenant_assertion_v1_nonce_sha256(p_payload),v_scope[1],v_scope[3]);
+      snarg_control.tenant_assertion_v1_nonce_sha256(p_payload),v_scope[1],v_scope[3]) AS consumed;
 
   IF v_backend_pid<>pg_backend_pid()
      OR v_transaction_id<>pg_current_xact_id()::text THEN
