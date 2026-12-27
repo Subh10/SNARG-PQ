@@ -8,7 +8,8 @@ const LEDGER_OWNER_ROLE: &str = "snarg_migration_ledger_owner";
 const LEDGER_SCHEMA: &str = "snarg_authority_migration_ledger";
 const TEST_PASSWORD: &str = "snarg_authority_test_only";
 
-static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./tests/fixtures/canonical_authority_migrations");
+static MIGRATOR: sqlx::migrate::Migrator =
+    sqlx::migrate!("./tests/fixtures/canonical_authority_migrations");
 
 async fn admin_connection() -> Option<PgConnection> {
     let url = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL").ok()?;
