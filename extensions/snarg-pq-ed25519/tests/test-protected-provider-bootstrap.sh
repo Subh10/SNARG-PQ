@@ -191,7 +191,15 @@ END
 $install$;
 SQL
 
-# Exercise the trusted verifier composition against a disposable registered anchor.
+# Build the registry and prove the trusted verifier before adding challenge state.
 "${psql_admin[@]}" -d snarg_identity_bootstrap_gate -f extensions/snarg-pq-ed25519/tests/trusted-verifier-fixture.sql
 
-echo "Protected provider bootstrap boundary passed on $pg_version"
+# Apply the existing challenge primitives atomically so SET LOCAL ROLE remains effective.
+"${psql_admin[@]}" -1 -d snarg_identity_bootstrap_gate \
+  -f services/snarg-pq-migrator/tests/fixtures/canonical_authority_migrations/0002_tenant_assertion_challenges.sql
+
+# Compose verification, challenge consumption, rollback/retry, replay denial, and runtime denial.
+"${psql_admin[@]}" -d snarg_identity_bootstrap_gate \
+  -f extensions/snarg-pq-ed25519/tests/trusted-challenge-binding-fixture.sql
+
+echo "Protected provider bootstrap and challenge-binding boundary passed on $pg_version"
