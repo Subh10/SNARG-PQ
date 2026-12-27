@@ -73,7 +73,7 @@ BEGIN
   SELECT verified.trust_anchor_id,verified.record_version INTO STRICT v_anchor_id,v_record_version
     FROM snarg_provider.verify_trusted_tenant_assertion_v1(p_payload,p_signature) AS verified;
 
-  SELECT consumed_challenge_id,backend_pid,transaction_id
+  SELECT consumed.consumed_challenge_id,consumed.backend_pid,consumed.transaction_id
     INTO STRICT v_challenge_id,v_backend_pid,v_transaction_id
     FROM snarg_control.consume_tenant_assertion_challenge(
       snarg_control.tenant_assertion_v1_nonce_sha256(p_payload),v_scope[1],v_scope[3]);
