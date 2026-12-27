@@ -132,7 +132,7 @@ def main() -> int:
         results.append({"test": "issue and consume share DB-derived backend PID/xid8",
                         "result": "PASS", "challenge_id": challenge_id})
 
-        expect_sqlstate(lambda: consume(conn, digest), "P0002")
+        expect_sqlstate(lambda: consume(conn, digest), "55000")
         conn.rollback()
         results.append({"test": "committed challenge replay rejected", "result": "PASS"})
 
