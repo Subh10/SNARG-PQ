@@ -13,6 +13,8 @@ CREATE TABLE snarg_control.tenant_assertion_challenges (
     expected_audience text COLLATE "C" NOT NULL
         CHECK (octet_length(expected_audience) BETWEEN 1 AND 128),
     issued_at timestamptz NOT NULL,
+    issued_backend_pid integer NOT NULL CHECK (issued_backend_pid > 0),
+    issued_transaction_id xid8 NOT NULL,
     expires_at timestamptz NOT NULL,
     state text NOT NULL DEFAULT 'pending'
         CHECK (state IN ('pending', 'consumed')),
@@ -58,6 +60,8 @@ BEGIN
        OR NEW.expected_issuer IS DISTINCT FROM OLD.expected_issuer
        OR NEW.expected_audience IS DISTINCT FROM OLD.expected_audience
        OR NEW.issued_at IS DISTINCT FROM OLD.issued_at
+       OR NEW.issued_backend_pid IS DISTINCT FROM OLD.issued_backend_pid
+       OR NEW.issued_transaction_id IS DISTINCT FROM OLD.issued_transaction_id
        OR NEW.expires_at IS DISTINCT FROM OLD.expires_at
        OR NEW.consumed_at IS NULL
        OR NEW.consumed_backend_pid IS NULL
@@ -103,7 +107,9 @@ CREATE FUNCTION snarg_control.issue_tenant_assertion_challenge(
 RETURNS TABLE (
     issued_challenge_id bigint,
     issued_at timestamptz,
-    expires_at timestamptz
+    expires_at timestamptz,
+    backend_pid integer,
+    transaction_id text
 )
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -111,6 +117,8 @@ SET search_path = pg_catalog, snarg_control
 AS $fn$
 DECLARE
     v_now timestamptz := clock_timestamp();
+    v_backend_pid integer := pg_backend_pid();
+    v_transaction_id xid8 := pg_current_xact_id();
 BEGIN
     IF p_nonce_sha256 IS NULL OR octet_length(p_nonce_sha256) <> 32 THEN
         RAISE EXCEPTION 'challenge digest must contain exactly 32 bytes'
@@ -124,11 +132,13 @@ BEGIN
 
     RETURN QUERY
     INSERT INTO snarg_control.tenant_assertion_challenges AS c
-        (nonce_sha256, expected_issuer, expected_audience, issued_at, expires_at)
+        (nonce_sha256, expected_issuer, expected_audience, issued_at,
+         issued_backend_pid, issued_transaction_id, expires_at)
     VALUES
         (p_nonce_sha256, p_expected_issuer, p_expected_audience,
-         v_now, v_now + interval '60 seconds')
-    RETURNING c.challenge_id, c.issued_at, c.expires_at;
+         v_now, v_backend_pid, v_transaction_id, v_now + interval '60 seconds')
+    RETURNING c.challenge_id, c.issued_at, c.expires_at,
+              c.issued_backend_pid, c.issued_transaction_id::text;
 END
 $fn$;
 
@@ -188,6 +198,12 @@ BEGIN
 
     v_backend_pid := pg_backend_pid();
     v_transaction_id := pg_current_xact_id();
+
+    IF v_challenge.issued_backend_pid IS DISTINCT FROM v_backend_pid
+       OR v_challenge.issued_transaction_id IS DISTINCT FROM v_transaction_id THEN
+        RAISE EXCEPTION 'challenge must be verified in its issuing backend and top-level transaction'
+            USING ERRCODE = '28000';
+    END IF;
 
     UPDATE snarg_control.tenant_assertion_challenges AS c
        SET state = 'consumed',
