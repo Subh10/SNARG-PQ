@@ -11,8 +11,8 @@
 //! The caller must obtain the row from the protected production API while
 //! retaining the same pinned connection and top-level transaction.
 
-use sqlx::{Row, postgres::PgRow};
 use snarg_pq_core::tenant_assertion_v1::IssuedChallengeContext;
+use sqlx::{Row, postgres::PgRow};
 
 #[derive(Debug)]
 struct InvalidIssuedChallengeRow(&'static str);
