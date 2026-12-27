@@ -43,9 +43,12 @@ pub fn decode_issued_challenge_context(
     backend_pid: i32,
     transaction_id: &str,
 ) -> Result<IssuedChallengeContext, &'static str> {
-    let issued = parse_canonical_u64(issued_at_micros, "invalid issued_at_micros")?;
-    let expires = parse_canonical_u64(expires_at_micros, "invalid expires_at_micros")?;
-    let xid8 = parse_canonical_u64(transaction_id, "invalid xid8 transaction_id")?;
+    let issued = parse_canonical_u64(issued_at_micros, "invalid issued_at_micros")
+        .map_err(|error| error.0)?;
+    let expires = parse_canonical_u64(expires_at_micros, "invalid expires_at_micros")
+        .map_err(|error| error.0)?;
+    let xid8 = parse_canonical_u64(transaction_id, "invalid xid8 transaction_id")
+        .map_err(|error| error.0)?;
     let pid = u32::try_from(backend_pid)
         .ok()
         .filter(|value| *value != 0)
