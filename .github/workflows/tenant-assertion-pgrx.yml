@@ -64,16 +64,8 @@ jobs:
       - name: Generate and inspect reproducible dependency lock
         working-directory: extensions/snarg-pq-ed25519
         run: |
-          if [ -f Cargo.lock ]; then
-            echo "Checking committed dependency lockfile"
-            if ! cargo metadata --format-version 1 --no-deps >/dev/null; then
-              echo "Committed lockfile is stale for this workspace graph; regenerate and retain the resolved graph"
-              cargo generate-lockfile
-            fi
-          else
-            echo "No committed lockfile yet; generate an interim lock for first resolution"
-            cargo generate-lockfile
-          fi
+          echo "Resolve the isolated extension dependency graph and write its lockfile"
+          cargo generate-lockfile
           cargo metadata --locked --format-version 1 --no-deps >/dev/null
           cargo tree --locked -i aws-lc-rs
           cargo tree --locked -i pgrx
