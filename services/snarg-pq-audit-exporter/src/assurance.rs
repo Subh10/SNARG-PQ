@@ -229,7 +229,7 @@ impl Exporter {
         let mut bytes = Vec::new();
         for event in events {
             serde_json::to_writer(&mut bytes, &event)?;
-            bytes.push(b'\\n');
+            bytes.push(b'\n');
         }
         let parent = output.parent().unwrap_or_else(|| Path::new("."));
         let file_name = output.file_name().ok_or("restore output must name a file")?;
