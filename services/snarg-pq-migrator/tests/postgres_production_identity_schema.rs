@@ -1333,7 +1333,8 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         "role re-grant should create a new episode: {regrant_reason}"
     );
     assert_eq!(regrant_reason, "policy_allow");
-    let second_assignment_id = second_assignment_id.expect("allowed re-grant returns assignment ID");
+    let second_assignment_id =
+        second_assignment_id.expect("allowed re-grant returns assignment ID");
     assert_ne!(second_assignment_id, first_assignment_id);
     let episode_counts: (i64, i64) = sqlx::query_as(
         "SELECT count(*), count(*) FILTER (WHERE revoked_at IS NULL)
