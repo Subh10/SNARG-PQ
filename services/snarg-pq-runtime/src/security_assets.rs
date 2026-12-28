@@ -7,10 +7,7 @@ use axum::{
     response::IntoResponse,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use jsonwebtoken::{
-    Algorithm, DecodingKey, Validation, decode, decode_header,
-    jwk::JwkSet,
-};
+use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json as SqlJson};
@@ -62,7 +59,10 @@ impl SecurityApiConfig {
             || config.assertion_audience.len() > 128
             || config.assertion_key_id.is_empty()
             || config.assertion_key_id.len() > 64
-            || !config.assertion_key_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+            || !config
+                .assertion_key_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
             || config.assertion_broker_token.is_empty()
         {
             return Err("OIDC issuer, JWKS, and OpenBao must use HTTPS; Tenant Assertion fields must fit v1 bounds".into());
@@ -113,21 +113,34 @@ impl IdentityVerifier {
     }
 
     async fn verify_bearer(&self, headers: &HeaderMap) -> Result<(CallerIdentity, String), ()> {
-        let authorization = headers.get(axum::http::header::AUTHORIZATION)
+        let authorization = headers
+            .get(axum::http::header::AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
             .ok_or(())?;
         let token = authorization.strip_prefix("Bearer ").ok_or(())?;
-        if token.is_empty() || token.len() > 16_384 { return Err(()); }
+        if token.is_empty() || token.len() > 16_384 {
+            return Err(());
+        }
 
         let header = decode_header(token).map_err(|_| ())?;
         let kid = header.kid.as_deref().ok_or(())?;
-        if header.alg == Algorithm::HS256 || header.alg == Algorithm::HS384 || header.alg == Algorithm::HS512 {
+        if header.alg == Algorithm::HS256
+            || header.alg == Algorithm::HS384
+            || header.alg == Algorithm::HS512
+        {
             return Err(());
         }
-        let jwks: JwkSet = self.http.get(&self.config.oidc_jwks_url)
-            .send().await.map_err(|_| ())?
-            .error_for_status().map_err(|_| ())?
-            .json().await.map_err(|_| ())?;
+        let jwks: JwkSet = self
+            .http
+            .get(&self.config.oidc_jwks_url)
+            .send()
+            .await
+            .map_err(|_| ())?
+            .error_for_status()
+            .map_err(|_| ())?
+            .json()
+            .await
+            .map_err(|_| ())?;
         let jwk = jwks.find(kid).ok_or(())?;
         let key = DecodingKey::from_jwk(jwk).map_err(|_| ())?;
         let mut validation = Validation::new(header.alg);
@@ -143,7 +156,10 @@ impl IdentityVerifier {
             || claims.sub.as_bytes().contains(&0)
             || claims.tenant_id.is_empty()
             || claims.tenant_id.len() > 128
-            || !claims.tenant_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+            || !claims
+                .tenant_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
             || claims.exp == 0
         {
             return Err(());
@@ -155,14 +171,19 @@ impl IdentityVerifier {
             _ => return Err(()),
         };
         let membership_version = parse_canonical_u64(&claims.membership_version).ok_or(())?;
-        if membership_version == 0 { return Err(()); }
-        Ok((CallerIdentity {
-            tenant_id: claims.tenant_id,
-            subject_id: claims.sub,
-            actor_type,
-            issuer: claims.iss,
-            membership_version,
-        }, token.to_owned()))
+        if membership_version == 0 {
+            return Err(());
+        }
+        Ok((
+            CallerIdentity {
+                tenant_id: claims.tenant_id,
+                subject_id: claims.sub,
+                actor_type,
+                issuer: claims.iss,
+                membership_version,
+            },
+            token.to_owned(),
+        ))
     }
 }
 
@@ -186,17 +207,25 @@ async fn request_tenant_assertion_signature(
         "{}/v1/sign-tenant-assertion",
         config.assertion_broker_url.trim_end_matches('/')
     );
-    let response = http.post(url)
+    let response = http
+        .post(url)
         .bearer_auth(&config.assertion_broker_token)
         .json(&json!({
             "user_token": user_token,
             "payload_base64": STANDARD.encode(payload)
         }))
-        .send().await.map_err(|_| ())?
-        .error_for_status().map_err(|_| ())?
-        .json::<BrokerSignResponse>().await.map_err(|_| ())?;
+        .send()
+        .await
+        .map_err(|_| ())?
+        .error_for_status()
+        .map_err(|_| ())?
+        .json::<BrokerSignResponse>()
+        .await
+        .map_err(|_| ())?;
     let signature = STANDARD.decode(response.signature_base64).map_err(|_| ())?;
-    if signature.len() != 64 { return Err(()); }
+    if signature.len() != 64 {
+        return Err(());
+    }
     Ok(signature)
 }
 
@@ -207,7 +236,10 @@ async fn verify_request_identity(
     headers: &HeaderMap,
     operation_scope: &str,
 ) -> Result<(sqlx::Transaction<'static, sqlx::Postgres>, CallerIdentity), StatusCode> {
-    let (caller, user_token) = verifier.verify_bearer(headers).await.map_err(|_| StatusCode::UNAUTHORIZED)?;
+    let (caller, user_token) = verifier
+        .verify_bearer(headers)
+        .await
+        .map_err(|_| StatusCode::UNAUTHORIZED)?;
     let expected = ExpectedTenantAssertion {
         tenant_id: &caller.tenant_id,
         subject_id: &caller.subject_id,
@@ -216,12 +248,15 @@ async fn verify_request_identity(
         audience: &config.assertion_audience,
         operation_scope,
     };
-    let mut tx = pool.begin().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     // Lock the registered trust anchor before challenge issuance, preserving
     // the protocol's trust-anchor -> challenge -> authority lock order.
     let _: Vec<u8> = sqlx::query_scalar(
         "SELECT public_key
-           FROM snarg_identity.resolve_trusted_tenant_assertion_anchor($1, $2, $3)"
+           FROM snarg_identity.resolve_trusted_tenant_assertion_anchor($1, $2, $3)",
     )
     .bind(&caller.issuer)
     .bind(&config.assertion_key_id)
@@ -230,7 +265,8 @@ async fn verify_request_identity(
     .await
     .map_err(|_| StatusCode::UNAUTHORIZED)?;
     let challenge = issue_tenant_assertion_challenge(&mut tx, &expected)
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let mut assertion = TenantAssertionV1 {
         tenant_id: caller.tenant_id.clone(),
         subject_id: caller.subject_id.clone(),
@@ -247,12 +283,17 @@ async fn verify_request_identity(
         membership_version: caller.membership_version,
         decision_id: *Uuid::new_v4().as_bytes(),
     };
-    challenge.bind_assertion(&mut assertion).map_err(|_| StatusCode::UNAUTHORIZED)?;
+    challenge
+        .bind_assertion(&mut assertion)
+        .map_err(|_| StatusCode::UNAUTHORIZED)?;
     let payload = assertion.encode().map_err(|_| StatusCode::UNAUTHORIZED)?;
-    let signature = request_tenant_assertion_signature(config, &verifier.http, &user_token, &payload)
-        .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let signature =
+        request_tenant_assertion_signature(config, &verifier.http, &user_token, &payload)
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     verify_and_consume_tenant_assertion_v1(&mut tx, &payload, &signature, &expected)
-        .await.map_err(|_| StatusCode::UNAUTHORIZED)?;
+        .await
+        .map_err(|_| StatusCode::UNAUTHORIZED)?;
     Ok((tx, caller))
 }
 
@@ -277,19 +318,37 @@ pub async fn create_security_asset(
     headers: HeaderMap,
     Json(request): Json<CreateSecurityAssetRequest>,
 ) -> impl IntoResponse {
-    let (Some(pool), Some(verifier), Some(config)) =
-        (state.pool.as_ref(), state.identity_verifier.as_ref(), state.security_config.as_ref())
-    else {
-        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error":"security_api_unavailable"})));
+    let (Some(pool), Some(verifier), Some(config)) = (
+        state.pool.as_ref(),
+        state.identity_verifier.as_ref(),
+        state.security_config.as_ref(),
+    ) else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error":"security_api_unavailable"})),
+        );
     };
     let correlation_id = match Uuid::parse_str(&request.correlation_id) {
         Ok(value) => value,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({"error":"invalid_correlation_id"}))),
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error":"invalid_correlation_id"})),
+            );
+        }
     };
-    let (mut tx, _caller) = match verify_request_identity(pool, verifier, config, &headers, "security.assets.create").await {
-        Ok(value) => value,
-        Err(status) => return (status, Json(json!({"error":"identity_verification_failed"}))),
-    };
+    let (mut tx, _caller) =
+        match verify_request_identity(pool, verifier, config, &headers, "security.assets.create")
+            .await
+        {
+            Ok(value) => value,
+            Err(status) => {
+                return (
+                    status,
+                    Json(json!({"error":"identity_verification_failed"})),
+                );
+            }
+        };
     let result: Result<(bool, String, Option<String>, String), sqlx::Error> = sqlx::query_as(
         "SELECT allowed, reason_code, asset_id::text AS asset_id, decision_uuid::text AS decision_uuid
            FROM snarg_app.create_security_asset_v1($1, $2, $3, $4, $5, $6)"
@@ -305,16 +364,30 @@ pub async fn create_security_asset(
     match result {
         Ok((allowed, reason, asset_id, decision_id)) => {
             if tx.commit().await.is_err() {
-                return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":"transaction_commit_failed"})));
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error":"transaction_commit_failed"})),
+                );
             }
             if !allowed {
-                return (StatusCode::FORBIDDEN, Json(json!({"error":"permission_denied","reason_code":reason,"decision_id":Some(decision_id)})));
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(
+                        json!({"error":"permission_denied","reason_code":reason,"decision_id":Some(decision_id)}),
+                    ),
+                );
             }
-            (StatusCode::CREATED, Json(json!({"asset_id":asset_id,"decision_id":decision_id})))
+            (
+                StatusCode::CREATED,
+                Json(json!({"asset_id":asset_id,"decision_id":decision_id})),
+            )
         }
         Err(_) => {
             let _ = tx.rollback().await;
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":"protected_asset_write_failed"})))
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error":"protected_asset_write_failed"})),
+            )
         }
     }
 }
@@ -325,28 +398,65 @@ pub async fn get_security_asset(
     Path(asset_id): Path<String>,
     Query(query): Query<ReadSecurityAssetQuery>,
 ) -> impl IntoResponse {
-    let (Some(pool), Some(verifier), Some(config)) =
-        (state.pool.as_ref(), state.identity_verifier.as_ref(), state.security_config.as_ref())
-    else {
-        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error":"security_api_unavailable"})));
+    let (Some(pool), Some(verifier), Some(config)) = (
+        state.pool.as_ref(),
+        state.identity_verifier.as_ref(),
+        state.security_config.as_ref(),
+    ) else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error":"security_api_unavailable"})),
+        );
     };
     let asset_id = match Uuid::parse_str(&asset_id) {
         Ok(value) => value,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({"error":"invalid_asset_id"}))),
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error":"invalid_asset_id"})),
+            );
+        }
     };
     let correlation_id = match Uuid::parse_str(&query.correlation_id) {
         Ok(value) => value,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({"error":"invalid_correlation_id"}))),
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error":"invalid_correlation_id"})),
+            );
+        }
     };
-    let (mut tx, _caller) = match verify_request_identity(pool, verifier, config, &headers, "security.assets.read").await {
-        Ok(value) => value,
-        Err(status) => return (status, Json(json!({"error":"identity_verification_failed"}))),
-    };
-    let result: Result<(bool, String, bool, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, String), sqlx::Error> = sqlx::query_as(
+    let (mut tx, _caller) =
+        match verify_request_identity(pool, verifier, config, &headers, "security.assets.read")
+            .await
+        {
+            Ok(value) => value,
+            Err(status) => {
+                return (
+                    status,
+                    Json(json!({"error":"identity_verification_failed"})),
+                );
+            }
+        };
+    let result: Result<
+        (
+            bool,
+            String,
+            bool,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            String,
+        ),
+        sqlx::Error,
+    > = sqlx::query_as(
         "SELECT allowed, reason_code, found, asset_id::text AS asset_id,
                 asset_type, asset_name, external_identifier, metadata::text AS metadata,
                 created_at::text AS created_at, decision_uuid::text AS decision_uuid
-           FROM snarg_app.get_security_asset_v1($1, $2, $3)"
+           FROM snarg_app.get_security_asset_v1($1, $2, $3)",
     )
     .bind(asset_id)
     .bind(correlation_id)
@@ -354,29 +464,57 @@ pub async fn get_security_asset(
     .fetch_one(&mut *tx)
     .await;
     match result {
-        Ok((allowed, reason, found, asset_id, asset_type, asset_name, external_identifier, metadata, created_at, decision_id)) => {
+        Ok((
+            allowed,
+            reason,
+            found,
+            asset_id,
+            asset_type,
+            asset_name,
+            external_identifier,
+            metadata,
+            created_at,
+            decision_id,
+        )) => {
             if tx.commit().await.is_err() {
-                return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":"transaction_commit_failed"})));
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error":"transaction_commit_failed"})),
+                );
             }
             if !allowed {
-                return (StatusCode::FORBIDDEN, Json(json!({"error":"permission_denied","reason_code":reason,"decision_id":Some(decision_id)})));
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(
+                        json!({"error":"permission_denied","reason_code":reason,"decision_id":Some(decision_id)}),
+                    ),
+                );
             }
             if !found {
-                return (StatusCode::NOT_FOUND, Json(json!({"error":"asset_not_found","decision_id":decision_id})));
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({"error":"asset_not_found","decision_id":decision_id})),
+                );
             }
-            (StatusCode::OK, Json(json!({
-                "asset_id": asset_id,
-                "asset_type": asset_type,
-                "asset_name": asset_name,
-                "external_identifier": external_identifier,
-                "metadata": metadata.and_then(|value| serde_json::from_str::<Value>(&value).ok()),
-                "created_at": created_at,
-                "decision_id": decision_id
-            })))
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "asset_id": asset_id,
+                    "asset_type": asset_type,
+                    "asset_name": asset_name,
+                    "external_identifier": external_identifier,
+                    "metadata": metadata.and_then(|value| serde_json::from_str::<Value>(&value).ok()),
+                    "created_at": created_at,
+                    "decision_id": decision_id
+                })),
+            )
         }
         Err(_) => {
             let _ = tx.rollback().await;
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":"protected_asset_read_failed"})))
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error":"protected_asset_read_failed"})),
+            )
         }
     }
 }

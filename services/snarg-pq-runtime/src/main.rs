@@ -1,4 +1,6 @@
-use snarg_pq_runtime::{RuntimeConfig, app_with_security, postgres, security_assets::SecurityApiConfig};
+use snarg_pq_runtime::{
+    RuntimeConfig, app_with_security, postgres, security_assets::SecurityApiConfig,
+};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 

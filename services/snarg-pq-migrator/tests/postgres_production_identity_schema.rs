@@ -1201,23 +1201,30 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut *asset_create_tx)
         .await
         .expect("assume application API owner");
-    let (asset_allowed, asset_reason, asset_id, asset_decision): (bool, String, Option<String>, String) =
-        sqlx::query_as(
-            "SELECT allowed, reason_code, asset_id::text, decision_uuid::text
+    let (asset_allowed, asset_reason, asset_id, asset_decision): (
+        bool,
+        String,
+        Option<String>,
+        String,
+    ) = sqlx::query_as(
+        "SELECT allowed, reason_code, asset_id::text, decision_uuid::text
                FROM snarg_app.create_security_asset_v1(
                    'cloud.account', 'Acceptance account', 'cloud://account/acceptance-1',
                    '{\"provider\":\"test\",\"environment\":\"acceptance\"}'::jsonb,
                    'abababab-abab-4bab-8bab-abababababab'::uuid,
                    'protected-asset-create-1'
                )",
-        )
-        .fetch_one(&mut *asset_create_tx)
-        .await
-        .expect("create actual protected security asset");
+    )
+    .fetch_one(&mut *asset_create_tx)
+    .await
+    .expect("create actual protected security asset");
     assert!(asset_allowed);
     assert_eq!(asset_reason, "policy_allow");
     let asset_id = asset_id.expect("allowed create returns asset ID");
-    asset_create_tx.commit().await.expect("commit protected asset and evidence");
+    asset_create_tx
+        .commit()
+        .await
+        .expect("commit protected asset and evidence");
     sqlx::query("RESET ROLE")
         .execute(&mut connection)
         .await
@@ -1243,7 +1250,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
 
     // The real protected read API re-authorizes and scopes the row to the
     // verified tenant binding; the caller never supplies tenant_id.
-    let mut asset_read_tx = connection.begin().await.expect("begin protected asset read");
+    let mut asset_read_tx = connection
+        .begin()
+        .await
+        .expect("begin protected asset read");
     bind_authority_test_identity(
         &mut asset_read_tx,
         "security.assets.read",
@@ -1270,7 +1280,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     assert!(read_allowed && found);
     assert_eq!(read_reason, "policy_allow");
     assert_eq!(read_name.as_deref(), Some("Acceptance account"));
-    asset_read_tx.commit().await.expect("commit protected read audit");
+    asset_read_tx
+        .commit()
+        .await
+        .expect("commit protected read audit");
     sqlx::query("RESET ROLE")
         .execute(&mut connection)
         .await

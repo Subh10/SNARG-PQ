@@ -8,10 +8,7 @@ use axum::{
     routing::{get, post},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use jsonwebtoken::{
-    Algorithm, DecodingKey, Validation, decode, decode_header,
-    jwk::JwkSet,
-};
+use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use subtle::ConstantTimeEq;
@@ -45,7 +42,8 @@ impl BrokerConfig {
         let config = Self {
             bind_addr: std::env::var("SNARG_PQ_BROKER_BIND_ADDR")
                 .unwrap_or_else(|_| "127.0.0.1:8081".into())
-                .parse().map_err(|_| "SNARG_PQ_BROKER_BIND_ADDR must be a socket address")?,
+                .parse()
+                .map_err(|_| "SNARG_PQ_BROKER_BIND_ADDR must be a socket address")?,
             oidc_issuer: required("SNARG_PQ_OIDC_ISSUER")?,
             oidc_audience: required("SNARG_PQ_OIDC_AUDIENCE")?,
             oidc_jwks_url: required("SNARG_PQ_OIDC_JWKS_URL")?,
@@ -68,8 +66,14 @@ impl BrokerConfig {
             || config.assertion_audience.len() > 128
             || config.assertion_key_id.is_empty()
             || config.assertion_key_id.len() > 64
-            || !config.assertion_key_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
-            || !config.openbao_transit_key.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            || !config
+                .assertion_key_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+            || !config
+                .openbao_transit_key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
         {
             return Err("OIDC/OpenBao endpoints must use HTTPS and assertion configuration must fit v1 bounds".into());
         }
@@ -123,20 +127,29 @@ fn parse_canonical_u64(value: &str) -> Option<u64> {
     value.parse().ok()
 }
 
-async fn validate_user_token(
-    state: &BrokerState,
-    token: &str,
-) -> Result<OidcClaims, ()> {
-    if token.is_empty() || token.len() > 16_384 { return Err(()); }
-    let header = decode_header(token).map_err(|_| ())?;
-    let kid = header.kid.as_deref().ok_or(())?;
-    if matches!(header.alg, Algorithm::HS256 | Algorithm::HS384 | Algorithm::HS512) {
+async fn validate_user_token(state: &BrokerState, token: &str) -> Result<OidcClaims, ()> {
+    if token.is_empty() || token.len() > 16_384 {
         return Err(());
     }
-    let jwks: JwkSet = state.http.get(&state.config.oidc_jwks_url)
-        .send().await.map_err(|_| ())?
-        .error_for_status().map_err(|_| ())?
-        .json().await.map_err(|_| ())?;
+    let header = decode_header(token).map_err(|_| ())?;
+    let kid = header.kid.as_deref().ok_or(())?;
+    if matches!(
+        header.alg,
+        Algorithm::HS256 | Algorithm::HS384 | Algorithm::HS512
+    ) {
+        return Err(());
+    }
+    let jwks: JwkSet = state
+        .http
+        .get(&state.config.oidc_jwks_url)
+        .send()
+        .await
+        .map_err(|_| ())?
+        .error_for_status()
+        .map_err(|_| ())?
+        .json()
+        .await
+        .map_err(|_| ())?;
     let jwk = jwks.find(kid).ok_or(())?;
     let key = DecodingKey::from_jwk(jwk).map_err(|_| ())?;
     let mut validation = Validation::new(header.alg);
@@ -145,14 +158,18 @@ async fn validate_user_token(
     validation.set_required_spec_claims(&["exp", "iss", "sub"]);
     validation.validate_exp = true;
     let claims = decode::<OidcClaims>(token, &key, &validation)
-        .map_err(|_| ())?.claims;
+        .map_err(|_| ())?
+        .claims;
     if claims.iss != state.config.oidc_issuer
         || claims.sub.is_empty()
         || claims.sub.len() > 256
         || claims.sub.as_bytes().contains(&0)
         || claims.tenant_id.is_empty()
         || claims.tenant_id.len() > 128
-        || !claims.tenant_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+        || !claims
+            .tenant_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
         || claims.exp == 0
         || parse_canonical_u64(&claims.membership_version).is_none_or(|value| value == 0)
     {
@@ -164,10 +181,7 @@ async fn validate_user_token(
     Ok(claims)
 }
 
-async fn sign_with_openbao(
-    state: &BrokerState,
-    payload: &[u8],
-) -> Result<Vec<u8>, ()> {
+async fn sign_with_openbao(state: &BrokerState, payload: &[u8]) -> Result<Vec<u8>, ()> {
     let mut message = Vec::with_capacity(DOMAIN.len() + payload.len());
     message.extend_from_slice(DOMAIN);
     message.extend_from_slice(payload);
@@ -176,20 +190,36 @@ async fn sign_with_openbao(
         state.config.openbao_addr.trim_end_matches('/'),
         state.config.openbao_transit_key
     );
-    let response = state.http.post(url)
+    let response = state
+        .http
+        .post(url)
         .bearer_auth(&state.config.openbao_token)
         .json(&json!({"input": STANDARD.encode(message)}))
-        .send().await.map_err(|_| ())?
-        .error_for_status().map_err(|_| ())?
-        .json::<TransitSignResponse>().await.map_err(|_| ())?;
+        .send()
+        .await
+        .map_err(|_| ())?
+        .error_for_status()
+        .map_err(|_| ())?
+        .json::<TransitSignResponse>()
+        .await
+        .map_err(|_| ())?;
     let mut parts = response.data.signature.splitn(3, ':');
-    if parts.next() != Some("vault") { return Err(()); }
-    let version = parts.next().and_then(|value| value.strip_prefix('v'))
-        .and_then(|value| value.parse::<u32>().ok()).ok_or(())?;
-    if version != state.config.assertion_key_version { return Err(()); }
+    if parts.next() != Some("vault") {
+        return Err(());
+    }
+    let version = parts
+        .next()
+        .and_then(|value| value.strip_prefix('v'))
+        .and_then(|value| value.parse::<u32>().ok())
+        .ok_or(())?;
+    if version != state.config.assertion_key_version {
+        return Err(());
+    }
     let encoded = parts.next().ok_or(())?;
     let signature = STANDARD.decode(encoded).map_err(|_| ())?;
-    if signature.len() != 64 { return Err(()); }
+    if signature.len() != 64 {
+        return Err(());
+    }
     Ok(signature)
 }
 
@@ -199,32 +229,59 @@ async fn sign_tenant_assertion(
     Json(request): Json<SignRequest>,
 ) -> impl IntoResponse {
     let expected_auth = format!("Bearer {}", state.config.broker_service_token);
-    let provided_auth = headers.get(AUTHORIZATION)
+    let provided_auth = headers
+        .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
     if !bool::from(provided_auth.as_bytes().ct_eq(expected_auth.as_bytes())) {
-        return (StatusCode::UNAUTHORIZED, Json(json!({"error":"broker_authentication_failed"})));
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error":"broker_authentication_failed"})),
+        );
     }
     if request.user_token.len() > 16_384 || request.payload_base64.len() > 16_384 {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error":"request_too_large"})));
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error":"request_too_large"})),
+        );
     }
     let claims = match validate_user_token(&state, &request.user_token).await {
         Ok(value) => value,
-        Err(_) => return (StatusCode::UNAUTHORIZED, Json(json!({"error":"identity_token_invalid"}))),
+        Err(_) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"error":"identity_token_invalid"})),
+            );
+        }
     };
     let payload = match STANDARD.decode(&request.payload_base64) {
         Ok(value) => value,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({"error":"assertion_payload_invalid"}))),
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error":"assertion_payload_invalid"})),
+            );
+        }
     };
     let assertion = match TenantAssertionV1::decode(&payload) {
         Ok(value) => value,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({"error":"assertion_payload_invalid"}))),
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error":"assertion_payload_invalid"})),
+            );
+        }
     };
     let actor_type = match claims.actor_type.as_str() {
         "human" => 1,
         "service" => 2,
         "worker" => 3,
-        _ => return (StatusCode::FORBIDDEN, Json(json!({"error":"actor_type_not_allowed"}))),
+        _ => {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({"error":"actor_type_not_allowed"})),
+            );
+        }
     };
     let membership_version = parse_canonical_u64(&claims.membership_version).unwrap_or(0);
     let allowed_scope = matches!(
@@ -245,14 +302,22 @@ async fn sign_tenant_assertion(
         || assertion.nonce == [0; 32]
         || assertion.decision_id == [0; 16]
     {
-        return (StatusCode::FORBIDDEN, Json(json!({"error":"assertion_claims_not_bound_to_verified_identity"})));
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error":"assertion_claims_not_bound_to_verified_identity"})),
+        );
     }
     match sign_with_openbao(&state, &payload).await {
         Ok(signature) => (
             StatusCode::OK,
-            Json(json!(SignResponse { signature_base64: STANDARD.encode(signature) })),
+            Json(json!(SignResponse {
+                signature_base64: STANDARD.encode(signature)
+            })),
         ),
-        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error":"assertion_signing_unavailable"}))),
+        Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error":"assertion_signing_unavailable"})),
+        ),
     }
 }
 
@@ -265,7 +330,10 @@ pub async fn serve(config: BrokerConfig) -> Result<(), Box<dyn std::error::Error
         .https_only(true)
         .timeout(Duration::from_secs(10))
         .build()?;
-    let state = BrokerState { config: config.clone(), http };
+    let state = BrokerState {
+        config: config.clone(),
+        http,
+    };
     let app = Router::new()
         .route("/health/live", get(liveness))
         .route("/v1/sign-tenant-assertion", post(sign_tenant_assertion))
