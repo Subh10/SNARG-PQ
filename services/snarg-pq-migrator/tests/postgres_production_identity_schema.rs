@@ -1742,6 +1742,12 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .fetch_optional(&mut exporter)
     .await;
     assert!(direct_read.is_err(), "exporter must not read the outbox table directly");
+    let direct_audit_read = sqlx::query(
+        "SELECT event_id FROM snarg_control.authority_audit LIMIT 1"
+    )
+    .fetch_optional(&mut exporter)
+    .await;
+    assert!(direct_audit_read.is_err(), "exporter must not read source audit rows");
     let direct_payload_update = sqlx::query(
         "UPDATE snarg_control.authority_audit_outbox SET event_payload = '{}'::jsonb"
     )
@@ -1752,6 +1758,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut exporter)
         .await;
     assert!(assume_owner.is_err(), "exporter must not assume the schema owner role");
+    let assume_function_owner = sqlx::query("SET ROLE snarg_audit_exporter_fn_owner")
+        .execute(&mut exporter)
+        .await;
+    assert!(assume_function_owner.is_err(), "exporter must not assume the function owner role");
 
     let first_batch: Vec<(i64, String, i64, String, i64)> = sqlx::query_as(
         "SELECT event_id, event_uuid::text, stream_sequence, lease_token::text, lease_generation
@@ -1787,6 +1797,21 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     let first_ids: Vec<i64> = first_batch.iter().map(|row| row.0).collect();
     let first_generations: Vec<i64> = first_batch.iter().map(|row| row.4).collect();
     let first_token = first_batch[0].3.clone();
+    if first_ids.len() > 1 {
+        let mut reversed_ids = first_ids.clone();
+        let mut reversed_generations = first_generations.clone();
+        reversed_ids.reverse();
+        reversed_generations.reverse();
+        let out_of_order_ack = sqlx::query(
+            "SELECT * FROM snarg_control.acknowledge_authority_audit_outbox_v1($1, $2, $3::uuid)"
+        )
+        .bind(&reversed_ids)
+        .bind(&reversed_generations)
+        .bind(&first_token)
+        .fetch_one(&mut exporter)
+        .await;
+        assert!(out_of_order_ack.is_err(), "out-of-order batch acknowledgement must fail");
+    }
     let acknowledged: i32 = sqlx::query_scalar(
         "SELECT acknowledged_count
            FROM snarg_control.acknowledge_authority_audit_outbox_v1($1, $2, $3::uuid)"
@@ -1852,6 +1877,15 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .await
     .expect("inspect exporter direct table privileges");
     assert_eq!(exporter_table_privileges, (false, false));
+    let function_owner_privileges: (bool, bool, bool) = sqlx::query_as(
+        "SELECT has_column_privilege('snarg_audit_exporter_fn_owner', 'snarg_control.authority_audit_outbox', 'event_payload', 'UPDATE'),
+                has_column_privilege('snarg_audit_exporter_fn_owner', 'snarg_control.authority_audit_outbox', 'lease_token', 'UPDATE'),
+                has_table_privilege('snarg_audit_exporter_fn_owner', 'snarg_control.authority_audit', 'SELECT')"
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect dedicated function-owner column privileges");
+    assert_eq!(function_owner_privileges, (false, true, false));
 
     sqlx::query("DROP OWNED BY snarg_audit_exporter")
         .execute(&mut connection)
