@@ -20,12 +20,18 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .await
         .expect("remove prior test schema");
 
-    let mut transaction = connection.begin().await.expect("begin migration transaction");
+    let mut transaction = connection
+        .begin()
+        .await
+        .expect("begin migration transaction");
     sqlx::raw_sql(IDENTITY_MIGRATION)
         .execute(&mut *transaction)
         .await
         .expect("apply production identity migration under identity owner");
-    transaction.commit().await.expect("commit migration transaction");
+    transaction
+        .commit()
+        .await
+        .expect("commit migration transaction");
 
     let schema_owner: String = sqlx::query_scalar(
         "SELECT r.rolname FROM pg_namespace n
