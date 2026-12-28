@@ -13,8 +13,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     let Ok(database_url) = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL") else {
         return;
     };
-    let options = PgConnectOptions::from_str(&database_url)
-        .expect("valid PostgreSQL test URL");
+    let options = PgConnectOptions::from_str(&database_url).expect("valid PostgreSQL test URL");
     let mut connection = PgConnection::connect_with(&options)
         .await
         .expect("PostgreSQL test service must be available");
@@ -296,8 +295,14 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     )
     .execute(&mut *overlap_tx)
     .await;
-    assert!(overlap.is_err(), "overlapping active revision must be rejected");
-    overlap_tx.rollback().await.expect("rollback overlap attempt");
+    assert!(
+        overlap.is_err(),
+        "overlapping active revision must be rejected"
+    );
+    overlap_tx
+        .rollback()
+        .await
+        .expect("rollback overlap attempt");
 
     let immutable_update = sqlx::query(
         "UPDATE snarg_identity.trust_anchor_revisions
@@ -305,7 +310,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     )
     .execute(&mut connection)
     .await;
-    assert!(immutable_update.is_err(), "public key material must be immutable");
+    assert!(
+        immutable_update.is_err(),
+        "public key material must be immutable"
+    );
     sqlx::query("ROLLBACK")
         .execute(&mut connection)
         .await
