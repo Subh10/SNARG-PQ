@@ -56,7 +56,7 @@ BEGIN
        OR p_expected_tenant_id IS NULL
        OR octet_length(p_expected_tenant_id) NOT BETWEEN 1 AND 128
        OR p_expected_subject_id IS NULL
-       OR octet_length(p_expected_subject_id) NOT BETWEEN 1 AND 128
+       OR octet_length(p_expected_subject_id) NOT BETWEEN 1 AND 256
        OR p_expected_actor_type IS NULL OR p_expected_actor_type NOT BETWEEN 0 AND 255
        OR p_expected_issuer IS NULL
        OR octet_length(p_expected_issuer) NOT BETWEEN 1 AND 128
