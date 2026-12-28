@@ -2,8 +2,11 @@ use std::str::FromStr;
 
 use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 
-const IDENTITY_MIGRATION: &str =
-    include_str!("../migrations/0001_production_identity_trust_anchor_registry.sql");
+const MIGRATOR_ROLE: &str = "snarg_identity_migrator";
+const LEDGER_OWNER: &str = "snarg_identity_ledger_owner";
+const LEDGER_SCHEMA: &str = "snarg_identity_migration_ledger";
+const TEST_PASSWORD: &str = "snarg_identity_migrator_test_only";
+static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 #[tokio::test]
 async fn production_identity_registry_is_owned_and_closed_to_public() {
@@ -18,17 +21,82 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     sqlx::query("DROP SCHEMA IF EXISTS snarg_identity CASCADE")
         .execute(&mut connection)
         .await
-        .expect("remove prior test schema");
-    sqlx::query("DROP ROLE IF EXISTS snarg_identity_owner")
+        .expect("remove prior identity schema");
+    sqlx::query(&format!("DROP SCHEMA IF EXISTS {LEDGER_SCHEMA} CASCADE"))
         .execute(&mut connection)
         .await
-        .expect("remove prior test owner role");
+        .expect("remove prior isolated ledger schema");
+    for role in [MIGRATOR_ROLE, "snarg_identity_owner", LEDGER_OWNER] {
+        sqlx::query(&format!("DROP ROLE IF EXISTS {role}"))
+            .execute(&mut connection)
+            .await
+            .expect("remove prior identity migration role");
+    }
+
     sqlx::query(
         "CREATE ROLE snarg_identity_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
     )
     .execute(&mut connection)
     .await
     .expect("create isolated identity owner role");
+    sqlx::query(
+        "CREATE ROLE snarg_identity_ledger_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create isolated migration-ledger owner role");
+    sqlx::query(&format!(
+        "CREATE ROLE {MIGRATOR_ROLE} LOGIN PASSWORD '{TEST_PASSWORD}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT"
+    ))
+    .execute(&mut connection)
+    .await
+    .expect("create restricted non-superuser migrator");
+    sqlx::query(&format!(
+        "GRANT snarg_identity_owner TO {MIGRATOR_ROLE} WITH INHERIT FALSE, SET TRUE"
+    ))
+    .execute(&mut connection)
+    .await
+    .expect("grant SET-only identity-owner capability");
+
+    sqlx::query(&format!(
+        "CREATE SCHEMA {LEDGER_SCHEMA} AUTHORIZATION {LEDGER_OWNER}"
+    ))
+    .execute(&mut connection)
+    .await
+    .expect("create separately owned migration ledger schema");
+    sqlx::query(&format!("SET ROLE {LEDGER_OWNER}"))
+        .execute(&mut connection)
+        .await
+        .expect("assume ledger owner");
+    sqlx::query(&format!(
+        "CREATE TABLE {LEDGER_SCHEMA}._sqlx_migrations (
+            version BIGINT PRIMARY KEY,
+            description TEXT NOT NULL,
+            installed_on TIMESTAMPTZ NOT NULL DEFAULT now(),
+            success BOOLEAN NOT NULL,
+            checksum BYTEA NOT NULL,
+            execution_time BIGINT NOT NULL
+        )"
+    ))
+    .execute(&mut connection)
+    .await
+    .expect("create SQLx migration ledger under its owner");
+    sqlx::query("RESET ROLE")
+        .execute(&mut connection)
+        .await
+        .expect("restore test administrator");
+    sqlx::query(&format!(
+        "GRANT USAGE, CREATE ON SCHEMA {LEDGER_SCHEMA} TO {MIGRATOR_ROLE}"
+    ))
+    .execute(&mut connection)
+    .await
+    .expect("grant SQLx ledger schema privileges");
+    sqlx::query(&format!(
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON {LEDGER_SCHEMA}._sqlx_migrations TO {MIGRATOR_ROLE}"
+    ))
+    .execute(&mut connection)
+    .await
+    .expect("grant SQLx ledger DML");
     let grant_create: String = sqlx::query_scalar(
         "SELECT format('GRANT CREATE ON DATABASE %I TO snarg_identity_owner', current_database())",
     )
@@ -40,18 +108,25 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .await
         .expect("temporarily permit identity owner to create its schema");
 
-    let mut transaction = connection
-        .begin()
+    let database_url = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL")
+        .expect("test database URL was checked above");
+    let migrator_options = PgConnectOptions::from_str(&database_url)
+        .expect("valid PostgreSQL test URL")
+        .username(MIGRATOR_ROLE)
+        .password(TEST_PASSWORD);
+    let mut migrator = PgConnection::connect_with(&migrator_options)
         .await
-        .expect("begin migration transaction");
-    sqlx::raw_sql(IDENTITY_MIGRATION)
-        .execute(&mut *transaction)
+        .expect("connect using restricted migration identity");
+    sqlx::query(&format!("SET search_path TO {LEDGER_SCHEMA}, public"))
+        .execute(&mut migrator)
         .await
-        .expect("apply production identity migration under identity owner");
-    transaction
-        .commit()
+        .expect("select isolated SQLx migration ledger");
+    MIGRATOR
+        .run(&mut migrator)
         .await
-        .expect("commit migration transaction");
+        .expect("run production identity migration as restricted migrator");
+    migrator.close().await.expect("close restricted migrator");
+
     let revoke_create: String = sqlx::query_scalar(
         "SELECT format('REVOKE CREATE ON DATABASE %I FROM snarg_identity_owner', current_database())",
     )
@@ -264,6 +339,18 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut connection)
         .await
         .expect("clean up identity schema");
+    sqlx::query(&format!("DROP SCHEMA {LEDGER_SCHEMA} CASCADE"))
+        .execute(&mut connection)
+        .await
+        .expect("clean up migration ledger schema");
+    sqlx::query(&format!("DROP ROLE {MIGRATOR_ROLE}"))
+        .execute(&mut connection)
+        .await
+        .expect("clean up restricted migrator role");
+    sqlx::query(&format!("DROP ROLE {LEDGER_OWNER}"))
+        .execute(&mut connection)
+        .await
+        .expect("clean up migration-ledger owner role");
     sqlx::query("DROP ROLE snarg_identity_owner")
         .execute(&mut connection)
         .await
