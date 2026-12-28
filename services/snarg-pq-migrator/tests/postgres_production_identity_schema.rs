@@ -201,7 +201,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .fetch_one(&mut connection)
         .await
         .expect("inspect temporary database CREATE grant removal");
-        assert!(!owner_retains_database_create, "schema owner must not retain database CREATE");
+        assert!(
+            !owner_retains_database_create,
+            "schema owner must not retain database CREATE"
+        );
     }
 
     let authority_schema_owner: String = sqlx::query_scalar(
@@ -218,7 +221,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .fetch_one(&mut connection)
     .await
     .expect("inspect production authority schema PUBLIC ACL");
-    assert!(!authority_public_access, "PUBLIC must not access authority schema");
+    assert!(
+        !authority_public_access,
+        "PUBLIC must not access authority schema"
+    );
 
     sqlx::query(
         "INSERT INTO snarg_control.tenants (tenant_id, display_name, status) VALUES ('authority-test', 'Authority Test', 'active')",
@@ -300,7 +306,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     )
     .execute(&mut connection)
     .await;
-    assert!(decision_mutation.is_err(), "authorization decisions must be append-only");
+    assert!(
+        decision_mutation.is_err(),
+        "authorization decisions must be append-only"
+    );
     sqlx::query("ROLLBACK")
         .execute(&mut connection)
         .await
@@ -438,7 +447,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .fetch_one(&mut connection)
     .await
     .expect("inspect runtime authority schema access");
-    assert!(!runtime_authority_schema_access, "runtime must not access authority schema");
+    assert!(
+        !runtime_authority_schema_access,
+        "runtime must not access authority schema"
+    );
 
     let wrong_authority_owners: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_roles r ON r.oid = c.relowner WHERE n.nspname = 'snarg_control' AND c.relkind IN ('r', 'p', 'S') AND r.rolname <> 'snarg_control_owner'",
@@ -446,7 +458,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .fetch_one(&mut connection)
     .await
     .expect("inspect production authority relation owners");
-    assert_eq!(wrong_authority_owners, 0, "all authority relations must be owner-controlled");
+    assert_eq!(
+        wrong_authority_owners, 0,
+        "all authority relations must be owner-controlled"
+    );
     let runtime_can_verify: bool = sqlx::query_scalar(
         "SELECT has_function_privilege(
              'snarg_identity_runtime',
