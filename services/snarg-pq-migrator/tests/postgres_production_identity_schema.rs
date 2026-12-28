@@ -1141,6 +1141,14 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .await
         .expect("commit authorized transaction and clear ephemeral binding");
 
+    // The setup session previously assumed the identity owner role to seed
+    // trust anchors. Restore the administrative test role before inspecting
+    // both schemas and the committed protected-resource fixture.
+    sqlx::query("RESET ROLE")
+        .execute(&mut connection)
+        .await
+        .expect("restore test administrator after authority transaction");
+
     let stale_binding_count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM snarg_identity.verified_tenant_assertion_bindings",
     )
