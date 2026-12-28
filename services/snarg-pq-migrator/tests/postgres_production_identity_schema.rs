@@ -30,13 +30,19 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut connection)
         .await
         .expect("remove prior isolated ledger schema");
-    for role in [MIGRATOR_ROLE, "snarg_identity_owner", LEDGER_OWNER] {
+    for role in [MIGRATOR_ROLE, "snarg_identity_owner", "snarg_control_owner", LEDGER_OWNER] {
         sqlx::query(&format!("DROP ROLE IF EXISTS {role}"))
             .execute(&mut connection)
             .await
             .expect("remove prior identity migration role");
     }
 
+    sqlx::query(
+        "CREATE ROLE snarg_control_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create separate control authority owner role");
     sqlx::query(
         "CREATE ROLE snarg_identity_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
     )
