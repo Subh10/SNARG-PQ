@@ -7,13 +7,13 @@
 
 ## Decision
 
-Do not add production exporter database roles, grants, SECURITY DEFINER claim/acknowledgement functions, or lease state until this compatibility spike passes on the supported PostgreSQL 16 deployment profile. The OpenBao PKI + PostgreSQL TLS client-certificate profile remains a candidate only.
+The disposable PostgreSQL 16 compatibility spike has passed, including after the OpenBao image was pinned by immutable digest. This permits a separately reviewed exporter-protocol implementation to proceed. It does not approve production database roles, grants, credentials, or deployment; those remain gated on the complete restricted-role acceptance and deployment-profile review. The OpenBao PKI + PostgreSQL TLS client-certificate profile remains a candidate reference profile, not a production-approved configuration.
 
 The exporter must be a distinct workload identity. A database role name, caller-supplied worker ID, session variable, request header, or freely assumable role is not authentication.
 
 ## Test environment
 
-Use disposable PostgreSQL 16 and OpenBao instances in CI or an isolated test environment. Pin exact image versions by immutable digest before treating results as reproducible. Do not use production credentials, customer data, or the production database.
+Use disposable PostgreSQL 16 and OpenBao instances in CI or an isolated test environment. The current harness pins the OpenBao image by immutable digest. Do not use production credentials, customer data, or the production database.
 
 The harness must provision:
 - a dedicated NOLOGIN function-owner role;
@@ -60,7 +60,7 @@ The candidate profile passes only if all required positive and negative cases pa
 
 If PostgreSQL cannot enforce the required certificate revocation or identity mapping behavior, reject this profile. Evaluate another workload-identity adapter before implementing exporter SQL. Do not weaken the contract by substituting a shared static password.
 
-## Work explicitly deferred until this gate passes
+## Work deferred pending separate implementation and security review
 
 - Dedicated exporter LOGIN role and production grants.
 - Exporter-only claim, acknowledge, retry, and lease functions.
@@ -71,7 +71,7 @@ If PostgreSQL cannot enforce the required certificate revocation or identity map
 
 These are not marked implemented by this spike. The current outbox remains transactionally populated and is not yet an independently exported archive.
 
-## Next implementation gate after a pass
+## Exporter implementation gate
 
 Implement the production exporter protocol as a separate reviewed migration and service slice. Required semantics:
 - per-tenant monotonic sequence allocated under a transactionally locked stream-head row (not inferred from identity values or timestamps);
@@ -88,6 +88,6 @@ Database-local hash chaining may provide row-level tamper evidence, but it is no
 
 ## Current status
 
-**Compatibility gate: PASSED (disposable CI only).** Commit `472b323012d04d9120db8834e5ff786b1c3f9fb5` passed the `Audit exporter workload identity compatibility` workflow (run `52358176821`) and the `PostgreSQL 16 pgsodium verifier runtime smoke` workflow (run `52358176815`). The shared harness exercised PostgreSQL 16.16 and OpenBao 2.7.4, including valid client-certificate mapping, missing/expired/wrong-identity/untrusted-certificate rejection, CRL revocation after PostgreSQL reload, certificate renewal, and CA overlap/cutover. The OpenBao image resolved to digest `sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908` in this run; the workflow still references the version tag, so immutable digest pinning remains required before treating the environment as reproducible.
+**Compatibility gate: PASSED (disposable CI only).** The digest-pinned harness commit `c33ad2ab3b2e5e624619e1dfe8b6b4cbac2cfba2` passed all 9 associated pull-request workflows, including `Audit exporter workload identity compatibility` (run `52359981575`) and `PostgreSQL 16 pgsodium verifier runtime smoke` (run `52359981435`). The harness exercised PostgreSQL 16.16 and OpenBao 2.7.4, including valid client-certificate mapping, missing/expired/wrong-identity/untrusted-certificate rejection, CRL revocation after PostgreSQL reload, certificate renewal, and CA overlap/cutover. The OpenBao image is pinned to `sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908`.
 
-This pass validates the candidate OpenBao PKI + PostgreSQL TLS client-certificate compatibility path in disposable CI only. It does not measure a production revocation propagation SLO, approve a deployment profile, create production credentials/roles/grants, implement claim/acknowledgement functions, configure an archive, or authorize deployment. Production exporter implementation remains a separate reviewed migration/service slice. No production migration or deployment has occurred.
+This pass validates the candidate OpenBao PKI + PostgreSQL TLS client-certificate compatibility path in disposable CI only. It does not measure a production revocation propagation SLO, approve a deployment profile, create production credentials/roles/grants, implement claim/acknowledgement functions, configure an archive, or authorize deployment. Exporter protocol implementation remains a separate reviewed migration/service slice. No production migration or deployment has occurred.
