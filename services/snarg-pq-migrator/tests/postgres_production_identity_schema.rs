@@ -536,7 +536,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .fetch_one(&mut connection)
     .await
     .expect("inspect authorization API PUBLIC execution");
-    assert!(!public_can_authorize, "PUBLIC must not execute authorization API");
+    assert!(
+        !public_can_authorize,
+        "PUBLIC must not execute authorization API"
+    );
 
     let wrong_authority_owners: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_roles r ON r.oid = c.relowner WHERE n.nspname = 'snarg_control' AND c.relkind IN ('r', 'p', 'S') AND r.rolname <> 'snarg_control_owner'",
@@ -800,12 +803,11 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .await
     .expect("consume database-issued authority challenge");
     assert_eq!(issued_challenge_id, consumed_challenge_id);
-    let (backend_pid, transaction_id): (i32, String) = sqlx::query_as(
-        "SELECT pg_backend_pid(), pg_current_xact_id()::text",
-    )
-    .fetch_one(&mut *authority_tx)
-    .await
-    .expect("read exact backend and top-level transaction");
+    let (backend_pid, transaction_id): (i32, String) =
+        sqlx::query_as("SELECT pg_backend_pid(), pg_current_xact_id()::text")
+            .fetch_one(&mut *authority_tx)
+            .await
+            .expect("read exact backend and top-level transaction");
     let (trust_anchor_id, trust_anchor_version): (i64, i64) = sqlx::query_as(
         "SELECT trust_anchor_id, record_version
            FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
@@ -855,7 +857,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .fetch_one(&mut *authority_tx)
     .await
     .expect("authorize exact scoped operation from verifier binding");
-    assert!(allowed, "active membership with exact role permission should allow");
+    assert!(
+        allowed,
+        "active membership with exact role permission should allow"
+    );
     assert_eq!(reason, "policy_allow");
     let audited_decision: bool = sqlx::query_scalar(
         "SELECT EXISTS (
