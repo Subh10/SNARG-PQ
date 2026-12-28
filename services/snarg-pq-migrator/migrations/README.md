@@ -76,3 +76,15 @@ The role/ledger ownership split must be proven in PostgreSQL rather than assumed
 
 This executable is not production-ready until those tests pass and an approved
 canonical migration set exists.
+
+### Bootstrap prerequisite for the first identity schema
+
+The first migration executes `SET LOCAL ROLE snarg_identity_owner` before
+creating the schema. PostgreSQL requires the effective role to have
+`CREATE` on the current database for `CREATE SCHEMA`. The bootstrap
+operator must therefore grant that privilege temporarily to
+`snarg_identity_owner` for the initial schema-creation migration, then
+revoke it immediately after successful creation. Do not leave database-level
+`CREATE` on the identity owner or any runtime role. The PG16/17 integration
+test models this temporary grant and verifies it is removed. Subsequent
+migrations do not need the database-level grant once the schema exists.
