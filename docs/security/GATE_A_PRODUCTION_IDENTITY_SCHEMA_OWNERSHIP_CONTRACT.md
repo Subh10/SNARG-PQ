@@ -49,21 +49,22 @@ The identity owner must not become a general-purpose authority owner.
 
 The trust-anchor scope/revision locks must remain held through the top-level transaction. Challenge/binding identity locks follow trust-anchor locks. Canonical authority locks follow identity locks. Audit/outbox and protected resource locks follow the canonical authority contract. No helper may acquire these classes in reverse order.
 
-## 4. Migration execution and ledger ownership: unresolved prerequisite
+## 4. Migration execution and ledger ownership: tested strategy
 
-There is a material ownership question that must be resolved before adding production migrations:
+The SQLx 0.8.6 ownership question has a PostgreSQL integration-test answer. The selected strategy is a separately pre-created ledger schema and table, owned by `snarg_migration_ledger_owner`, with narrowly scoped access for the deployment migrator. The migrator is not a member of the ledger-owner role.
 
-- The migrator preflight requires `snarg_control_migrator` to have SET-only membership in `snarg_control_owner` and `snarg_identity_owner`.
-- It explicitly rejects membership in `snarg_migration_ledger_owner`.
-- SQLx normally creates and updates its migration ledger using the effective role of the migration connection. Therefore the current role contract does not, by itself, establish that the SQLx ledger is owned by `snarg_migration_ledger_owner`.
+The existing `postgres_role_ownership` integration test exercises the SQLx 0.8.6 migrator using a distinct non-superuser LOGIN and proves the following on PostgreSQL 16 and 17:
 
-Do not silently grant ledger-owner membership or claim ledger separation is implemented. Before the first production migration, choose and test one explicit ledger strategy:
+- The ledger schema and `_sqlx_migrations` table are pre-created as `snarg_test_ledger_owner`.
+- The migrator receives `USAGE, CREATE` on the dedicated ledger schema and `SELECT, INSERT, UPDATE, DELETE` on the pre-created ledger table. Schema `CREATE` is needed because SQLx executes its idempotent `CREATE TABLE IF NOT EXISTS` ledger bootstrap statement even when the table already exists.
+- SQLx can acquire its session-level advisory lock, inspect the existing ledger, execute a transactional migration, and record the successful version through the same pinned migration connection.
+- The ledger table remains owned by the ledger-owner role; the migration DDL executes under an explicit `SET LOCAL ROLE snarg_test_control_owner` in the migration transaction and restores the migrator identity before SQLx records the ledger row.
+- The migrator is not a member of the ledger-owner role, has the required ledger DML privileges, and cannot ALTER the ledger table.
+- The authority probe is owned by the control-owner role, not by the migrator. The production preflight separately rejects ledger-owner membership and unexpected role-membership paths.
 
-A. A narrowly scoped bootstrap step creates the ledger schema/table under `snarg_migration_ledger_owner` and grants only the exact ledger operations required to the migrator, without granting the migrator SET ROLE to the ledger owner; or
+This is the selected **bootstrap strategy A**. The ledger schema must be dedicated exclusively to SQLx metadata; do not place application objects in it. The bootstrap process must create the owner role, schema, and exact SQLx 0.8.6 ledger shape under the ledger owner, then grant only the privileges exercised above. The deployment runner must keep its existing one-connection lifecycle and must not switch to the ledger-owner role.
 
-B. A separately reviewed runner design creates/updates the ledger under a dedicated, auditable role transition that does not weaken the current no-membership invariant.
-
-The selected strategy must be verified against SQLx 0.8.6 behavior, including advisory-lock ownership, migration transaction behavior, checksum validation, dirty/missing versions, and concurrent runners. Until then, the README's statement that the ledger has a separate owner is a desired contract, not proven implementation.
+The ownership proof is a test-fixture result, not permission to provision production roles or grants. Before production use, retain the PG16/17 test and extend it as needed for any SQLx upgrade. The existing PostgreSQL migration suite separately covers checksum drift, dirty/missing versions, transactional rollback, concurrent runner contention, statement-timeout lock contention, and cancellation/connection-drop lock release. Production bootstrap execution and actual production credentials remain separate acceptance gates.
 
 The production migrator must continue to fail closed when no approved production migration is embedded. It must never execute fixture SQL.
 
