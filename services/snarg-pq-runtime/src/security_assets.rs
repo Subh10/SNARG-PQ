@@ -32,10 +32,8 @@ pub struct SecurityApiConfig {
     pub oidc_jwks_url: String,
     pub assertion_audience: String,
     pub assertion_key_id: String,
-    pub assertion_key_version: u32,
-    pub openbao_addr: String,
-    pub openbao_token: String,
-    pub openbao_transit_key: String,
+    pub assertion_broker_url: String,
+    pub assertion_broker_token: String,
 }
 
 impl SecurityApiConfig {
@@ -53,25 +51,19 @@ impl SecurityApiConfig {
             oidc_jwks_url: required("SNARG_PQ_OIDC_JWKS_URL")?,
             assertion_audience: required("SNARG_PQ_ASSERTION_AUDIENCE")?,
             assertion_key_id: required("SNARG_PQ_ASSERTION_KEY_ID")?,
-            assertion_key_version: required("SNARG_PQ_ASSERTION_KEY_VERSION")?
-                .parse::<u32>()
-                .map_err(|_| "SNARG_PQ_ASSERTION_KEY_VERSION must be a positive integer")?,
-            openbao_addr: required("SNARG_PQ_OPENBAO_ADDR")?,
-            openbao_token: required("SNARG_PQ_OPENBAO_TOKEN")?,
-            openbao_transit_key: required("SNARG_PQ_OPENBAO_TRANSIT_KEY")?,
+            assertion_broker_url: required("SNARG_PQ_ASSERTION_BROKER_URL")?,
+            assertion_broker_token: required("SNARG_PQ_ASSERTION_BROKER_TOKEN")?,
         };
-        if config.assertion_key_version == 0
-            || !config.oidc_issuer.starts_with("https://")
+        if !config.oidc_issuer.starts_with("https://")
             || !config.oidc_jwks_url.starts_with("https://")
-            || !config.openbao_addr.starts_with("https://")
+            || !config.assertion_broker_url.starts_with("https://")
             || config.oidc_issuer.len() > 128
             || config.assertion_audience.is_empty()
             || config.assertion_audience.len() > 128
             || config.assertion_key_id.is_empty()
             || config.assertion_key_id.len() > 64
             || !config.assertion_key_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
-            || config.openbao_transit_key.is_empty()
-            || !config.openbao_transit_key.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            || config.assertion_broker_token.is_empty()
         {
             return Err("OIDC issuer, JWKS, and OpenBao must use HTTPS; Tenant Assertion fields must fit v1 bounds".into());
         }
@@ -101,12 +93,8 @@ struct OidcClaims {
 }
 
 #[derive(Deserialize)]
-struct TransitSignResponse {
-    data: TransitSignData,
-}
-#[derive(Deserialize)]
-struct TransitSignData {
-    signature: String,
+struct BrokerSignResponse {
+    signature_base64: String,
 }
 
 #[derive(Clone)]
@@ -124,7 +112,7 @@ impl IdentityVerifier {
         Ok(Self { config, http })
     }
 
-    async fn verify_bearer(&self, headers: &HeaderMap) -> Result<CallerIdentity, ()> {
+    async fn verify_bearer(&self, headers: &HeaderMap) -> Result<(CallerIdentity, String), ()> {
         let authorization = headers.get(axum::http::header::AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
             .ok_or(())?;
@@ -168,13 +156,13 @@ impl IdentityVerifier {
         };
         let membership_version = parse_canonical_u64(&claims.membership_version).ok_or(())?;
         if membership_version == 0 { return Err(()); }
-        Ok(CallerIdentity {
+        Ok((CallerIdentity {
             tenant_id: claims.tenant_id,
             subject_id: claims.sub,
             actor_type,
             issuer: claims.iss,
             membership_version,
-        })
+        }, token.to_owned()))
     }
 }
 
@@ -188,32 +176,26 @@ fn parse_canonical_u64(value: &str) -> Option<u64> {
     value.parse().ok()
 }
 
-async fn sign_tenant_assertion(
+async fn request_tenant_assertion_signature(
     config: &SecurityApiConfig,
     http: &reqwest::Client,
+    user_token: &str,
     payload: &[u8],
 ) -> Result<Vec<u8>, ()> {
-    let mut message = Vec::with_capacity(DOMAIN.len() + payload.len());
-    message.extend_from_slice(DOMAIN);
-    message.extend_from_slice(payload);
     let url = format!(
-        "{}/v1/transit/sign/{}",
-        config.openbao_addr.trim_end_matches('/'),
-        config.openbao_transit_key
+        "{}/v1/sign-tenant-assertion",
+        config.assertion_broker_url.trim_end_matches('/')
     );
     let response = http.post(url)
-        .bearer_auth(&config.openbao_token)
-        .json(&json!({"input": STANDARD.encode(message)}))
+        .bearer_auth(&config.assertion_broker_token)
+        .json(&json!({
+            "user_token": user_token,
+            "payload_base64": STANDARD.encode(payload)
+        }))
         .send().await.map_err(|_| ())?
         .error_for_status().map_err(|_| ())?
-        .json::<TransitSignResponse>().await.map_err(|_| ())?;
-    let mut parts = response.data.signature.splitn(3, ':');
-    if parts.next() != Some("vault") { return Err(()); }
-    let version = parts.next().and_then(|value| value.strip_prefix('v'))
-        .and_then(|value| value.parse::<u32>().ok()).ok_or(())?;
-    if version != config.assertion_key_version { return Err(()); }
-    let encoded = parts.next().ok_or(())?;
-    let signature = STANDARD.decode(encoded).map_err(|_| ())?;
+        .json::<BrokerSignResponse>().await.map_err(|_| ())?;
+    let signature = STANDARD.decode(response.signature_base64).map_err(|_| ())?;
     if signature.len() != 64 { return Err(()); }
     Ok(signature)
 }
@@ -225,7 +207,7 @@ async fn verify_request_identity(
     headers: &HeaderMap,
     operation_scope: &str,
 ) -> Result<(sqlx::Transaction<'static, sqlx::Postgres>, CallerIdentity), StatusCode> {
-    let caller = verifier.verify_bearer(headers).await.map_err(|_| StatusCode::UNAUTHORIZED)?;
+    let (caller, user_token) = verifier.verify_bearer(headers).await.map_err(|_| StatusCode::UNAUTHORIZED)?;
     let expected = ExpectedTenantAssertion {
         tenant_id: &caller.tenant_id,
         subject_id: &caller.subject_id,
@@ -267,7 +249,7 @@ async fn verify_request_identity(
     };
     challenge.bind_assertion(&mut assertion).map_err(|_| StatusCode::UNAUTHORIZED)?;
     let payload = assertion.encode().map_err(|_| StatusCode::UNAUTHORIZED)?;
-    let signature = sign_tenant_assertion(config, &verifier.http, &payload)
+    let signature = request_tenant_assertion_signature(config, &verifier.http, &user_token, &payload)
         .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     verify_and_consume_tenant_assertion_v1(&mut tx, &payload, &signature, &expected)
         .await.map_err(|_| StatusCode::UNAUTHORIZED)?;
