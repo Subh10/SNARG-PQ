@@ -208,7 +208,7 @@ impl Exporter {
             stream_id: &event.stream_id,
             stream_sequence: event.stream_sequence,
             tenant_id: event.tenant_id.as_deref(),
-            occurred_at: event.occurred_at,
+            occurred_at: event.occurred_at.clone(),
             event_type: &event.event_type,
             event_payload: &event.event_payload.0,
             encoding_version: event.encoding_version,
@@ -224,7 +224,7 @@ impl Exporter {
             batch_sha256: batch_digest,
             event_count: events.len(),
             last_event_uuid: last.event_uuid,
-            occurred_at: last.occurred_at,
+            occurred_at: last.occurred_at.clone(),
             retention_until,
         };
         let checkpoint_bytes = serde_json::to_vec(&checkpoint)?;
@@ -278,7 +278,7 @@ impl Exporter {
             .body(ByteStream::from(bytes))
             .content_type("application/json")
             .object_lock_mode(ObjectLockMode::Compliance)
-            .object_lock_retain_until_date(retain_until)
+            .object_lock_retain_until_date(retain_until.clone())
             .send().await?;
         Ok(())
     }
