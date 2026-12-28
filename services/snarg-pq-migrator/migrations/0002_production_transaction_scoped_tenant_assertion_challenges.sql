@@ -109,6 +109,7 @@ CREATE TRIGGER tenant_assertion_challenge_no_truncate
 CREATE FUNCTION snarg_identity.require_challenge_consumed_at_commit()
 RETURNS trigger
 LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path = pg_catalog, snarg_identity
 AS $fn$
 DECLARE
