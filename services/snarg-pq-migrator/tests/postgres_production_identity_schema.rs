@@ -277,6 +277,28 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .expect("run production identity migration as restricted migrator");
     migrator.close().await.expect("close restricted migrator");
 
+    // A disposable protected resource owned by the authority role lets this
+    // acceptance test prove the authorization decision and the protected write
+    // share one top-level transaction. It is not a production application table.
+    sqlx::query("SET ROLE snarg_control_owner")
+        .execute(&mut connection)
+        .await
+        .expect("assume control owner for protected-operation fixture");
+    sqlx::query(
+        "CREATE TABLE snarg_control.protected_operation_acceptance (
+            operation_id text PRIMARY KEY,
+            tenant_id text NOT NULL,
+            payload text NOT NULL
+        )",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create disposable protected-operation fixture");
+    sqlx::query("RESET ROLE")
+        .execute(&mut connection)
+        .await
+        .expect("restore test administrator after fixture creation");
+
     for owner in ["snarg_identity_owner", "snarg_control_owner"] {
         let revoke_create: String = sqlx::query_scalar(
             "SELECT format('REVOKE CREATE ON DATABASE %I FROM %I', current_database(), $1)",
@@ -1076,6 +1098,27 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         "active membership with exact role permission should allow"
     );
     assert_eq!(reason, "policy_allow");
+    // The protected write occurs only after an allow decision and before the
+    // same transaction commits. A failure/rollback must discard both.
+    sqlx::query(
+        "INSERT INTO snarg_control.protected_operation_acceptance
+            (operation_id, tenant_id, payload)
+         VALUES ('authorized-operation-1', 'authority-test', 'committed')",
+    )
+    .execute(&mut *authority_tx)
+    .await
+    .expect("execute protected write in the authorized transaction");
+    let protected_write_visible: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM snarg_control.protected_operation_acceptance
+             WHERE operation_id = 'authorized-operation-1'
+               AND tenant_id = 'authority-test'
+         )",
+    )
+    .fetch_one(&mut *authority_tx)
+    .await
+    .expect("verify protected write is visible in authorizing transaction");
+    assert!(protected_write_visible);
     let audited_decision: bool = sqlx::query_scalar(
         "SELECT EXISTS (
              SELECT 1 FROM snarg_control.authorization_decisions d
@@ -1105,6 +1148,73 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .await
     .expect("verify deferred binding cleanup at commit");
     assert_eq!(stale_binding_count, 0, "binding must not survive commit");
+    let committed_protected_write: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM snarg_control.protected_operation_acceptance
+             WHERE operation_id = 'authorized-operation-1'
+         )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("verify authorized protected operation committed");
+    assert!(committed_protected_write);
+
+    // A second allowed decision followed by rollback must remove the protected
+    // write, decision, audit event, outbox row, and deferred identity binding.
+    let mut rollback_operation_tx = connection
+        .begin()
+        .await
+        .expect("begin protected-operation rollback acceptance");
+    bind_authority_test_identity(
+        &mut rollback_operation_tx,
+        "telemetry.events.read",
+        "cd",
+        "ce",
+    )
+    .await;
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *rollback_operation_tx)
+        .await
+        .expect("assume authority owner for rollback operation");
+    let (rollback_allowed, rollback_decision): (bool, String) = sqlx::query_as(
+        "SELECT allowed, decision_uuid::text
+           FROM snarg_control.authorize_current_operation_v1(
+               'telemetry.events', 'read',
+               '55555555-5555-4555-8555-555555555555'::uuid,
+               'protected-operation-rollback'
+           )",
+    )
+    .fetch_one(&mut *rollback_operation_tx)
+    .await
+    .expect("authorize protected operation before injected rollback");
+    assert!(rollback_allowed);
+    sqlx::query(
+        "INSERT INTO snarg_control.protected_operation_acceptance
+            (operation_id, tenant_id, payload)
+         VALUES ('rolled-back-operation-1', 'authority-test', 'must-not-persist')",
+    )
+    .execute(&mut *rollback_operation_tx)
+    .await
+    .expect("perform protected write before rollback");
+    rollback_operation_tx
+        .rollback()
+        .await
+        .expect("rollback protected operation and its authority evidence");
+    let rollback_artifacts: (bool, bool, bool, i64) = sqlx::query_as(
+        "SELECT
+            EXISTS (SELECT 1 FROM snarg_control.protected_operation_acceptance
+                     WHERE operation_id = 'rolled-back-operation-1'),
+            EXISTS (SELECT 1 FROM snarg_control.authorization_decisions
+                     WHERE decision_uuid = $1::uuid),
+            EXISTS (SELECT 1 FROM snarg_control.authority_audit
+                     WHERE correlation_id = '55555555-5555-4555-8555-555555555555'::uuid),
+            (SELECT count(*) FROM snarg_identity.verified_tenant_assertion_bindings)",
+    )
+    .bind(&rollback_decision)
+    .fetch_one(&mut connection)
+    .await
+    .expect("verify rollback removed protected write and authorization evidence");
+    assert_eq!(rollback_artifacts, (false, false, false, 0));
 
     // Provision a membership through the owner-controlled API. Identity,
     // tenant and actor are derived from the verifier binding; the target
