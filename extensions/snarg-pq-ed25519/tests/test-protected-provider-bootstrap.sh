@@ -51,19 +51,19 @@ SQL
 psql_migrator=("$psql_bin" -X -h 127.0.0.1 -p "$port" -U snarg_identity_migrator -v ON_ERROR_STOP=1)
 PGPASSWORD=snarg_identity_migrator_test "${psql_migrator[@]}" -d snarg_identity_bootstrap_gate <<'SQL'
 SET ROLE snarg_identity_owner;
-CREATE SCHEMA snarg_identity AUTHORIZATION snarg_identity_owner;
-CREATE TABLE snarg_identity.migration_owner_probe (id integer PRIMARY KEY);
+CREATE SCHEMA snarg_identity_probe AUTHORIZATION snarg_identity_owner;
+CREATE TABLE snarg_identity_probe.migration_owner_probe (id integer PRIMARY KEY);
 RESET ROLE;
 
 DO $migrator_denials$
 BEGIN
   BEGIN
-    EXECUTE 'CREATE TABLE snarg_identity.migrator_must_not_create (id integer)';
+    EXECUTE 'CREATE TABLE snarg_identity_probe.migrator_must_not_create (id integer)';
     RAISE EXCEPTION 'migrator LOGIN unexpectedly retained direct CREATE capability';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
   BEGIN
-    PERFORM 1 FROM snarg_identity.migration_owner_probe;
+    PERFORM 1 FROM snarg_identity_probe.migration_owner_probe;
     RAISE EXCEPTION 'migrator LOGIN unexpectedly read identity-owner objects';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
