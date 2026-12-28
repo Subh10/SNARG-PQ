@@ -291,6 +291,21 @@ impl Exporter {
             .object_lock_mode(ObjectLockMode::Compliance)
             .object_lock_retain_until_date(retain_until.clone())
             .send().await?;
+
+        // Verify the server-applied retention after persistence; never ack
+        // merely because a provider accepted the PUT request.
+        let head = self.s3.head_object()
+            .bucket(&self.config.archive_bucket)
+            .key(key)
+            .send().await?;
+        if head.object_lock_mode() != Some(&ObjectLockMode::Compliance) {
+            return Err("archive object is not protected by Compliance Object Lock".into());
+        }
+        let actual_retention = head.object_lock_retain_until_date()
+            .ok_or("archive object has no verified retention deadline")?;
+        if actual_retention.secs() < retain_until.secs() {
+            return Err("archive provider applied a shorter retention deadline than requested".into());
+        }
         Ok(())
     }
 
