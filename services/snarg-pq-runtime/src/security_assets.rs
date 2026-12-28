@@ -225,6 +225,18 @@ async fn verify_request_identity(
         operation_scope,
     };
     let mut tx = pool.begin().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    // Lock the registered trust anchor before challenge issuance, preserving
+    // the protocol's trust-anchor -> challenge -> authority lock order.
+    let _: Vec<u8> = sqlx::query_scalar(
+        "SELECT public_key
+           FROM snarg_identity.resolve_trusted_tenant_assertion_anchor($1, $2, $3)"
+    )
+    .bind(&caller.issuer)
+    .bind(&config.assertion_key_id)
+    .bind(&config.assertion_audience)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| StatusCode::UNAUTHORIZED)?;
     let challenge = issue_tenant_assertion_challenge(&mut tx, &expected)
         .await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let mut assertion = TenantAssertionV1 {
