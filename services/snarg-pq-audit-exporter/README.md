@@ -28,7 +28,8 @@ The exporter verifies the previous checkpoint signature with OpenBao before exte
 | `SNARG_AUDIT_OPENBAO_ADDR` | HTTPS OpenBao address |
 | `SNARG_AUDIT_OPENBAO_TOKEN` | Narrow token limited to sign/verify on one Transit key |
 | `SNARG_AUDIT_OPENBAO_TRANSIT_KEY` | Transit signing key name |
-| `SNARG_AUDIT_STREAM_TENANT` | Tenant identifier for one stream, or the literal `system` for the independent system-event stream |
+| `SNARG_AUDIT_STREAM_KIND` | `tenant` or `system`; explicitly selects tenant or system event stream |
+| `SNARG_AUDIT_STREAM_TENANT` | Required only when stream kind is `tenant`; tenant identifier for this isolated exporter instance |
 
 The S3 bucket must have Object Lock enabled at creation, versioning enabled, and a bucket policy that denies non-TLS access and unauthorized deletion or retention bypass. The process applies Compliance retention on every object write and performs a HEAD read to verify the server-applied Compliance mode and retention deadline before acknowledgement; a failed or shortened Object Lock write is not acknowledged. The storage account and its retention administrators must be independent of PostgreSQL administrators.
 
@@ -37,7 +38,7 @@ OpenBao policy should allow only Transit sign and verify operations for the conf
 ## Operational limitations / acceptance still required
 
 - This is a deployable candidate service, not evidence that an archive bucket, OpenBao key, certificate, or production exporter login exists.
-- The current process is configured for one tenant stream per instance; set the stream tenant to the literal `system` for the independent system-event stream. Deploy one isolated workload per tenant stream or add a separately reviewed scheduler before broad rollout.
+- The current process is configured for one tenant stream per instance; set `SNARG_AUDIT_STREAM_KIND=system` for the independent system-event stream. For tenant streams set `SNARG_AUDIT_STREAM_KIND=tenant` and provide `SNARG_AUDIT_STREAM_TENANT`. Deploy one isolated workload per tenant stream or add a separately reviewed scheduler before broad rollout.
 - The service does not yet implement archive restore/reconciliation, a retention attestation job, alert delivery, or a measured certificate-revocation SLO.
 - S3-compatible providers differ. The chosen provider must pass Object Lock Compliance, versioning, read-after-write, signature verification, outage/retry, and restore drills before production approval.
 - No production credentials, roles, grants, migrations, or deployment are created by this repository change.
