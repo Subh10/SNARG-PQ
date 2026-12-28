@@ -77,7 +77,7 @@ mod tests {
 
     #[test]
     fn production_migrator_embeds_the_reviewed_identity_and_authority_schema_migrations() {
-        assert_eq!(MIGRATOR.migrations.len(), 8);
+        assert_eq!(MIGRATOR.migrations.len(), 9);
         assert_eq!(
             MIGRATOR.migrations[0].description,
             "production identity trust anchor registry"
@@ -109,6 +109,10 @@ mod tests {
         assert_eq!(
             MIGRATOR.migrations[7].description,
             "transaction bound membership role administration api"
+        );
+        assert_eq!(
+            MIGRATOR.migrations[8].description,
+            "audit outbox exporter claim ack api"
         );
     }
 }
