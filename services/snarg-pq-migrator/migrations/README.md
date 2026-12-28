@@ -4,13 +4,22 @@ This package is a deployment-time executable, deliberately separate from
 `snarg-pq-runtime`. The application runtime must never apply schema changes
 during startup.
 
-## Current safety gate
+## Current implementation slice
 
-There are no approved production migrations embedded in this package yet.
-The executable therefore exits before reading credentials or connecting to
-PostgreSQL. Do not copy the experimental `aegis_authority` migrations into
-this directory. Production DDL must first be approved against the canonical
-`snarg_control` authority model.
+The first candidate production migration creates the dedicated
+`snarg_identity` schema and the immutable trust-anchor scope/revision
+registry. It is owned by `snarg_identity_owner`, uses the existing
+bootstrap-provisioned roles, and grants no privileges to runtime identities.
+The migration is under review and is not authorized for production execution.
+
+This is deliberately a narrow identity-owned slice. It does not yet create
+the transaction-scoped challenge API, trusted signature-verification API,
+verified-binding handoff, or runtime grants. The existing fixture migrations
+remain test-only and are not embedded in this production migrator.
+
+The executable now embeds exactly this one candidate migration. Do not run
+it against a production database until the migration and its PG16/17
+restricted-role acceptance tests have been reviewed and explicitly approved.
 
 ## Configuration
 
