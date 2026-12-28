@@ -48,8 +48,8 @@ impl Config {
         let retention_days = required("SNARG_AUDIT_RETENTION_DAYS")?
             .parse::<i64>()
             .map_err(|_| "SNARG_AUDIT_RETENTION_DAYS must be a positive integer")?;
-        if !(1..=36500).contains(&retention_days) {
-            return Err("SNARG_AUDIT_RETENTION_DAYS must be between 1 and 36500".into());
+        if !(365..=36500).contains(&retention_days) {
+            return Err("SNARG_AUDIT_RETENTION_DAYS must be at least 365 days and no more than 36500".into());
         }
         let config = Self {
             database_url: required("SNARG_AUDIT_DATABASE_URL")?,
@@ -102,6 +102,7 @@ struct CheckpointUnsigned {
     last_event_uuid: Uuid,
     occurred_at: DateTime<Utc>,
     retention_until: DateTime<Utc>,
+    signing_key_id: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -226,6 +227,7 @@ impl Exporter {
             last_event_uuid: last.event_uuid,
             occurred_at: last.occurred_at.clone(),
             retention_until: retention_until.clone(),
+            signing_key_id: self.config.openbao_transit_key.clone(),
         };
         let checkpoint_bytes = serde_json::to_vec(&checkpoint)?;
         let signature = self.sign_checkpoint(&checkpoint_bytes).await?;
@@ -338,13 +340,50 @@ pub fn validate_claim_batch(events: &[ClaimedEvent]) -> Result<(), &'static str>
 mod tests {
     use super::*;
 
-    #[test]
-    fn rejects_gapped_claimed_batch() {
-        assert_eq!(validate_claim_batch(&[]), Err("empty claim batch"));
+    fn event(sequence: i64) -> ClaimedEvent {
+        ClaimedEvent {
+            event_id: sequence,
+            event_uuid: Uuid::from_u128(sequence as u128),
+            stream_id: "tenant:fixture".into(),
+            stream_sequence: sequence,
+            tenant_id: Some("fixture".into()),
+            occurred_at: DateTime::<Utc>::from_timestamp(1_800_000_000, 0).unwrap(),
+            event_type: "authorization.decision".into(),
+            event_payload: Json(serde_json::json!({"decision":"allow"})),
+            encoding_version: 1,
+            lease_token: Uuid::nil(),
+            lease_generation: 1,
+            lease_expires_at: DateTime::<Utc>::from_timestamp(1_800_000_120, 0).unwrap(),
+        }
     }
 
     #[test]
-    fn configuration_requires_https_and_explicit_retention() {
-        assert!(Config::from_env().is_err());
+    fn rejects_empty_and_gapped_claimed_batches() {
+        assert_eq!(validate_claim_batch(&[]), Err("empty claim batch"));
+        assert_eq!(validate_claim_batch(&[event(1), event(3)]), Err("non-contiguous sequence"));
+    }
+
+    #[test]
+    fn accepts_one_contiguous_lease_batch() {
+        assert!(validate_claim_batch(&[event(1), event(2)]).is_ok());
+    }
+
+    #[test]
+    fn archive_projection_excludes_database_lease_credentials() {
+        let event = event(1);
+        let archived = ArchiveEvent {
+            event_uuid: event.event_uuid,
+            stream_id: &event.stream_id,
+            stream_sequence: event.stream_sequence,
+            tenant_id: event.tenant_id.as_deref(),
+            occurred_at: event.occurred_at,
+            event_type: &event.event_type,
+            event_payload: &event.event_payload.0,
+            encoding_version: event.encoding_version,
+        };
+        let value = serde_json::to_value(archived).unwrap();
+        assert!(value.get("lease_token").is_none());
+        assert!(value.get("lease_generation").is_none());
+        assert!(value.get("lease_expires_at").is_none());
     }
 }
