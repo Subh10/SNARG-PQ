@@ -486,6 +486,58 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         "runtime must not access authority schema"
     );
 
+    let authorization_function_owner: String = sqlx::query_scalar(
+        "SELECT r.rolname FROM pg_proc p
+         JOIN pg_namespace n ON n.oid = p.pronamespace
+         JOIN pg_roles r ON r.oid = p.proowner
+         WHERE n.nspname = 'snarg_control'
+           AND p.proname = 'authorize_current_operation_v1'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect transaction-bound authorization function owner");
+    assert_eq!(authorization_function_owner, "snarg_control_owner");
+
+    let authorization_function_is_definer: bool = sqlx::query_scalar(
+        "SELECT p.prosecdef FROM pg_proc p
+         JOIN pg_namespace n ON n.oid = p.pronamespace
+         WHERE n.nspname = 'snarg_control'
+           AND p.proname = 'authorize_current_operation_v1'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect authorization SECURITY DEFINER flag");
+    assert!(authorization_function_is_definer);
+
+    let authorization_function_search_path: Option<Vec<String>> = sqlx::query_scalar(
+        "SELECT p.proconfig FROM pg_proc p
+         JOIN pg_namespace n ON n.oid = p.pronamespace
+         WHERE n.nspname = 'snarg_control'
+           AND p.proname = 'authorize_current_operation_v1'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect authorization function search_path");
+    assert!(
+        authorization_function_search_path
+            .unwrap_or_default()
+            .iter()
+            .any(|setting| setting == "search_path=pg_catalog, snarg_control, snarg_identity"),
+        "authorization SECURITY DEFINER function must pin its search_path"
+    );
+
+    let public_can_authorize: bool = sqlx::query_scalar(
+        "SELECT has_function_privilege(
+             'public',
+             'snarg_control.authorize_current_operation_v1(text,text,uuid,text)',
+             'EXECUTE'
+         )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect authorization API PUBLIC execution");
+    assert!(!public_can_authorize, "PUBLIC must not execute authorization API");
+
     let wrong_authority_owners: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_roles r ON r.oid = c.relowner WHERE n.nspname = 'snarg_control' AND c.relkind IN ('r', 'p', 'S') AND r.rolname <> 'snarg_control_owner'",
     )
@@ -495,6 +547,21 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     assert_eq!(
         wrong_authority_owners, 0,
         "all authority relations must be owner-controlled"
+    );
+
+    let runtime_can_authorize: bool = sqlx::query_scalar(
+        "SELECT has_function_privilege(
+             'snarg_identity_runtime',
+             'snarg_control.authorize_current_operation_v1(text,text,uuid,text)',
+             'EXECUTE'
+         )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect runtime authorization API execution");
+    assert!(
+        !runtime_can_authorize,
+        "runtime must not execute unaccepted authorization API"
     );
     let runtime_can_verify: bool = sqlx::query_scalar(
         "SELECT has_function_privilege(
