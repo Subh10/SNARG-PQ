@@ -127,3 +127,8 @@ The executable now embeds five candidate migrations: four identity migrations an
 Migration 0005 deliberately does **not** implement epoch-bumping mutation triggers or authorization/provisioning SECURITY DEFINER APIs. The existing fixture epoch/catalogue triggers are not safe to promote because they do not enforce the canonical pre-lock order. No runtime role or PUBLIC receives table, sequence, schema, or function grants. Transaction-bound authorization, lock-enforcing APIs, controlled epoch mutation, audit export/checkpointing, and protected-operation enforcement remain separate gates.
 
 Do not run any candidate migration against a production database until all migrations and their PG16/17 restricted-role acceptance tests have been reviewed and explicitly approved.
+
+
+### Temporary database CREATE prerequisite for migration 0005
+
+The first `snarg_control` schema creation uses `SET LOCAL ROLE snarg_control_owner`; PostgreSQL therefore requires that owner to hold `CREATE` on the current database at migration time. The deployment bootstrap must grant this privilege temporarily, apply the schema-creation migration, and revoke it immediately afterward. Do not retain database-level `CREATE` on the authority owner or any runtime identity. The restricted-migrator integration test models this temporary grant and verifies revocation.
