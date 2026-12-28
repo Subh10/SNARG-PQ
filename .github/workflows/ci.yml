@@ -293,3 +293,5 @@ jobs:
         run: cargo test -p snarg-pq-migrator --test postgres_catalog_contract -- --nocapture
       - name: Verify canonical authority migration on PostgreSQL ${{ matrix.postgres-version }}
         run: cargo test -p snarg-pq-migrator --test postgres_authority_schema -- --nocapture
+      - name: Verify production identity schema ownership on PostgreSQL ${{ matrix.postgres-version }}
+        run: cargo test -p snarg-pq-migrator --test postgres_production_identity_schema -- --nocapture
