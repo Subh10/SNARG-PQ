@@ -82,7 +82,11 @@ pub async fn verify_bootstrap_roles(
         }
     }
 
-    for owner_role in [OWNER_ROLE, IDENTITY_OWNER_ROLE, AUDIT_EXPORTER_FUNCTION_OWNER_ROLE] {
+    for owner_role in [
+        OWNER_ROLE,
+        IDENTITY_OWNER_ROLE,
+        AUDIT_EXPORTER_FUNCTION_OWNER_ROLE,
+    ] {
         let membership: Option<(bool, bool, bool)> = sqlx::query_as(
             "SELECT m.inherit_option, m.set_option, m.admin_option
              FROM pg_auth_members m
