@@ -218,6 +218,9 @@ async fn production_verifier_authenticates_dynamic_challenge_and_enforces_runtim
     .await
     .expect("verify exact signed bytes against registered key and live challenge");
 
+    let returned_columns: Vec<&str> = verified.columns().iter().map(|column| column.name()).collect();
+    assert!(!returned_columns.contains(&"public_key"));
+    assert!(!returned_columns.contains(&"nonce"));
     assert_eq!(verified.try_get::<String, _>("tenant_id").unwrap(), TENANT);
     assert_eq!(verified.try_get::<String, _>("subject_id").unwrap(), SUBJECT);
     assert_eq!(verified.try_get::<i16, _>("actor_type").unwrap(), 1);
@@ -301,6 +304,78 @@ async fn production_verifier_authenticates_dynamic_challenge_and_enforces_runtim
             .expect("release direct-access denial savepoint");
     }
     denied.rollback().await.expect("rollback direct-access checks");
+
+    // A successful verification followed by transaction rollback must
+    // discard both challenge issuance and consumption. The old signed
+    // assertion must then fail in a fresh transaction.
+    let mut rollback_tx = connection.begin().await.expect("begin rollback acceptance transaction");
+    sqlx::query("SET LOCAL ROLE snarg_identity_owner")
+        .execute(&mut *rollback_tx)
+        .await
+        .expect("assume identity owner to issue rollback challenge");
+    let mut rollback_nonce = [0u8; 32];
+    rng.fill(&mut rollback_nonce).expect("generate rollback challenge nonce");
+    let rollback_digest = Sha256::digest(rollback_nonce).to_vec();
+    let (rollback_issued, rollback_expires, rollback_pid, rollback_xid): (String, String, i32, String) =
+        sqlx::query_as(
+            "SELECT floor(extract(epoch FROM issued_at))::numeric::text, \
+                    floor(extract(epoch FROM expires_at))::numeric::text, \
+                    backend_pid, transaction_id \
+             FROM snarg_identity.issue_tenant_assertion_challenge($1, $2, $3, $4)",
+        )
+        .bind(&rollback_digest)
+        .bind(ISSUER)
+        .bind(AUDIENCE)
+        .bind(SCOPE)
+        .fetch_one(&mut *rollback_tx)
+        .await
+        .expect("issue rollback challenge");
+    let (rollback_payload, rollback_signature) = signed_payload(
+        &key_pair,
+        rollback_nonce,
+        &rollback_issued,
+        &rollback_expires,
+        rollback_pid,
+        &rollback_xid,
+    );
+    sqlx::query("SET LOCAL ROLE snarg_identity_runtime")
+        .execute(&mut *rollback_tx)
+        .await
+        .expect("assume runtime for rollback verification");
+    sqlx::query(
+        "SELECT * FROM snarg_identity.verify_and_consume_tenant_assertion_v1(             $1, $2, $3, $4, 1, $5, $6, $7)",
+    )
+    .bind(&rollback_payload)
+    .bind(&rollback_signature)
+    .bind(TENANT)
+    .bind(SUBJECT)
+    .bind(ISSUER)
+    .bind(AUDIENCE)
+    .bind(SCOPE)
+    .fetch_one(&mut *rollback_tx)
+    .await
+    .expect("verify rollback challenge before rolling transaction back");
+    rollback_tx.rollback().await.expect("rollback verified challenge transaction");
+
+    let mut old_assertion = connection.begin().await.expect("begin old-assertion retry");
+    sqlx::query("SET LOCAL ROLE snarg_identity_runtime")
+        .execute(&mut *old_assertion)
+        .await
+        .expect("assume runtime for rolled-back assertion retry");
+    let old_result = sqlx::query(
+        "SELECT * FROM snarg_identity.verify_and_consume_tenant_assertion_v1(             $1, $2, $3, $4, 1, $5, $6, $7)",
+    )
+    .bind(&rollback_payload)
+    .bind(&rollback_signature)
+    .bind(TENANT)
+    .bind(SUBJECT)
+    .bind(ISSUER)
+    .bind(AUDIENCE)
+    .bind(SCOPE)
+    .fetch_one(&mut *old_assertion)
+    .await;
+    assert!(old_result.is_err(), "rolled-back assertion unexpectedly survived");
+    old_assertion.rollback().await.expect("rollback old-assertion retry");
 
     connection.close().await.expect("close acceptance connection");
 }
