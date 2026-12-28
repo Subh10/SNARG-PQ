@@ -53,6 +53,34 @@ fn snarg_pq_tenant_assertion_v1_execution_context(payload: Vec<u8>) -> Option<Ve
         .map(|claims| vec![claims.backend_pid.to_string(), claims.transaction_id.to_string()])
 }
 
+/// Extract every signed Tenant Assertion v1 claim for a protected database verifier.
+///
+/// This is an untrusted parse result, never proof of identity. Numeric u32/u64
+/// claims are decimal strings to preserve their full ranges; byte arrays are
+/// lowercase hex. Authenticate the exact original payload before trusting fields.
+/// Do not grant this helper to application runtime roles.
+#[pg_extern(immutable, strict, parallel_safe)]
+fn snarg_pq_tenant_assertion_v1_claims(payload: Vec<u8>) -> Option<Vec<String>> {
+    tenant_assertion_v1::TenantAssertionV1::decode(&payload).ok().map(|claims| {
+        vec![
+            claims.tenant_id,
+            claims.subject_id,
+            claims.actor_type.to_string(),
+            claims.issuer,
+            claims.audience,
+            claims.key_id,
+            claims.operation_scope,
+            claims.issued_at.to_string(),
+            claims.expires_at.to_string(),
+            claims.backend_pid.to_string(),
+            claims.transaction_id.to_string(),
+            hex::encode(claims.nonce),
+            claims.membership_version.to_string(),
+            hex::encode(claims.decision_id),
+        ]
+    })
+}
+
 /// Return the SQL-visible version of the installed verifier provider.
 /// This is intentionally a small, stable metadata API that can be added by
 /// the 0.1.0-to-0.1.1 extension migration and checked after ALTER EXTENSION.
@@ -106,6 +134,32 @@ mod tests {
     #[pg_test]
     fn malformed_payload_has_no_execution_context() {
         assert!(super::snarg_pq_tenant_assertion_v1_execution_context(vec![0; 9]).is_none());
+    }
+
+    #[pg_test]
+    fn extracts_complete_claims_without_lossy_numeric_conversion() {
+        let (payload, _, _) = vector();
+        let claims = super::snarg_pq_tenant_assertion_v1_claims(payload).unwrap();
+        assert_eq!(claims.len(), 14);
+        assert_eq!(claims[0], "tenant-alpha");
+        assert_eq!(claims[1], "user-123");
+        assert_eq!(claims[2], "1");
+        assert_eq!(claims[3], "https://issuer.example");
+        assert_eq!(claims[4], "snarg-pq-postgresql");
+        assert_eq!(claims[5], "test-key-1");
+        assert_eq!(claims[6], "telemetry.events.read");
+        assert_eq!(claims[7], "1700000000");
+        assert_eq!(claims[8], "1700000060");
+        assert_eq!(claims[9], "4242");
+        assert_eq!(claims[10], "987654321");
+        assert_eq!(claims[11], "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff");
+        assert_eq!(claims[12], "7");
+        assert_eq!(claims[13], "102132435465768798a9bacbdcedfe0f");
+    }
+
+    #[pg_test]
+    fn malformed_payload_has_no_complete_claims() {
+        assert!(super::snarg_pq_tenant_assertion_v1_claims(vec![0; 9]).is_none());
     }
 
     #[pg_test]
