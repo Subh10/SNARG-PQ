@@ -266,16 +266,51 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .await
     .expect("resolve authority test membership");
 
+    let role_id: i64 = sqlx::query_scalar(
+        "INSERT INTO snarg_control.roles (role_key, status)
+         VALUES ('telemetry_reader', 'active')
+         RETURNING role_id",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("create active telemetry reader role");
+    let permission_id: i64 = sqlx::query_scalar(
+        "INSERT INTO snarg_control.permissions (resource_key, action_key, status)
+         VALUES ('telemetry.events', 'read', 'active')
+         RETURNING permission_id",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("create exact telemetry read permission");
+    sqlx::query(
+        "INSERT INTO snarg_control.role_permissions (role_id, permission_id)
+         VALUES ($1, $2)",
+    )
+    .bind(role_id)
+    .bind(permission_id)
+    .execute(&mut connection)
+    .await
+    .expect("bind exact permission to role");
+    sqlx::query(
+        "INSERT INTO snarg_control.membership_roles (tenant_id, membership_id, role_id)
+         VALUES ('authority-test', $1, $2)",
+    )
+    .bind(membership_id)
+    .bind(role_id)
+    .execute(&mut connection)
+    .await
+    .expect("grant telemetry reader role to membership");
+
     sqlx::query(
         "INSERT INTO snarg_control.authorization_decisions (
             backend_pid, transaction_id, consumed_challenge_id, assertion_decision_id,
             trust_anchor_id, trust_anchor_record_version, tenant_id, principal_id,
-            membership_id, actor_issuer, actor_subject, actor_type, resource_key,
+            membership_id, membership_version, actor_issuer, actor_subject, actor_type, resource_key,
             action_key, allowed, reason_code, authorization_epoch, catalogue_version,
             correlation_id
          ) VALUES (
             pg_backend_pid(), pg_current_xact_id(), 1, decode(repeat('ab', 16), 'hex'),
-            1, 1, 'authority-test', $1, $2, 'https://authority.example', 'actor-1',
+            1, 1, 'authority-test', $1, $2, 1, 'https://authority.example', 'actor-1',
             'human', 'telemetry.events', 'read', true, 'policy_allow', 1, 1,
             '11111111-1111-4111-8111-111111111111'
          )",
@@ -660,6 +695,126 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .rollback()
         .await
         .expect("rollback wrong-scope attempt");
+
+    // Exercise the production authorization API with a verifier-owned binding
+    // in the same backend and top-level transaction. The provider stub cannot
+    // authenticate bytes, so this test inserts the binding as its owner after
+    // consuming a real database-issued challenge.
+    let mut authority_tx = connection
+        .begin()
+        .await
+        .expect("begin transaction-bound authority decision");
+    let _: Vec<u8> = sqlx::query_scalar(
+        "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+             'https://issuer.example', 'key-v1', 'snarg-api'
+         )",
+    )
+    .fetch_one(&mut *authority_tx)
+    .await
+    .expect("lock registered trust anchor before authority challenge");
+    let consumed_challenge_id: i64 = sqlx::query_scalar(
+        "WITH issued AS (
+             SELECT issued_challenge_id
+               FROM snarg_identity.issue_tenant_assertion_challenge(
+                   decode(repeat('dd', 32), 'hex'),
+                   'https://issuer.example', 'snarg-api', 'telemetry.events.read'
+               )
+         )
+         SELECT consumed_challenge_id
+           FROM snarg_identity.consume_tenant_assertion_challenge(
+               decode(repeat('dd', 32), 'hex'),
+               'https://issuer.example', 'snarg-api', 'telemetry.events.read'
+           )",
+    )
+    .fetch_one(&mut *authority_tx)
+    .await
+    .expect("consume database-issued authority challenge");
+    let (backend_pid, transaction_id): (i32, String) = sqlx::query_as(
+        "SELECT pg_backend_pid(), pg_current_xact_id()::text",
+    )
+    .fetch_one(&mut *authority_tx)
+    .await
+    .expect("read exact backend and top-level transaction");
+    let (trust_anchor_id, trust_anchor_version): (i64, i64) = sqlx::query_as(
+        "SELECT trust_anchor_id, record_version
+           FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+               'https://issuer.example', 'key-v1', 'snarg-api'
+           )",
+    )
+    .fetch_one(&mut *authority_tx)
+    .await
+    .expect("read trusted anchor identity and immutable version");
+    sqlx::query("SET LOCAL ROLE snarg_identity_owner")
+        .execute(&mut *authority_tx)
+        .await
+        .expect("assume verifier owner to create test binding");
+    sqlx::query(
+        "INSERT INTO snarg_identity.verified_tenant_assertion_bindings (
+            backend_pid, transaction_id, consumed_challenge_id, tenant_id,
+            subject_id, actor_type, issuer, audience, operation_scope,
+            membership_version, trust_anchor_id, trust_anchor_record_version,
+            assertion_decision_id, nonce_sha256, verified_at
+         ) VALUES (
+            $1, $2::xid8, $3, 'authority-test', 'actor-1', 1,
+            'https://issuer.example', 'snarg-api', 'telemetry.events.read',
+            '1', $4, $5, decode(repeat('ef', 16), 'hex'),
+            decode(repeat('dd', 32), 'hex'), clock_timestamp()
+         )",
+    )
+    .bind(backend_pid)
+    .bind(&transaction_id)
+    .bind(consumed_challenge_id)
+    .bind(trust_anchor_id)
+    .bind(trust_anchor_version)
+    .execute(&mut *authority_tx)
+    .await
+    .expect("insert verifier-owned transaction-bound test evidence");
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *authority_tx)
+        .await
+        .expect("assume authority function owner for API acceptance");
+    let (allowed, reason, decision_uuid): (bool, String, uuid::Uuid) = sqlx::query_as(
+        "SELECT allowed, reason_code, decision_uuid
+           FROM snarg_control.authorize_current_operation_v1(
+               'telemetry.events', 'read',
+               '22222222-2222-4222-8222-222222222222'::uuid,
+               'authority-acceptance-1'
+           )",
+    )
+    .fetch_one(&mut *authority_tx)
+    .await
+    .expect("authorize exact scoped operation from verifier binding");
+    assert!(allowed, "active membership with exact role permission should allow");
+    assert_eq!(reason, "policy_allow");
+    let audited_decision: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM snarg_control.authorization_decisions d
+             JOIN snarg_control.authority_audit a
+               ON a.correlation_id = d.correlation_id
+             JOIN snarg_control.authority_audit_outbox o
+               ON o.event_id = a.event_id
+             WHERE d.decision_uuid = $1
+               AND d.allowed
+               AND d.membership_version = 1
+         )",
+    )
+    .bind(decision_uuid)
+    .fetch_one(&mut *authority_tx)
+    .await
+    .expect("verify decision, audit and outbox atomic linkage");
+    assert!(audited_decision);
+    authority_tx
+        .commit()
+        .await
+        .expect("commit authorized transaction and clear ephemeral binding");
+
+    let stale_binding_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM snarg_identity.verified_tenant_assertion_bindings",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("verify deferred binding cleanup at commit");
+    assert_eq!(stale_binding_count, 0, "binding must not survive commit");
 
     // A rollback discards issuance. A fresh transaction gets a new challenge
     // and can consume it exactly once before commit.
