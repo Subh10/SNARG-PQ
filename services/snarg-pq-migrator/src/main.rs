@@ -77,7 +77,7 @@ mod tests {
 
     #[test]
     fn production_migrator_embeds_the_reviewed_identity_and_authority_schema_migrations() {
-        assert_eq!(MIGRATOR.migrations.len(), 5);
+        assert_eq!(MIGRATOR.migrations.len(), 6);
         assert_eq!(
             MIGRATOR.migrations[0].description,
             "production identity trust anchor registry"
@@ -97,6 +97,10 @@ mod tests {
         assert_eq!(
             MIGRATOR.migrations[4].description,
             "production tenant authority schema"
+        );
+        assert_eq!(
+            MIGRATOR.migrations[5].description,
+            "transaction bound tenant authorization api"
         );
     }
 }
