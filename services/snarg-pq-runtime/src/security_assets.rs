@@ -20,7 +20,7 @@ use crate::{
         verify_and_consume_tenant_assertion_v1,
     },
 };
-use snarg_pq_core::tenant_assertion_v1::{DOMAIN, TenantAssertionV1};
+use snarg_pq_core::tenant_assertion_v1::TenantAssertionV1;
 
 #[derive(Clone)]
 pub struct SecurityApiConfig {
@@ -313,7 +313,7 @@ pub struct ReadSecurityAssetQuery {
     pub request_id: Option<String>,
 }
 
-pub async fn create_security_asset(
+pub(crate) async fn create_security_asset(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(request): Json<CreateSecurityAssetRequest>,
@@ -392,7 +392,7 @@ pub async fn create_security_asset(
     }
 }
 
-pub async fn get_security_asset(
+pub(crate) async fn get_security_asset(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(asset_id): Path<String>,
@@ -438,21 +438,19 @@ pub async fn get_security_asset(
                 );
             }
         };
-    let result: Result<
-        (
-            bool,
-            String,
-            bool,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            String,
-        ),
-        sqlx::Error,
-    > = sqlx::query_as(
+    type SecurityAssetReadRow = (
+        bool,
+        String,
+        bool,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        String,
+    );
+    let result: Result<SecurityAssetReadRow, sqlx::Error> = sqlx::query_as(
         "SELECT allowed, reason_code, found, asset_id::text AS asset_id,
                 asset_type, asset_name, external_identifier, metadata::text AS metadata,
                 created_at::text AS created_at, decision_uuid::text AS decision_uuid
