@@ -183,6 +183,28 @@ async fn bootstrap_preflight_accepts_least_privilege_roles_and_rejects_unsafe_me
         .await
         .expect("remove unexpected runtime membership");
 
+    // A two-edge path must also fail closed: runtime -> intermediary -> owner.
+    sqlx::query(&format!("GRANT {EXTRA_ROLE} TO {}", RUNTIMES[2]))
+        .execute(&mut admin)
+        .await
+        .expect("grant intermediary role to runtime");
+    sqlx::query(&format!("GRANT {OWNER} TO {EXTRA_ROLE}"))
+        .execute(&mut admin)
+        .await
+        .expect("make intermediary a member of the authority owner");
+    assert!(
+        verify_bootstrap_roles(&mut admin).await.is_err(),
+        "preflight must reject transitive runtime-to-owner membership"
+    );
+    sqlx::query(&format!("REVOKE {OWNER} FROM {EXTRA_ROLE}"))
+        .execute(&mut admin)
+        .await
+        .expect("remove intermediary owner membership");
+    sqlx::query(&format!("REVOKE {EXTRA_ROLE} FROM {}", RUNTIMES[2]))
+        .execute(&mut admin)
+        .await
+        .expect("remove intermediary runtime membership");
+
     sqlx::query(&format!("GRANT {EXTRA_ROLE} TO {OWNER}"))
         .execute(&mut admin)
         .await
