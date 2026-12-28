@@ -271,10 +271,10 @@ BEGIN
         UPDATE snarg_control.memberships
            SET membership_version = membership_version + 1
          WHERE membership_id = v_target_membership_id;
-        UPDATE snarg_control.tenant_authority_state
-           SET authorization_epoch = authorization_epoch + 1,
+        UPDATE snarg_control.tenant_authority_state AS authority_state
+           SET authorization_epoch = authority_state.authorization_epoch + 1,
                updated_at = clock_timestamp()
-         WHERE tenant_id = v_binding.tenant_id;
+         WHERE authority_state.tenant_id = v_binding.tenant_id;
         INSERT INTO snarg_control.authority_audit (
             tenant_id, backend_pid, transaction_id, consumed_challenge_id,
             assertion_decision_id, trust_anchor_id, trust_anchor_record_version,
