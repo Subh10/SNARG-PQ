@@ -354,6 +354,14 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .fetch_one(&mut connection)
     .await
     .expect("create active telemetry reader role");
+    let target_role_id: i64 = sqlx::query_scalar(
+        "INSERT INTO snarg_control.roles (role_key, status)
+         VALUES ('telemetry_observer', 'active')
+         RETURNING role_id",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("create distinct target role for delegated grant acceptance");
     let permission_id: i64 = sqlx::query_scalar(
         "INSERT INTO snarg_control.permissions (resource_key, action_key, status)
          VALUES ('telemetry.events', 'read', 'active')
@@ -1230,7 +1238,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     ) = sqlx::query_as(
         "SELECT allowed, reason_code, assignment_id, decision_uuid::text, authorization_epoch
            FROM snarg_control.manage_current_membership_role_v1(
-             'https://issuer.example', 'target-1', 'telemetry_reader', 'grant',
+             'https://issuer.example', 'target-1', 'telemetry_observer', 'grant',
              '55555555-5555-4555-8555-555555555555'::uuid, 'role-grant-acceptance'
            )",
     ).fetch_one(&mut *role_grant_tx).await.expect("grant delegated role");
@@ -1255,7 +1263,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     ) = sqlx::query_as(
         "SELECT allowed, reason_code, assignment_id, decision_uuid::text, authorization_epoch
            FROM snarg_control.manage_current_membership_role_v1(
-             'https://issuer.example', 'target-1', 'telemetry_reader', 'revoke',
+             'https://issuer.example', 'target-1', 'telemetry_observer', 'revoke',
              '66666666-6666-4666-8666-666666666666'::uuid, 'role-revoke-acceptance'
            )",
     ).fetch_one(&mut *role_revoke_tx).await.expect("revoke delegated role");
@@ -1280,7 +1288,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     ) = sqlx::query_as(
         "SELECT allowed, reason_code, assignment_id, decision_uuid::text, authorization_epoch
            FROM snarg_control.manage_current_membership_role_v1(
-             'https://issuer.example', 'target-1', 'telemetry_reader', 'grant',
+             'https://issuer.example', 'target-1', 'telemetry_observer', 'grant',
              '77777777-7777-4777-8777-777777777777'::uuid, 'role-regrant-acceptance'
            )",
     ).fetch_one(&mut *role_regrant_tx).await.expect("re-grant delegated role");
@@ -1292,7 +1300,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         "SELECT count(*), count(*) FILTER (WHERE revoked_at IS NULL)
            FROM snarg_control.membership_roles
           WHERE tenant_id='authority-test' AND membership_id=$1 AND role_id=$2",
-    ).bind(provision_membership_id).bind(role_id)
+    ).bind(provision_membership_id).bind(target_role_id)
       .fetch_one(&mut *role_regrant_tx).await.expect("verify retained role episodes");
     assert_eq!(episode_counts, (2, 1));
     let role_audit_count: i64 = sqlx::query_scalar(
