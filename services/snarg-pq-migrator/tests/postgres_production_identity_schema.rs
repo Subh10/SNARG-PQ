@@ -194,13 +194,12 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
             .execute(&mut connection)
             .await
             .expect("remove temporary database CREATE privilege");
-        let owner_retains_database_create: bool = sqlx::query_scalar(
-            "SELECT has_database_privilege($1, current_database(), 'CREATE')",
-        )
-        .bind(owner)
-        .fetch_one(&mut connection)
-        .await
-        .expect("inspect temporary database CREATE grant removal");
+        let owner_retains_database_create: bool =
+            sqlx::query_scalar("SELECT has_database_privilege($1, current_database(), 'CREATE')")
+                .bind(owner)
+                .fetch_one(&mut connection)
+                .await
+                .expect("inspect temporary database CREATE grant removal");
         assert!(
             !owner_retains_database_create,
             "schema owner must not retain database CREATE"
