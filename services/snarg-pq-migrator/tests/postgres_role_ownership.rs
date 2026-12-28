@@ -174,14 +174,13 @@ async fn sqlx_ledger_and_schema_owners_are_separated() {
         "migrator must not receive ledger-owner membership"
     );
 
-    let has_required_ledger_dml: bool = sqlx::query_scalar(
-        "SELECT has_table_privilege($1, $2, 'SELECT,INSERT,UPDATE,DELETE')",
-    )
-    .bind(MIGRATOR_ROLE)
-    .bind(format!("{LEDGER_SCHEMA}._sqlx_migrations"))
-    .fetch_one(&mut admin)
-    .await
-    .expect("inspect exact SQLx ledger DML privileges");
+    let has_required_ledger_dml: bool =
+        sqlx::query_scalar("SELECT has_table_privilege($1, $2, 'SELECT,INSERT,UPDATE,DELETE')")
+            .bind(MIGRATOR_ROLE)
+            .bind(format!("{LEDGER_SCHEMA}._sqlx_migrations"))
+            .fetch_one(&mut admin)
+            .await
+            .expect("inspect exact SQLx ledger DML privileges");
     assert!(
         has_required_ledger_dml,
         "migrator must have only the ledger DML path required by SQLx"
