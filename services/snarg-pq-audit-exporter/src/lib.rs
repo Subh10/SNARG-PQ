@@ -50,6 +50,16 @@ impl Config {
         config.database_ca = Some(PathBuf::from(required_env("SNARG_AUDIT_DATABASE_CA")?));
         config.database_client_cert = Some(PathBuf::from(required_env("SNARG_AUDIT_DATABASE_CLIENT_CERT")?));
         config.database_client_key = Some(PathBuf::from(required_env("SNARG_AUDIT_DATABASE_CLIENT_KEY")?));
+        config.retention_days = required_env("SNARG_AUDIT_RETENTION_DAYS")?
+            .parse::<i64>().map_err(|_| "SNARG_AUDIT_RETENTION_DAYS must be a positive integer")?;
+        if !(365..=36500).contains(&config.retention_days) {
+            return Err("SNARG_AUDIT_RETENTION_DAYS must be at least 365 days and no more than 36500".into());
+        }
+        config.tenant_stream = match required_env("SNARG_AUDIT_STREAM_KIND")?.as_str() {
+            "system" => None,
+            "tenant" => Some(required_env("SNARG_AUDIT_STREAM_TENANT")?),
+            _ => return Err("SNARG_AUDIT_STREAM_KIND must be either tenant or system".into()),
+        };
         Ok(config)
     }
 
@@ -61,15 +71,6 @@ impl Config {
             }
             Ok(value)
         }
-        let retention_days = required("SNARG_AUDIT_RETENTION_DAYS")?
-            .parse::<i64>()
-            .map_err(|_| "SNARG_AUDIT_RETENTION_DAYS must be a positive integer")?;
-        if !(365..=36500).contains(&retention_days) {
-            return Err(
-                "SNARG_AUDIT_RETENTION_DAYS must be at least 365 days and no more than 36500"
-                    .into(),
-            );
-        }
         let config = Self {
             database_url: None,
             database_ca: None,
@@ -78,15 +79,11 @@ impl Config {
             archive_bucket: required("SNARG_AUDIT_ARCHIVE_BUCKET")?,
             archive_endpoint: required("SNARG_AUDIT_ARCHIVE_ENDPOINT")?,
             archive_region: required("SNARG_AUDIT_ARCHIVE_REGION")?,
-            retention_days,
+            retention_days: 365,
             openbao_addr: required("SNARG_AUDIT_OPENBAO_ADDR")?,
             openbao_token: required("SNARG_AUDIT_OPENBAO_TOKEN")?,
             openbao_transit_key: required("SNARG_AUDIT_OPENBAO_TRANSIT_KEY")?,
-            tenant_stream: match required("SNARG_AUDIT_STREAM_KIND")?.as_str() {
-                "system" => None,
-                "tenant" => Some(required("SNARG_AUDIT_STREAM_TENANT")?),
-                _ => return Err("SNARG_AUDIT_STREAM_KIND must be either tenant or system".into()),
-            },
+            tenant_stream: None,
         };
         if !config.archive_endpoint.starts_with("https://")
             || !config.openbao_addr.starts_with("https://")
