@@ -322,6 +322,8 @@ async fn production_verifier_authenticates_dynamic_challenge_and_enforces_runtim
         .expect("assume restricted runtime role for direct-access checks");
     for statement in [
         "SELECT * FROM snarg_identity.tenant_assertion_challenges",
+        "SELECT * FROM snarg_identity.issue_tenant_assertion_challenge(decode(repeat('00',32),'hex'), 'https://production-test-issuer.example', 'snarg-pq-postgresql', 'telemetry.events.read')",
+        "SELECT * FROM snarg_identity.consume_tenant_assertion_challenge(decode(repeat('00',32),'hex'), 'https://production-test-issuer.example', 'snarg-pq-postgresql', 'telemetry.events.read')",
         "SELECT * FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(\
              'https://production-test-issuer.example', 'provider-acceptance-key', 'snarg-pq-postgresql')",
         "SELECT snarg_provider.snarg_pq_verify_tenant_assertion_v1(\
