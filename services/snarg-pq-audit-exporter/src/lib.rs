@@ -75,7 +75,7 @@ impl Config {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct ClaimedEvent {
     pub event_id: i64,
     pub event_uuid: Uuid,
