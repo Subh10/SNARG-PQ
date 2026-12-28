@@ -280,6 +280,18 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .expect("resolve active trust anchor");
     assert_eq!(resolved_key.len(), 32);
 
+    let wrong_audience = sqlx::query_scalar::<_, Vec<u8>>(
+        "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+             'https://issuer.example', 'key-v1', 'wrong-audience'
+         )",
+    )
+    .fetch_optional(&mut connection)
+    .await;
+    assert!(
+        wrong_audience.is_err(),
+        "an unregistered audience must fail closed"
+    );
+
     let mut overlap_tx = connection
         .begin()
         .await
@@ -331,6 +343,17 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .execute(&mut connection)
     .await
     .expect("allow attributed terminal revocation");
+    let revoked_resolution = sqlx::query_scalar::<_, Vec<u8>>(
+        "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+             'https://issuer.example', 'key-v1', 'snarg-api'
+         )",
+    )
+    .fetch_optional(&mut connection)
+    .await;
+    assert!(
+        revoked_resolution.is_err(),
+        "a revoked trust anchor must no longer resolve"
+    );
     let reactivation = sqlx::query(
         "UPDATE snarg_identity.trust_anchor_revisions
          SET lifecycle_state = 'active',
