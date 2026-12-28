@@ -97,9 +97,7 @@ CREATE TABLE snarg_control.authorization_decisions (
     decision_uuid uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE,
     backend_pid integer NOT NULL CHECK (backend_pid > 0),
     transaction_id xid8 NOT NULL,
-    consumed_challenge_id bigint NOT NULL
-        REFERENCES snarg_identity.tenant_assertion_challenges(challenge_id)
-        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    consumed_challenge_id bigint NOT NULL CHECK (consumed_challenge_id > 0),
     assertion_decision_id bytea NOT NULL
         CHECK (octet_length(assertion_decision_id) BETWEEN 16 AND 64),
     trust_anchor_id bigint NOT NULL CHECK (trust_anchor_id > 0),
@@ -184,9 +182,7 @@ CREATE TABLE snarg_control.authority_audit (
         ON UPDATE RESTRICT ON DELETE RESTRICT,
     backend_pid integer CHECK (backend_pid IS NULL OR backend_pid > 0),
     transaction_id xid8,
-    consumed_challenge_id bigint
-        REFERENCES snarg_identity.tenant_assertion_challenges(challenge_id)
-        ON UPDATE RESTRICT ON DELETE RESTRICT,
+    consumed_challenge_id bigint CHECK (consumed_challenge_id IS NULL OR consumed_challenge_id > 0),
     assertion_decision_id bytea
         CHECK (assertion_decision_id IS NULL OR octet_length(assertion_decision_id) BETWEEN 16 AND 64),
     trust_anchor_id bigint CHECK (trust_anchor_id IS NULL OR trust_anchor_id > 0),
