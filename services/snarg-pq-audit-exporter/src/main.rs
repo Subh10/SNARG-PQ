@@ -11,7 +11,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let mut args = std::env::args().skip(1);
     let command = args.next().unwrap_or_else(|| "export".to_owned());
-    let config = Config::from_env().map_err(std::io::Error::other)?;
+    let config = if command == "export" { Config::from_env() } else { Config::from_archive_env() }.map_err(std::io::Error::other)?;
     let exporter = Exporter::new(config).await?;
 
     match command.as_str() {
