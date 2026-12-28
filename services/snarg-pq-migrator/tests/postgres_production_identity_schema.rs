@@ -1049,13 +1049,25 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .commit()
         .await
         .expect("commit membership provisioning");
+    let mut epoch_tx = connection
+        .begin()
+        .await
+        .expect("begin authority epoch verification");
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *epoch_tx)
+        .await
+        .expect("assume authority owner to verify persisted epoch");
     let persisted_epoch: i64 = sqlx::query_scalar(
         "SELECT authorization_epoch FROM snarg_control.tenant_authority_state
           WHERE tenant_id = 'authority-test'",
     )
-    .fetch_one(&mut connection)
+    .fetch_one(&mut *epoch_tx)
     .await
     .expect("read epoch after membership provisioning");
+    epoch_tx
+        .commit()
+        .await
+        .expect("finish authority epoch verification");
     assert_eq!(persisted_epoch, provision_epoch);
 
     let mut stale_version_tx = connection
