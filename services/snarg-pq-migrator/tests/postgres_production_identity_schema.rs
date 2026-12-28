@@ -209,6 +209,22 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .await
     .expect("inspect resolver PUBLIC execute privilege");
     assert!(!public_can_resolve, "PUBLIC must not execute the resolver");
+    for signature in [
+        "snarg_identity.issue_tenant_assertion_challenge(bytea,text,text,text)",
+        "snarg_identity.consume_tenant_assertion_challenge(bytea,text,text,text)",
+    ] {
+        let public_can_execute: bool = sqlx::query_scalar(
+            "SELECT has_function_privilege('public', $1, 'EXECUTE')",
+        )
+        .bind(signature)
+        .fetch_one(&mut connection)
+        .await
+        .expect("inspect challenge function PUBLIC execute privilege");
+        assert!(
+            !public_can_execute,
+            "PUBLIC must not execute protected challenge functions"
+        );
+    }
 
     sqlx::query(
         "CREATE ROLE snarg_identity_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
