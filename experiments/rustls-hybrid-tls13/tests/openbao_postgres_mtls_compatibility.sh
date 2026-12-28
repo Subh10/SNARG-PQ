@@ -126,8 +126,8 @@ sudo pg_ctlcluster 16 main restart
 
 # Resolve fixture OIDs as the database owner: the exporter intentionally lacks
 # schema USAGE, so PostgreSQL hides the fixture relation from its catalogs.
-FIXTURE_SCHEMA_OID="$(sudo -u postgres psql -d snarg_pgsodium_smoke -Atqc \"SELECT oid FROM pg_namespace WHERE nspname = 'audit_exporter_acl_fixture'\")"
-SOURCE_AUDIT_OID="$(sudo -u postgres psql -d snarg_pgsodium_smoke -Atqc \"SELECT 'audit_exporter_acl_fixture.source_audit'::regclass::oid\")"
+FIXTURE_SCHEMA_OID="$(sudo -u postgres psql -d snarg_pgsodium_smoke -Atqc "SELECT oid FROM pg_namespace WHERE nspname = 'audit_exporter_acl_fixture'")"
+SOURCE_AUDIT_OID="$(sudo -u postgres psql -d snarg_pgsodium_smoke -Atqc "SELECT 'audit_exporter_acl_fixture.source_audit'::regclass::oid")"
 [[ -n "$FIXTURE_SCHEMA_OID" && -n "$SOURCE_AUDIT_OID" ]] || { echo "FAIL: could not resolve exporter ACL fixture OIDs"; exit 1; }
 
 export PGHOST=127.0.0.1 PGPORT=5432 PGDATABASE=snarg_pgsodium_smoke PGUSER=snarg_audit_exporter
