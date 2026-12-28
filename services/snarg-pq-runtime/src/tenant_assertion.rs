@@ -13,7 +13,7 @@
 
 use snarg_pq_core::{
     challenge_v1::{ChallengeGenerationError, ChallengeMaterial},
-    tenant_assertion_v1::IssuedChallengeContext,
+    tenant_assertion_v1::{IssuedChallengeContext, TenantAssertionV1},
 };
 use sqlx::{Row, postgres::PgRow};
 
@@ -107,6 +107,16 @@ impl IssuedTenantAssertionChallenge {
     /// Database-derived timestamps, backend PID, and top-level xid8.
     pub fn context(&self) -> IssuedChallengeContext {
         self.context
+    }
+
+    /// Bind the exact nonce and PostgreSQL transaction context into a v1
+    /// assertion. This overwrites all four transaction-bound fields so callers
+    /// cannot accidentally sign caller-selected PID, xid8, timestamps, or nonce.
+    pub fn bind_assertion(
+        &self,
+        assertion: &mut TenantAssertionV1,
+    ) -> Result<(), snarg_pq_core::tenant_assertion_v1::AssertionError> {
+        assertion.bind_issued_challenge(self.context, &self.material)
     }
 }
 
