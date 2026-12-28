@@ -11,10 +11,10 @@ use aws_lc_rs::{
     signature::{Ed25519KeyPair, KeyPair},
 };
 use sha2::{Digest, Sha256};
-use snarg_pq_core::tenant_assertion_v1::{DOMAIN, IssuedChallengeContext, TenantAssertionV1};
+use snarg_pq_core::tenant_assertion_v1::{DOMAIN, TenantAssertionV1};
 use snarg_pq_runtime::tenant_assertion::{
-    ExpectedTenantAssertion, issue_tenant_assertion_challenge,
-    verify_and_consume_tenant_assertion_v1,
+    ExpectedTenantAssertion, IssuedTenantAssertionChallenge,
+    issue_tenant_assertion_challenge, verify_and_consume_tenant_assertion_v1,
 };
 use sqlx::{Connection, PgConnection};
 
@@ -27,8 +27,7 @@ const SCOPE: &str = "telemetry.events.read";
 
 fn signed_payload(
     key_pair: &Ed25519KeyPair,
-    nonce: [u8; 32],
-    context: IssuedChallengeContext,
+    challenge: &IssuedTenantAssertionChallenge,
 ) -> (Vec<u8>, Vec<u8>) {
     let assertion = TenantAssertionV1 {
         tenant_id: TENANT.into(),
@@ -38,14 +37,18 @@ fn signed_payload(
         audience: AUDIENCE.into(),
         key_id: KEY_ID.into(),
         operation_scope: SCOPE.into(),
-        issued_at: context.issued_at,
-        expires_at: context.expires_at,
-        backend_pid: context.backend_pid,
-        transaction_id: context.transaction_id,
-        nonce,
+        issued_at: 1,
+        expires_at: 2,
+        backend_pid: 1,
+        transaction_id: 1,
+        nonce: [0; 32],
         membership_version: 7,
         decision_id: [0x42; 16],
     };
+    let mut assertion = assertion;
+    challenge
+        .bind_assertion(&mut assertion)
+        .expect("bind DB-issued nonce and transaction context");
     let payload = assertion.encode().expect("encode valid Tenant Assertion v1");
     let mut message = Vec::with_capacity(DOMAIN.len() + payload.len());
     message.extend_from_slice(DOMAIN);
@@ -169,9 +172,8 @@ async fn production_runtime_api_authenticates_dynamic_challenges_and_enforces_da
     assert_eq!(context.backend_pid as i32, live_context.0);
     assert_eq!(context.transaction_id.to_string(), live_context.1);
 
-    let nonce = *challenge.nonce_bytes();
-    let digest = Sha256::digest(nonce).to_vec();
-    let (payload, signature) = signed_payload(&key_pair, nonce, context);
+    let digest = Sha256::digest(challenge.nonce_bytes()).to_vec();
+    let (payload, signature) = signed_payload(&key_pair, &challenge);
 
     let mut invalid_signature = signature.clone();
     invalid_signature[0] ^= 1;
@@ -324,9 +326,8 @@ async fn production_runtime_api_authenticates_dynamic_challenges_and_enforces_da
         .await
         .expect("issue rollback challenge through runtime API");
     let rollback_context = rollback_challenge.context();
-    let rollback_nonce = *rollback_challenge.nonce_bytes();
     let (rollback_payload, rollback_signature) =
-        signed_payload(&key_pair, rollback_nonce, rollback_context);
+        signed_payload(&key_pair, &rollback_challenge);
     verify_and_consume_tenant_assertion_v1(
         &mut rollback_tx,
         &rollback_payload,
