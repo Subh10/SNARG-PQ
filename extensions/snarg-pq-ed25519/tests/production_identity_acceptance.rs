@@ -283,6 +283,10 @@ async fn production_verifier_authenticates_dynamic_challenge_and_enforces_runtim
              decode('00','hex'), decode('00','hex'), decode('00','hex'))",
         "SELECT snarg_provider.snarg_pq_tenant_assertion_v1_claims(decode('00','hex'))",
     ] {
+        sqlx::query("SAVEPOINT direct_access_denial")
+            .execute(&mut *denied)
+            .await
+            .expect("create direct-access denial savepoint");
         assert!(
             sqlx::query(statement).fetch_optional(&mut *denied).await.is_err(),
             "runtime unexpectedly executed direct identity/provider access: {statement}"
@@ -290,11 +294,11 @@ async fn production_verifier_authenticates_dynamic_challenge_and_enforces_runtim
         sqlx::query("ROLLBACK TO SAVEPOINT direct_access_denial")
             .execute(&mut *denied)
             .await
-            .ok();
-        sqlx::query("SAVEPOINT direct_access_denial")
+            .expect("restore transaction after denied direct access");
+        sqlx::query("RELEASE SAVEPOINT direct_access_denial")
             .execute(&mut *denied)
             .await
-            .expect("restore savepoint after denied direct access");
+            .expect("release direct-access denial savepoint");
     }
     denied.rollback().await.expect("rollback direct-access checks");
 
