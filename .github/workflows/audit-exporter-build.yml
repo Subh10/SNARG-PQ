@@ -6,6 +6,8 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "services/snarg-pq-audit-exporter/**"
+      - "services/snarg-pq-runtime/**"
+      - "services/snarg-pq-migrator/**"
       - ".github/workflows/audit-exporter-build.yml"
   push:
     branches:
@@ -32,6 +34,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.87.0
       - uses: Swatinem/rust-cache@v2
       - name: Compile exporter
-        run: cargo check -p snarg-pq-audit-exporter
+        run: cargo check -p snarg-pq-audit-exporter -p snarg-pq-runtime -p snarg-pq-migrator
       - name: Run exporter unit tests
-        run: cargo test -p snarg-pq-audit-exporter
+        run: cargo test -p snarg-pq-audit-exporter -p snarg-pq-runtime -p snarg-pq-migrator
