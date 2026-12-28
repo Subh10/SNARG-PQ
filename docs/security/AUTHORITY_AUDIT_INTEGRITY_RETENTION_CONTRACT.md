@@ -111,7 +111,7 @@ Do not implement the database login or choose a specific authentication adapter 
 This section is a design contract, not an implemented exporter or proof of authentication. F-04 remains open until the chosen deployment adapter, constrained claim/acknowledgement functions, immutable archive, signing, retention, and recovery evidence pass review.
 
 
-## 8. Self-hosted reference authentication profile (candidate; not yet approved)
+## 8. Self-hosted reference authentication profile (candidate; compatibility validated in CI only)
 
 The first self-hosted reference profile to validate is:
 
@@ -121,9 +121,11 @@ The first self-hosted reference profile to validate is:
 - Private keys are generated and held by the workload's protected key store where supported; they are not placed in the database, source repository, container image, or outbox.
 - Certificate issuance, renewal, expiry, revocation distribution, trust-bundle rotation, and emergency disablement are owned by the deployment identity operator, separately from database and archive operators.
 
-This is a candidate profile, not a claim that OpenBao/PostgreSQL compatibility or revocation behavior has been tested in this repository. Do not deploy it or issue production credentials based solely on this document.
+This candidate profile has passed the disposable PostgreSQL 16 CI compatibility spike on commit `472b323012d04d9120db8834e5ff786b1c3f9fb5` (workflow run `52358176821`), including certificate mapping, negative identity/CA cases, expiry, CRL revocation after PostgreSQL reload, renewal, and CA overlap/cutover. The test used PostgreSQL 16.16 and OpenBao 2.7.4; the observed OpenBao image digest was `sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908`.
 
-### Required compatibility spike before implementation
+This is compatibility evidence for a disposable CI profile, not production approval. It does not establish a production revocation-propagation SLO, production key custody, deployment-region trust configuration, immutable image pinning in the workflow, or an operational runbook. Do not deploy it or issue production credentials based solely on this document.
+
+### Compatibility spike evidence (passed; production approval remains separate)
 
 1. Pin the supported OpenBao and PostgreSQL versions and document the exact PKI issuance, certificate subject/SAN, TTL, renewal, and CA-chain configuration.
 2. In the PostgreSQL 16 CI environment, configure TLS client-certificate verification and certificate authentication; prove a valid exporter certificate maps only to the intended login.
