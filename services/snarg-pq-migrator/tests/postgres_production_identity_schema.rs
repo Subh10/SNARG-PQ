@@ -307,6 +307,25 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .execute(&mut connection)
     .await
     .expect("delegate membership provisioning to test actor role");
+
+    sqlx::query(
+        "INSERT INTO snarg_control.permissions (resource_key, action_key, status)
+         VALUES ('tenant.membership_roles', 'grant', 'active'),
+                ('tenant.membership_roles', 'revoke', 'active')",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create delegated membership-role administration permissions");
+    sqlx::query(
+        "INSERT INTO snarg_control.role_permissions (role_id, permission_id)
+         SELECT $1, permission_id FROM snarg_control.permissions
+          WHERE resource_key = 'tenant.membership_roles'
+            AND action_key IN ('grant', 'revoke')",
+    )
+    .bind(role_id)
+    .execute(&mut connection)
+    .await
+    .expect("delegate membership-role grant and revoke to test actor role");
     sqlx::query(
         "INSERT INTO snarg_control.principals (issuer, subject, principal_type, status)
          VALUES ('https://issuer.example', 'target-1', 'human', 'active')",
@@ -589,6 +608,69 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         !runtime_can_authorize,
         "runtime must not execute unaccepted authorization API"
     );
+
+    let role_admin_owner: String = sqlx::query_scalar(
+        "SELECT r.rolname FROM pg_proc p
+         JOIN pg_namespace n ON n.oid=p.pronamespace
+         JOIN pg_roles r ON r.oid=p.proowner
+         WHERE n.nspname='snarg_control'
+           AND p.proname='manage_current_membership_role_v1'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect membership-role administration function owner");
+    assert_eq!(role_admin_owner, "snarg_control_owner");
+
+    let role_admin_is_definer: bool = sqlx::query_scalar(
+        "SELECT p.prosecdef FROM pg_proc p
+         JOIN pg_namespace n ON n.oid=p.pronamespace
+         WHERE n.nspname='snarg_control'
+           AND p.proname='manage_current_membership_role_v1'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect membership-role SECURITY DEFINER flag");
+    assert!(role_admin_is_definer);
+
+    let role_admin_public_execute: bool = sqlx::query_scalar(
+        "SELECT has_function_privilege(
+            'public',
+            'snarg_control.manage_current_membership_role_v1(text,text,text,text,uuid,text)',
+            'EXECUTE'
+        )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect membership-role API PUBLIC execution");
+    assert!(!role_admin_public_execute, "PUBLIC must not execute role administration");
+
+    let role_admin_runtime_execute: bool = sqlx::query_scalar(
+        "SELECT has_function_privilege(
+            'snarg_identity_runtime',
+            'snarg_control.manage_current_membership_role_v1(text,text,text,text,uuid,text)',
+            'EXECUTE'
+        )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect membership-role API runtime execution");
+    assert!(!role_admin_runtime_execute, "runtime must not execute role administration");
+
+    let assignment_episode_shape: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM pg_attribute
+             WHERE attrelid='snarg_control.membership_roles'::regclass
+               AND attname='assignment_id' AND attidentity='a'
+        ) AND EXISTS (
+            SELECT 1 FROM pg_indexes
+             WHERE schemaname='snarg_control'
+               AND indexname='membership_roles_one_active_assignment_uq'
+        )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect retained role assignment episode model");
+    assert!(assignment_episode_shape);
     let runtime_can_verify: bool = sqlx::query_scalar(
         "SELECT has_function_privilege(
              'snarg_identity_runtime',
