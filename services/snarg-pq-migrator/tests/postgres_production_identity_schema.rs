@@ -1226,7 +1226,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .await
         .expect("assume authority owner for role grant");
     let (grant_allowed, grant_reason, first_assignment_id, _grant_decision, grant_epoch): (
-        bool, String, i64, String, i64
+        bool, String, Option<i64>, String, i64
     ) = sqlx::query_as(
         "SELECT allowed, reason_code, assignment_id, decision_uuid::text, authorization_epoch
            FROM snarg_control.manage_current_membership_role_v1(
@@ -1236,6 +1236,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     ).fetch_one(&mut *role_grant_tx).await.expect("grant delegated role");
     assert!(grant_allowed, "delegated role grant should allow: {grant_reason}");
     assert_eq!(grant_reason, "policy_allow");
+    let first_assignment_id = first_assignment_id.expect("allowed grant returns assignment ID");
     role_grant_tx.commit().await.expect("commit role grant");
 
     let mut role_revoke_tx = connection.begin().await.expect("begin role revoke");
@@ -1250,7 +1251,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .await
         .expect("assume authority owner for role revoke");
     let (revoke_allowed, revoke_reason, revoked_assignment_id, _revoke_decision, revoke_epoch): (
-        bool, String, i64, String, i64
+        bool, String, Option<i64>, String, i64
     ) = sqlx::query_as(
         "SELECT allowed, reason_code, assignment_id, decision_uuid::text, authorization_epoch
            FROM snarg_control.manage_current_membership_role_v1(
@@ -1260,7 +1261,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     ).fetch_one(&mut *role_revoke_tx).await.expect("revoke delegated role");
     assert!(revoke_allowed, "delegated role revoke should allow: {revoke_reason}");
     assert_eq!(revoke_reason, "policy_allow");
-    assert_eq!(revoked_assignment_id, first_assignment_id);
+    assert_eq!(revoked_assignment_id, Some(first_assignment_id));
     role_revoke_tx.commit().await.expect("commit role revoke");
 
     let mut role_regrant_tx = connection.begin().await.expect("begin role re-grant");
@@ -1275,7 +1276,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .await
         .expect("assume authority owner for role re-grant");
     let (regrant_allowed, regrant_reason, second_assignment_id, _regrant_decision, regrant_epoch): (
-        bool, String, i64, String, i64
+        bool, String, Option<i64>, String, i64
     ) = sqlx::query_as(
         "SELECT allowed, reason_code, assignment_id, decision_uuid::text, authorization_epoch
            FROM snarg_control.manage_current_membership_role_v1(
@@ -1285,6 +1286,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     ).fetch_one(&mut *role_regrant_tx).await.expect("re-grant delegated role");
     assert!(regrant_allowed, "role re-grant should create a new episode: {regrant_reason}");
     assert_eq!(regrant_reason, "policy_allow");
+    let second_assignment_id = second_assignment_id.expect("allowed re-grant returns assignment ID");
     assert_ne!(second_assignment_id, first_assignment_id);
     let episode_counts: (i64, i64) = sqlx::query_as(
         "SELECT count(*), count(*) FILTER (WHERE revoked_at IS NULL)
