@@ -9,8 +9,8 @@ ALTER TABLE snarg_control.memberships
         CHECK (membership_version > 0);
 
 ALTER TABLE snarg_control.authorization_decisions
-    ADD COLUMN membership_version bigint NOT NULL
-        CHECK (membership_version > 0);
+    ADD COLUMN membership_version bigint
+        CHECK (membership_version IS NULL OR membership_version > 0);
 
 CREATE OR REPLACE FUNCTION snarg_control.record_authorization_decision_audit()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
@@ -207,7 +207,7 @@ BEGIN
         WHEN v_expires_at IS NOT NULL AND v_expires_at <= v_now THEN 'membership_expired'
         WHEN v_membership_version::numeric <> v_binding.membership_version::numeric
             THEN 'membership_version_mismatch'
-        WHEN v_binding.operation_scope <> p_resource_key || '.' || p_action_key
+        WHEN v_binding.operation_scope <> (p_resource_key || '.' || p_action_key)
             THEN 'scope_mismatch'
         ELSE NULL
     END;
@@ -248,7 +248,7 @@ BEGIN
         v_binding.consumed_challenge_id, v_binding.assertion_decision_id,
         v_binding.trust_anchor_id, v_binding.trust_anchor_record_version,
         v_binding.tenant_id, v_principal_id, v_membership_id,
-        CASE WHEN v_membership_id IS NULL THEN 1 ELSE v_membership_version END,
+        v_membership_version,
         v_binding.issuer, v_binding.subject_id, v_actor_type,
         p_resource_key, p_action_key, v_allowed, v_reason,
         v_authorization_epoch, v_catalogue_version,
