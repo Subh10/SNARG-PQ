@@ -7,11 +7,15 @@
 use std::env;
 
 use aws_lc_rs::{
-    rand::{SecureRandom, SystemRandom},
+    rand::SystemRandom,
     signature::{Ed25519KeyPair, KeyPair},
 };
 use sha2::{Digest, Sha256};
 use snarg_pq_core::tenant_assertion_v1::{DOMAIN, TenantAssertionV1};
+use snarg_pq_runtime::tenant_assertion::{
+    ExpectedTenantAssertion, issue_tenant_assertion_challenge,
+    verify_and_consume_tenant_assertion_v1,
+};
 use sqlx::{Column, Connection, PgConnection, Row};
 
 const ISSUER: &str = "https://production-test-issuer.example";
@@ -56,28 +60,13 @@ async fn rejected_call(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     payload: &[u8],
     signature: &[u8],
-    tenant: &str,
-    subject: &str,
-    issuer: &str,
-    audience: &str,
-    scope: &str,
+    expected: &ExpectedTenantAssertion<'_>,
 ) {
     sqlx::query("SAVEPOINT rejected_verification")
         .execute(&mut **tx)
         .await
         .expect("create verification savepoint");
-    let result = sqlx::query(
-        "SELECT * FROM snarg_identity.verify_and_consume_tenant_assertion_v1(             $1, $2, $3, $4, 1::smallint, $5, $6, $7)",
-    )
-    .bind(payload)
-    .bind(signature)
-    .bind(tenant)
-    .bind(subject)
-    .bind(issuer)
-    .bind(audience)
-    .bind(scope)
-    .fetch_one(&mut **tx)
-    .await;
+    let result = verify_and_consume_tenant_assertion_v1(tx, payload, signature, expected).await;
     assert!(result.is_err(), "invalid assertion unexpectedly verified");
     sqlx::query("ROLLBACK TO SAVEPOINT rejected_verification")
         .execute(&mut **tx)
