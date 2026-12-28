@@ -1921,6 +1921,24 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .expect("inspect dedicated function-owner column privileges");
     assert_eq!(function_owner_privileges, (false, true, false));
 
+    sqlx::query("SET ROLE snarg_audit_exporter_fn_owner")
+        .execute(&mut connection)
+        .await
+        .expect("assume function owner for wrong-session-identity test");
+    let wrong_identity_claim = sqlx::query(
+        "SELECT * FROM snarg_control.claim_authority_audit_outbox_v1('authority-test', 1, 30)"
+    )
+    .fetch_all(&mut connection)
+    .await;
+    assert!(
+        wrong_identity_claim.is_err(),
+        "function owner role must not bypass authenticated session_user check"
+    );
+    sqlx::query("RESET ROLE")
+        .execute(&mut connection)
+        .await
+        .expect("restore test administrator after identity denial");
+
     sqlx::query("DROP OWNED BY snarg_audit_exporter")
         .execute(&mut connection)
         .await
