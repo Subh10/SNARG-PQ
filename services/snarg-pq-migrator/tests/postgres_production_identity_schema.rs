@@ -1228,6 +1228,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut connection)
         .await
         .expect("clean up identity owner role");
+    sqlx::query("DROP OWNED BY snarg_control_owner")
+        .execute(&mut connection)
+        .await
+        .expect("remove authority-owner default privileges and residual grants");
     sqlx::query("DROP ROLE snarg_control_owner")
         .execute(&mut connection)
         .await
