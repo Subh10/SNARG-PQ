@@ -51,19 +51,19 @@ SQL
 psql_migrator=("$psql_bin" -X -h 127.0.0.1 -p "$port" -U snarg_identity_migrator -v ON_ERROR_STOP=1)
 PGPASSWORD=snarg_identity_migrator_test "${psql_migrator[@]}" -d snarg_identity_bootstrap_gate <<'SQL'
 SET ROLE snarg_identity_owner;
-CREATE SCHEMA snarg_identity AUTHORIZATION snarg_identity_owner;
-CREATE TABLE snarg_identity.migration_owner_probe (id integer PRIMARY KEY);
+CREATE SCHEMA snarg_identity_probe AUTHORIZATION snarg_identity_owner;
+CREATE TABLE snarg_identity_probe.migration_owner_probe (id integer PRIMARY KEY);
 RESET ROLE;
 
 DO $migrator_denials$
 BEGIN
   BEGIN
-    EXECUTE 'CREATE TABLE snarg_identity.migrator_must_not_create (id integer)';
+    EXECUTE 'CREATE TABLE snarg_identity_probe.migrator_must_not_create (id integer)';
     RAISE EXCEPTION 'migrator LOGIN unexpectedly retained direct CREATE capability';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
   BEGIN
-    PERFORM 1 FROM snarg_identity.migration_owner_probe;
+    PERFORM 1 FROM snarg_identity_probe.migration_owner_probe;
     RAISE EXCEPTION 'migrator LOGIN unexpectedly read identity-owner objects';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
@@ -79,13 +79,25 @@ CREATE EXTENSION snarg_pq_ed25519 WITH SCHEMA snarg_provider VERSION '0.1.1';
 
 ALTER FUNCTION snarg_provider.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea)
   OWNER TO snarg_identity_owner;
+ALTER FUNCTION snarg_provider.snarg_pq_tenant_assertion_v1_scope(bytea)
+  OWNER TO snarg_identity_owner;
+ALTER FUNCTION snarg_provider.snarg_pq_tenant_assertion_v1_execution_context(bytea)
+  OWNER TO snarg_identity_owner;
+ALTER FUNCTION snarg_provider.snarg_pq_tenant_assertion_v1_claims(bytea)
+  OWNER TO snarg_identity_owner;
 REVOKE ALL ON SCHEMA snarg_provider FROM PUBLIC;
 REVOKE ALL ON FUNCTION
-  snarg_provider.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea)
+  snarg_provider.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea),
+  snarg_provider.snarg_pq_tenant_assertion_v1_scope(bytea),
+  snarg_provider.snarg_pq_tenant_assertion_v1_execution_context(bytea),
+  snarg_provider.snarg_pq_tenant_assertion_v1_claims(bytea)
   FROM PUBLIC;
 GRANT USAGE ON SCHEMA snarg_provider TO snarg_identity_owner;
 GRANT EXECUTE ON FUNCTION
-  snarg_provider.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea)
+  snarg_provider.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea),
+  snarg_provider.snarg_pq_tenant_assertion_v1_scope(bytea),
+  snarg_provider.snarg_pq_tenant_assertion_v1_execution_context(bytea),
+  snarg_provider.snarg_pq_tenant_assertion_v1_claims(bytea)
   TO snarg_identity_owner;
 
 DO $ownership$
@@ -190,6 +202,24 @@ BEGIN
 END
 $install$;
 SQL
+
+# Apply the production identity API migrations with the native provider installed.
+# This is a disposable PG16/17 acceptance database, not a production deployment.
+for migration in \
+  services/snarg-pq-migrator/migrations/0001_production_identity_trust_anchor_registry.sql \
+  services/snarg-pq-migrator/migrations/0002_production_transaction_scoped_tenant_assertion_challenges.sql \
+  services/snarg-pq-migrator/migrations/0003_production_tenant_assertion_verifier.sql; do
+  "${psql_admin[@]}" -1 -d snarg_identity_bootstrap_gate -f "$migration"
+done
+"${psql_admin[@]}" -d postgres -c \
+  "REVOKE CREATE ON DATABASE snarg_identity_bootstrap_gate FROM snarg_identity_owner"
+
+# Generate a fresh Ed25519 key and assertion for the live database-issued
+# challenge, then exercise the production SECURITY DEFINER wrapper as runtime.
+export SNARG_PQ_PRODUCTION_PROVIDER_TEST_DATABASE_URL="postgresql://${admin_user}@127.0.0.1:${port}/snarg_identity_bootstrap_gate?sslmode=disable"
+cargo test --manifest-path extensions/snarg-pq-ed25519/Cargo.toml \
+  --no-default-features --features "$feature" \
+  --test production_identity_acceptance -- --nocapture
 
 # Build the registry and prove the trusted verifier before adding challenge state.
 "${psql_admin[@]}" -d snarg_identity_bootstrap_gate -f extensions/snarg-pq-ed25519/tests/trusted-verifier-fixture.sql

@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - security/ed25519-pgrx-provider-spike
+      - security/production-tenant-assertion-verifier
     paths:
       - "extensions/snarg-pq-ed25519/**"
       - "crates/snarg-pq-core/src/tenant_assertion_v1.rs"
@@ -150,8 +151,10 @@ jobs:
   publish-verified-lockfile:
     name: Publish verified dependency lockfile
     if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'push' &&
+       github.ref_name == 'security/production-tenant-assertion-verifier')
     needs: pgrx-verifier
     runs-on: ubuntu-latest
     permissions:
@@ -159,7 +162,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.ref }}
+          ref: ${{ github.event.pull_request.head.ref || github.ref_name }}
       - name: Download PostgreSQL 16 verified lockfile
         uses: actions/download-artifact@v4
         with:
@@ -167,7 +170,7 @@ jobs:
           path: /tmp/tenant-assertion-lock
       - name: Commit verified lockfile to the PR branch
         env:
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
         run: |
           install -D /tmp/tenant-assertion-lock/Cargo.lock extensions/snarg-pq-ed25519/Cargo.lock
           git config user.name "github-actions[bot]"

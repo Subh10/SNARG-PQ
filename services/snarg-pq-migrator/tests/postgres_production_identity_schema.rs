@@ -18,6 +18,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .await
         .expect("PostgreSQL test service must be available");
 
+    sqlx::query("DROP SCHEMA IF EXISTS snarg_provider CASCADE")
+        .execute(&mut connection)
+        .await
+        .expect("remove prior provider test schema");
     sqlx::query("DROP SCHEMA IF EXISTS snarg_identity CASCADE")
         .execute(&mut connection)
         .await
@@ -39,6 +43,33 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .execute(&mut connection)
     .await
     .expect("create isolated identity owner role");
+    sqlx::query("CREATE SCHEMA snarg_provider AUTHORIZATION snarg_identity_owner")
+        .execute(&mut connection)
+        .await
+        .expect("create isolated provider schema for SQL contract tests");
+    sqlx::query("SET ROLE snarg_identity_owner")
+        .execute(&mut connection)
+        .await
+        .expect("assume provider helper owner");
+    sqlx::query(
+        "CREATE FUNCTION snarg_provider.snarg_pq_tenant_assertion_v1_claims(bytea)
+         RETURNS text[] LANGUAGE sql IMMUTABLE STRICT AS 'SELECT NULL::text[]'",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("install parser contract stub");
+    sqlx::query(
+        "CREATE FUNCTION snarg_provider.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea)
+         RETURNS boolean LANGUAGE sql IMMUTABLE STRICT AS 'SELECT false'",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("install verifier contract stub");
+    sqlx::query("RESET ROLE")
+        .execute(&mut connection)
+        .await
+        .expect("restore test administrator");
+
     sqlx::query(
         "CREATE ROLE snarg_identity_ledger_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
     )
@@ -238,12 +269,42 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         );
     }
 
+    let public_can_verify: bool = sqlx::query_scalar(
+        "SELECT has_function_privilege(
+             'public',
+             'snarg_identity.verify_and_consume_tenant_assertion_v1(bytea,bytea,text,text,smallint,text,text,text)',
+             'EXECUTE'
+         )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect verifier PUBLIC execute privilege");
+    assert!(
+        !public_can_verify,
+        "PUBLIC must not execute the protected verifier"
+    );
+
     sqlx::query(
         "CREATE ROLE snarg_identity_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
     )
     .execute(&mut connection)
     .await
     .expect("create restricted runtime identity");
+    let runtime_can_verify: bool = sqlx::query_scalar(
+        "SELECT has_function_privilege(
+             'snarg_identity_runtime',
+             'snarg_identity.verify_and_consume_tenant_assertion_v1(bytea,bytea,text,text,smallint,text,text,text)',
+             'EXECUTE'
+         )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect runtime protected verifier execution");
+    assert!(
+        !runtime_can_verify,
+        "runtime must not execute the unapproved verifier"
+    );
+
     let runtime_has_schema_usage: bool = sqlx::query_scalar(
         "SELECT has_schema_privilege('snarg_identity_runtime', 'snarg_identity', 'USAGE')",
     )
@@ -587,6 +648,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut connection)
         .await
         .expect("clean up restricted runtime role");
+    sqlx::query("DROP SCHEMA snarg_provider CASCADE")
+        .execute(&mut connection)
+        .await
+        .expect("clean up provider contract schema");
     sqlx::query("DROP SCHEMA snarg_identity CASCADE")
         .execute(&mut connection)
         .await

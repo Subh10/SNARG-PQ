@@ -11,7 +11,10 @@
 //! The caller must obtain the row from the protected production API while
 //! retaining the same pinned connection and top-level transaction.
 
-use snarg_pq_core::tenant_assertion_v1::IssuedChallengeContext;
+use snarg_pq_core::{
+    challenge_v1::{ChallengeGenerationError, ChallengeMaterial},
+    tenant_assertion_v1::{IssuedChallengeContext, TenantAssertionV1},
+};
 use sqlx::{Row, postgres::PgRow};
 
 #[derive(Debug)]
@@ -70,6 +73,196 @@ pub fn decode_issued_challenge_row(row: &PgRow) -> Result<IssuedChallengeContext
 
     decode_issued_challenge_context(&issued, &expires, pid, &xid8)
         .map_err(|message| sqlx::Error::Decode(Box::new(InvalidIssuedChallengeRow(message))))
+}
+
+/// Independently established identity and operation expectations for one
+/// assertion exchange. These values must come from authenticated application
+/// context, never from the untrusted assertion payload or broker response.
+#[derive(Clone, Copy, Debug)]
+pub struct ExpectedTenantAssertion<'a> {
+    pub tenant_id: &'a str,
+    pub subject_id: &'a str,
+    pub actor_type: i16,
+    pub issuer: &'a str,
+    pub audience: &'a str,
+    pub operation_scope: &'a str,
+}
+
+/// A challenge issued by PostgreSQL on the caller's still-open transaction.
+/// The raw nonce is available only through this object and is zeroized when
+/// the object is dropped. The caller must keep the same transaction alive
+/// through broker signing, verification, authority checks, and commit/rollback.
+pub struct IssuedTenantAssertionChallenge {
+    material: ChallengeMaterial,
+    context: IssuedChallengeContext,
+}
+
+impl IssuedTenantAssertionChallenge {
+    /// Exact 32-byte nonce to include in the broker-signed Tenant Assertion.
+    /// Never log, persist, or send this value anywhere except the signer.
+    pub fn nonce_bytes(&self) -> &[u8; 32] {
+        self.material.nonce_bytes()
+    }
+
+    /// Database-derived timestamps, backend PID, and top-level xid8.
+    pub fn context(&self) -> IssuedChallengeContext {
+        self.context
+    }
+
+    /// Bind the exact nonce and PostgreSQL transaction context into a v1
+    /// assertion. This overwrites all four transaction-bound fields so callers
+    /// cannot accidentally sign caller-selected PID, xid8, timestamps, or nonce.
+    pub fn bind_assertion(
+        &self,
+        assertion: &mut TenantAssertionV1,
+    ) -> Result<(), snarg_pq_core::tenant_assertion_v1::AssertionError> {
+        assertion.bind_issued_challenge(self.context, &self.material)
+    }
+}
+
+/// Errors while creating a database-bound challenge.
+#[derive(Debug)]
+pub enum TenantAssertionApiError {
+    ChallengeGeneration(ChallengeGenerationError),
+    Database(sqlx::Error),
+    InvalidExpectation(&'static str),
+}
+
+impl std::fmt::Display for TenantAssertionApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ChallengeGeneration(error) => write!(f, "{error}"),
+            Self::Database(_) => f.write_str("PostgreSQL challenge issuance failed"),
+            Self::InvalidExpectation(field) => {
+                write!(
+                    f,
+                    "invalid independently established Tenant Assertion field: {field}"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for TenantAssertionApiError {}
+
+impl From<ChallengeGenerationError> for TenantAssertionApiError {
+    fn from(error: ChallengeGenerationError) -> Self {
+        Self::ChallengeGeneration(error)
+    }
+}
+
+impl From<sqlx::Error> for TenantAssertionApiError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+/// Generate nonce material and issue its digest through PostgreSQL on the
+/// caller's existing explicit transaction. This function never acquires a
+/// pool connection, commits, retries, or returns raw database key material.
+pub async fn issue_tenant_assertion_challenge(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    expected: &ExpectedTenantAssertion<'_>,
+) -> Result<IssuedTenantAssertionChallenge, TenantAssertionApiError> {
+    for (field, value, max_bytes) in [
+        ("tenant_id", expected.tenant_id, 128),
+        ("subject_id", expected.subject_id, 256),
+        ("issuer", expected.issuer, 128),
+        ("audience", expected.audience, 128),
+        ("operation_scope", expected.operation_scope, 128),
+    ] {
+        if value.is_empty() || value.len() > max_bytes || value.as_bytes().contains(&0) {
+            return Err(TenantAssertionApiError::InvalidExpectation(field));
+        }
+    }
+    if !(1..=3).contains(&expected.actor_type) {
+        return Err(TenantAssertionApiError::InvalidExpectation("actor_type"));
+    }
+
+    let material = ChallengeMaterial::generate()?;
+    let row = sqlx::query(
+        "SELECT floor(extract(epoch FROM issued_at) * 1000000)::numeric::text AS issued_at_micros, \
+                floor(extract(epoch FROM expires_at) * 1000000)::numeric::text AS expires_at_micros, \
+                backend_pid, transaction_id \
+         FROM snarg_identity.issue_tenant_assertion_challenge($1, $2, $3, $4)",
+    )
+    .bind(material.digest().as_slice())
+    .bind(expected.issuer)
+    .bind(expected.audience)
+    .bind(expected.operation_scope)
+    .fetch_one(&mut **tx)
+    .await?;
+
+    let context = decode_issued_challenge_row(&row).map_err(TenantAssertionApiError::Database)?;
+    Ok(IssuedTenantAssertionChallenge { material, context })
+}
+
+/// Minimal authenticated result returned by the protected PostgreSQL verifier.
+/// It contains no raw nonce or trust-anchor public-key bytes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VerifiedTenantAssertion {
+    pub consumed_challenge_id: i64,
+    pub trust_anchor_id: i64,
+    pub trust_anchor_record_version: i64,
+    pub tenant_id: String,
+    pub subject_id: String,
+    pub actor_type: i16,
+    pub membership_version: u64,
+    pub decision_id: Vec<u8>,
+    pub nonce_sha256: Vec<u8>,
+    pub verified_at: String,
+}
+
+/// Authenticate the exact signed payload and consume its challenge using the
+/// protected database wrapper. The caller must pass the same transaction used
+/// by `issue_tenant_assertion_challenge`; this function never uses the pool.
+pub async fn verify_and_consume_tenant_assertion_v1(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    payload: &[u8],
+    signature: &[u8],
+    expected: &ExpectedTenantAssertion<'_>,
+) -> Result<VerifiedTenantAssertion, sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT consumed_challenge_id, trust_anchor_id, trust_anchor_record_version, \
+                tenant_id, subject_id, actor_type, membership_version, decision_id, \
+                nonce_sha256, verified_at::text AS verified_at \
+         FROM snarg_identity.verify_and_consume_tenant_assertion_v1( \
+             $1, $2, $3, $4, $5, $6, $7, $8)",
+    )
+    .bind(payload)
+    .bind(signature)
+    .bind(expected.tenant_id)
+    .bind(expected.subject_id)
+    .bind(expected.actor_type)
+    .bind(expected.issuer)
+    .bind(expected.audience)
+    .bind(expected.operation_scope)
+    .fetch_one(&mut **tx)
+    .await?;
+
+    let membership_version: String = row.try_get("membership_version")?;
+    let membership_version = parse_canonical_u64(&membership_version, "invalid membership_version")
+        .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
+    let decision_id: Vec<u8> = row.try_get("decision_id")?;
+    let nonce_sha256: Vec<u8> = row.try_get("nonce_sha256")?;
+    if decision_id.len() != 16 || nonce_sha256.len() != 32 {
+        return Err(sqlx::Error::Decode(Box::new(InvalidIssuedChallengeRow(
+            "invalid verified evidence byte length",
+        ))));
+    }
+
+    Ok(VerifiedTenantAssertion {
+        consumed_challenge_id: row.try_get("consumed_challenge_id")?,
+        trust_anchor_id: row.try_get("trust_anchor_id")?,
+        trust_anchor_record_version: row.try_get("trust_anchor_record_version")?,
+        tenant_id: row.try_get("tenant_id")?,
+        subject_id: row.try_get("subject_id")?,
+        actor_type: row.try_get("actor_type")?,
+        membership_version,
+        decision_id,
+        nonce_sha256,
+        verified_at: row.try_get("verified_at")?,
+    })
 }
 
 #[cfg(test)]

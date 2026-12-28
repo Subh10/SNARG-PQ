@@ -70,13 +70,26 @@ with pinned `cargo-cyclonedx` 0.5.10 and retained it with Cargo.lock as a
 90-day artifact.
 
 The current change adds a real versioned migration and extends the PG16/PG17
-installation harness. It archives the actual 0.1.0 source commit
+installation harness. It also adds
+`tests/production_identity_acceptance.rs`, invoked by
+`tests/test-protected-provider-bootstrap.sh`. After operator-installing the
+native provider and applying candidate production migrations 0001-0003, the
+test generates an ephemeral Ed25519 key, enrolls its public key, issues a
+digest-only challenge inside a live transaction, signs the dynamically
+constructed full Tenant Assertion v1 payload, and invokes the production
+SECURITY DEFINER verifier as a restricted runtime role. It checks invalid
+signatures, tampering, tenant/subject/issuer/audience/scope mismatches,
+concurrent challenge lock contention, committed replay, rollback of verified
+challenge state, minimized result columns, and denial of direct runtime access
+to challenge, resolver, parser, and raw-verifier functions. The SQLx migration
+ownership test still uses stubs and is not counted as cryptographic acceptance.
+ It archives the actual 0.1.0 source commit
 `3df14c6f2ddbda6580f1275a54c84c003659a9a0`, builds and installs that version,
 creates a database with extension version 0.1.0, installs the 0.1.1 binary and
 migration, and runs `ALTER EXTENSION ... UPDATE TO '0.1.1'`. It then checks
 the resulting extension version, metadata function result, extension/function
 owners, runtime execution, runtime update denial, and a separate fresh 0.1.1
-installation. **This new test is not yet verified green on the current head.**
+installation. **The provider-backed production verifier harness and upgrade/fresh-install checks are not yet verified green on the current PR head.**
 
 Still required before this provider can be considered for production:
 

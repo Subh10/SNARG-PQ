@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - security/production-tenant-assertion-verifier
   pull_request:
   workflow_dispatch:
 

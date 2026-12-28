@@ -77,7 +77,7 @@ mod tests {
 
     #[test]
     fn production_migrator_embeds_only_the_reviewed_identity_migrations() {
-        assert_eq!(MIGRATOR.migrations.len(), 2);
+        assert_eq!(MIGRATOR.migrations.len(), 3);
         assert_eq!(
             MIGRATOR.migrations[0].description,
             "production identity trust anchor registry"
@@ -85,6 +85,10 @@ mod tests {
         assert_eq!(
             MIGRATOR.migrations[1].description,
             "production transaction scoped tenant assertion challenges"
+        );
+        assert_eq!(
+            MIGRATOR.migrations[2].description,
+            "production tenant assertion verifier"
         );
     }
 }
