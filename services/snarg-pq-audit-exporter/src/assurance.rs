@@ -21,7 +21,7 @@ pub struct AssuranceReport {
     pub result: &'static str,
 }
 
-fn canonical_json(value: &Value) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
+pub(super) fn canonical_json(value: &Value) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
     // serde_json::Map is key-sorted unless preserve_order is enabled. Convert every
     // object recursively so producer and verifier hash the same canonical projection.
     fn normalize(value: Value) -> Value {
@@ -129,10 +129,15 @@ impl Exporter {
             return Err("stream ID is not canonical".into());
         }
         let prefix = format!("checkpoints/{stream_id}/");
-        let checkpoint_keys = self.list_keys(&prefix).await?;
+        let mut checkpoint_keys = self.list_keys(&prefix).await?;
         if checkpoint_keys.is_empty() {
             return Err("no archive checkpoints found for stream".into());
         }
+        checkpoint_keys.sort_by_key(|key| {
+            key.rsplit('/').next().and_then(|name| name.strip_suffix(".json"))
+                .and_then(|sequence| sequence.parse::<i64>().ok()).unwrap_or(i64::MAX)
+        });
+        let checkpoint_count = checkpoint_keys.len();
         let mut expected_previous = "0".repeat(64);
         let mut expected_sequence = 1_i64;
         let mut all_events = Vec::new();
@@ -202,7 +207,7 @@ impl Exporter {
 
         let report = AssuranceReport {
             stream_id: stream_id.to_owned(),
-            checkpoints_verified: expected_sequence as usize - 1, // replaced below with actual count
+            checkpoints_verified: checkpoint_count
             events_verified: all_events.len(),
             first_sequence: Some(1),
             last_sequence: Some(expected_sequence - 1),
@@ -210,9 +215,6 @@ impl Exporter {
             retention_deadline: latest_retention,
             result: "verified",
         };
-        // Count checkpoint files from the verified sequence chain, not the event count.
-        let mut report = report;
-        report.checkpoints_verified = self.list_keys(&prefix).await?.len();
         Ok((report, all_events))
     }
 
@@ -239,7 +241,8 @@ impl Exporter {
             let _ = fs::remove_file(&temp);
             return Err("restore output already exists; refusing to overwrite".into());
         }
-        fs::rename(&temp, output)?;
+        fs::hard_link(&temp, output)?;
+        fs::remove_file(&temp)?;
         Ok(report)
     }
 }
