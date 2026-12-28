@@ -61,10 +61,16 @@ impl SecurityApiConfig {
             openbao_transit_key: required("SNARG_PQ_OPENBAO_TRANSIT_KEY")?,
         };
         if config.assertion_key_version == 0
+            || !config.oidc_issuer.starts_with("https://")
             || !config.oidc_jwks_url.starts_with("https://")
             || !config.openbao_addr.starts_with("https://")
+            || config.oidc_issuer.len() > 128
+            || config.assertion_audience.is_empty()
+            || config.assertion_audience.len() > 128
+            || config.assertion_key_id.is_empty()
+            || config.assertion_key_id.len() > 64
         {
-            return Err("JWKS and OpenBao endpoints must use HTTPS and key version must be positive".into());
+            return Err("OIDC issuer, JWKS, and OpenBao must use HTTPS; Tenant Assertion fields must fit v1 bounds".into());
         }
         Ok(config)
     }
