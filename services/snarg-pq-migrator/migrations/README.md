@@ -13,10 +13,9 @@ Assertion v1 challenge storage and protected issue/consume functions. The
 third adds a SECURITY DEFINER verifier that resolves the registered key,
 authenticates the exact payload bytes, binds all signed claims to independent
 identity expectations and the issuing challenge, and consumes the challenge
-only after successful verification. Both
-objects are owned by `snarg_identity_owner`; neither migration grants
-privileges to runtime identities. Both migrations are under review and are
-not authorized for production execution.
+only after successful verification. The identity objects are owned by `snarg_identity_owner`; the candidate
+migrations do not grant privileges to runtime identities. All candidate
+migrations are under review and are not authorized for production execution.
 
 The challenge API binds issuer, audience, and exact operation scope; derives
 backend PID and top-level `xid8` in PostgreSQL; requires READ COMMITTED; and
@@ -47,13 +46,16 @@ ownership and privilege boundaries; the separate PG16/17 provider bootstrap
 gate must validate the real native extension and operator installation path. The existing fixture migrations remain test-only
 and are not embedded in this production migrator.
 
-The executable embeds exactly these four candidate migrations. Do not run
-them against a production database until both migrations and their PG16/17
-restricted-role acceptance tests have been reviewed and explicitly approved.
+The executable embeds six candidate migrations (0001–0006): four identity
+migrations followed by the production tenant-authority schema (0005) and
+transaction-bound authorization API (0006). All six remain candidate
+migrations. Do not run them against a production database until the complete
+set and its PG16/17 restricted-role acceptance tests have been reviewed and
+explicitly approved.
 
 ## Configuration
 
-Once approved migrations are added:
+When the candidate migration set is approved for deployment:
 
 - `SNARG_PQ_MIGRATOR_DATABASE_URL` is required and must identify the dedicated
   deployment migration identity. TLS certificate verification is mandatory
@@ -93,8 +95,9 @@ The deployment bootstrap contract includes a dedicated
   PostgreSQL extension.
 
 This is a prerequisite contract, not evidence that the production identity
-schema, trust-anchor registry, challenge store, authority-consumable verified-binding table, or
-SECURITY DEFINER verifier has been deployed.
+schema, trust-anchor registry, challenge store, authority-consumable verified-
+binding table, SECURITY DEFINER verifier, tenant-authority schema, or
+transaction-bound authorization API has been deployed.
 
 ## Required validation before production use
 
@@ -104,8 +107,9 @@ runner contention, lock timeout, cancellation/connection-drop lock release,
 ledger/schema-owner privileges, and rejection of an incorrect migration role.
 The role/ledger ownership split must be proven in PostgreSQL rather than assumed.
 
-This executable is not production-ready until those tests pass and an approved
-canonical migration set exists.
+The candidate migration set is not production-ready until the required
+restricted-role acceptance tests pass and the complete canonical migration
+set receives explicit deployment approval.
 
 ### Bootstrap prerequisite for the first identity schema
 
