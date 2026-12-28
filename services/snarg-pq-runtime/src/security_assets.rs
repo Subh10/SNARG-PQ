@@ -69,6 +69,9 @@ impl SecurityApiConfig {
             || config.assertion_audience.len() > 128
             || config.assertion_key_id.is_empty()
             || config.assertion_key_id.len() > 64
+            || !config.assertion_key_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+            || config.openbao_transit_key.is_empty()
+            || !config.openbao_transit_key.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
         {
             return Err("OIDC issuer, JWKS, and OpenBao must use HTTPS; Tenant Assertion fields must fit v1 bounds".into());
         }
@@ -149,6 +152,7 @@ impl IdentityVerifier {
         if claims.iss != self.config.oidc_issuer
             || claims.sub.is_empty()
             || claims.sub.len() > 256
+            || claims.sub.as_bytes().contains(&0)
             || claims.tenant_id.is_empty()
             || claims.tenant_id.len() > 128
             || !claims.tenant_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
