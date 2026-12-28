@@ -132,3 +132,10 @@ Do not run any candidate migration against a production database until all migra
 ### Temporary database CREATE prerequisite for migration 0005
 
 The first `snarg_control` schema creation uses `SET LOCAL ROLE snarg_control_owner`; PostgreSQL therefore requires that owner to hold `CREATE` on the current database at migration time. The deployment bootstrap must grant this privilege temporarily, apply the schema-creation migration, and revoke it immediately afterward. Do not retain database-level `CREATE` on the authority owner or any runtime identity. The restricted-migrator integration test models this temporary grant and verifies revocation.
+
+
+## Transaction-bound tenant authorization API (candidate migration 0006)
+
+Migration `0006_transaction_bound_tenant_authorization_api.sql` adds a per-membership version and an owner-controlled `authorize_current_operation_v1` SECURITY DEFINER entry point. It reads the identity binding only by the current PostgreSQL backend PID and top-level xid8, maps the verified actor class, and applies the canonical principal → tenant → membership → catalogue singleton → catalogue source → tenant authority-state lock order. It compares the signed membership version to the membership row (not the tenant-wide authorization epoch), checks exact `resource.action` scope and active role/permission grants, and writes an immutable decision whose audit/outbox records are emitted in the same transaction.
+
+No runtime EXECUTE grant is issued. The API remains unavailable to application identities until PG16/17 restricted-role and adversarial acceptance, lock-order review, and protected-operation integration are complete. The decision API records a decision; it does not itself wrap or enforce a protected application operation.
