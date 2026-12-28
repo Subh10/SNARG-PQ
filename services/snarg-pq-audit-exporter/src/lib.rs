@@ -180,7 +180,7 @@ struct TransitVerifyData {
 
 pub struct Exporter {
     config: Config,
-    db: PgPool,
+    db: Option<PgPool>,
     s3: S3Client,
     http: reqwest::Client,
 }
