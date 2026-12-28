@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - security/ed25519-pgrx-provider-spike
+      - security/production-tenant-assertion-verifier
     paths:
       - "extensions/snarg-pq-ed25519/**"
       - "crates/snarg-pq-core/src/tenant_assertion_v1.rs"
