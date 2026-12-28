@@ -343,7 +343,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
 
     // Resolve and lock the trust anchor before touching the challenge row,
     // preserving the approved trust-anchor -> challenge -> authority lock order.
-    let mut wrong_scope_tx = connection.begin().await.expect("begin scope-binding test");
+    let mut wrong_scope_tx = connection
+        .begin()
+        .await
+        .expect("begin scope-binding test");
     let _: Vec<u8> = sqlx::query_scalar(
         "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
              'https://issuer.example', 'key-v1', 'snarg-api'
@@ -373,11 +376,17 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         wrong_operation.is_err(),
         "challenge must be bound to its exact operation scope"
     );
-    wrong_scope_tx.rollback().await.expect("rollback wrong-scope attempt");
+    wrong_scope_tx
+        .rollback()
+        .await
+        .expect("rollback wrong-scope attempt");
 
     // A rollback discards issuance. A fresh transaction gets a new challenge
     // and can consume it exactly once before commit.
-    let mut rolled_back_tx = connection.begin().await.expect("begin rollback challenge test");
+    let mut rolled_back_tx = connection
+        .begin()
+        .await
+        .expect("begin rollback challenge test");
     let _: Vec<u8> = sqlx::query_scalar(
         "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
              'https://issuer.example', 'key-v1', 'snarg-api'
@@ -397,7 +406,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .expect("issue challenge that will be rolled back");
     rolled_back_tx.rollback().await.expect("discard issued challenge");
 
-    let mut retry_tx = connection.begin().await.expect("begin fresh challenge retry");
+    let mut retry_tx = connection
+        .begin()
+        .await
+        .expect("begin fresh challenge retry");
     let _: Vec<u8> = sqlx::query_scalar(
         "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
              'https://issuer.example', 'key-v1', 'snarg-api'
@@ -423,7 +435,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
             .expect("read live PostgreSQL transaction identity");
     assert_eq!(issued_pid, current_pid, "PID must be database-derived");
     assert_eq!(issued_xid, current_xid, "xid8 must be database-derived");
-    assert_ne!(rolled_back_id, retry_id, "retry must allocate a fresh challenge");
+    assert_ne!(
+        rolled_back_id, retry_id,
+        "retry must allocate a fresh challenge"
+    );
     let consumed_id: i64 = sqlx::query_scalar(
         "SELECT consumed_challenge_id FROM snarg_identity.consume_tenant_assertion_challenge(
              decode(repeat('bb', 32), 'hex'),
@@ -436,7 +451,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     assert_eq!(retry_id, consumed_id);
     retry_tx.commit().await.expect("commit consumed challenge");
 
-    let mut replay_tx = connection.begin().await.expect("begin committed replay test");
+    let mut replay_tx = connection
+        .begin()
+        .await
+        .expect("begin committed replay test");
     let replay = sqlx::query_scalar::<_, i64>(
         "SELECT consumed_challenge_id FROM snarg_identity.consume_tenant_assertion_challenge(
              decode(repeat('bb', 32), 'hex'),
@@ -448,7 +466,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     assert!(replay.is_err(), "committed challenge replay must fail");
     replay_tx.rollback().await.expect("rollback replay attempt");
 
-    let mut pending_tx = connection.begin().await.expect("begin pending-commit rejection test");
+    let mut pending_tx = connection
+        .begin()
+        .await
+        .expect("begin pending-commit rejection test");
     let _: Vec<u8> = sqlx::query_scalar(
         "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
              'https://issuer.example', 'key-v1', 'snarg-api'
