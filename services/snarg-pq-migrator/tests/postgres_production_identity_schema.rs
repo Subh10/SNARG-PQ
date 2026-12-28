@@ -170,6 +170,16 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .await
     .expect("inspect identity relation owners");
     assert_eq!(wrong_table_owners, 0);
+    let raw_nonce_columns: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM information_schema.columns
+         WHERE table_schema = 'snarg_identity'
+           AND table_name = 'tenant_assertion_challenges'
+           AND column_name IN ('nonce', 'nonce_bytes', 'raw_nonce')",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect challenge storage columns");
+    assert_eq!(raw_nonce_columns, 0, "raw nonce bytes must never be persisted");
 
     let public_schema_access: bool = sqlx::query_scalar(
         "SELECT EXISTS (
@@ -396,8 +406,9 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .fetch_one(&mut *retry_tx)
     .await
     .expect("lock trust anchor before retry challenge");
-    let retry_id: i64 = sqlx::query_scalar(
-        "SELECT issued_challenge_id FROM snarg_identity.issue_tenant_assertion_challenge(
+    let (retry_id, issued_pid, issued_xid): (i64, i32, String) = sqlx::query_as(
+        "SELECT issued_challenge_id, backend_pid, transaction_id
+         FROM snarg_identity.issue_tenant_assertion_challenge(
              decode(repeat('bb', 32), 'hex'),
              'https://issuer.example', 'snarg-api', 'telemetry.events.read'
          )",
@@ -405,6 +416,13 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .fetch_one(&mut *retry_tx)
     .await
     .expect("issue fresh retry challenge");
+    let (current_pid, current_xid): (i32, String) =
+        sqlx::query_as("SELECT pg_backend_pid(), pg_current_xact_id()::text")
+            .fetch_one(&mut *retry_tx)
+            .await
+            .expect("read live PostgreSQL transaction identity");
+    assert_eq!(issued_pid, current_pid, "PID must be database-derived");
+    assert_eq!(issued_xid, current_xid, "xid8 must be database-derived");
     assert_ne!(rolled_back_id, retry_id, "retry must allocate a fresh challenge");
     let consumed_id: i64 = sqlx::query_scalar(
         "SELECT consumed_challenge_id FROM snarg_identity.consume_tenant_assertion_challenge(
