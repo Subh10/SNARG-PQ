@@ -299,6 +299,36 @@ async fn production_runtime_api_authenticates_dynamic_challenges_and_enforces_da
 
     tx.commit().await.expect("commit verified assertion and consumed challenge");
 
+    // Deferred cleanup removes the ephemeral identity binding at commit.
+    let mut cleanup_check = connection
+        .begin()
+        .await
+        .expect("begin post-commit binding cleanup check");
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *cleanup_check)
+        .await
+        .expect("assume authority owner for binding cleanup check");
+    let stale_binding_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1
+             FROM snarg_identity.verified_tenant_assertion_bindings
+             WHERE backend_pid = $1 AND transaction_id = $2::xid8
+         )",
+    )
+    .bind(live_context.0)
+    .bind(&live_context.1)
+    .fetch_one(&mut *cleanup_check)
+    .await
+    .expect("inspect committed transaction binding cleanup");
+    assert!(
+        !stale_binding_exists,
+        "verified identity binding must not survive its top-level transaction"
+    );
+    cleanup_check
+        .commit()
+        .await
+        .expect("commit binding cleanup inspection");
+
     // A committed assertion cannot be replayed in a later transaction.
     let mut replay = connection.begin().await.expect("begin replay transaction");
     sqlx::query("SET LOCAL ROLE snarg_identity_runtime")
