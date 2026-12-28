@@ -345,6 +345,22 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .execute(&mut connection)
     .await
     .expect("create restricted runtime identity");
+
+    let runtime_authority_schema_access: bool = sqlx::query_scalar(
+        "SELECT has_schema_privilege('snarg_identity_runtime', 'snarg_control', 'USAGE')",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect runtime authority schema access");
+    assert!(!runtime_authority_schema_access, "runtime must not access authority schema");
+
+    let wrong_authority_owners: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_roles r ON r.oid = c.relowner WHERE n.nspname = 'snarg_control' AND c.relkind IN ('r', 'p', 'S') AND r.rolname <> 'snarg_control_owner'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect production authority relation owners");
+    assert_eq!(wrong_authority_owners, 0, "all authority relations must be owner-controlled");
     let runtime_can_verify: bool = sqlx::query_scalar(
         "SELECT has_function_privilege(
              'snarg_identity_runtime',
@@ -749,6 +765,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut connection)
         .await
         .expect("clean up restricted runtime role");
+    sqlx::query("DROP SCHEMA snarg_control CASCADE")
+        .execute(&mut connection)
+        .await
+        .expect("clean up production authority schema");
     sqlx::query("DROP SCHEMA snarg_provider CASCADE")
         .execute(&mut connection)
         .await
@@ -773,5 +793,9 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut connection)
         .await
         .expect("clean up identity owner role");
+    sqlx::query("DROP ROLE snarg_control_owner")
+        .execute(&mut connection)
+        .await
+        .expect("clean up authority owner role");
     connection.close().await.expect("close test connection");
 }
