@@ -1853,6 +1853,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .expect("inspect exporter direct table privileges");
     assert_eq!(exporter_table_privileges, (false, false));
 
+    sqlx::query("DROP OWNED BY snarg_audit_exporter")
+        .execute(&mut connection)
+        .await
+        .expect("remove disposable exporter API grants");
     sqlx::query("DROP ROLE snarg_audit_exporter")
         .execute(&mut connection)
         .await
