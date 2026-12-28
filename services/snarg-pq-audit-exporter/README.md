@@ -28,7 +28,7 @@ The exporter verifies the previous checkpoint signature with OpenBao before exte
 | `SNARG_AUDIT_OPENBAO_ADDR` | HTTPS OpenBao address |
 | `SNARG_AUDIT_OPENBAO_TOKEN` | Narrow token limited to sign/verify on one Transit key |
 | `SNARG_AUDIT_OPENBAO_TRANSIT_KEY` | Transit signing key name |
-| `SNARG_AUDIT_STREAM_TENANT` | Tenant identifier for the stream this process exports |
+| `SNARG_AUDIT_STREAM_TENANT` | Tenant identifier for one stream, or the literal `system` for the independent system-event stream |
 
 The S3 bucket must have Object Lock enabled at creation, versioning enabled, and a bucket policy that denies non-TLS access and unauthorized deletion or retention bypass. The process applies Compliance retention on every object write; a failed Object Lock write is not acknowledged. The storage account and its retention administrators must be independent of PostgreSQL administrators.
 
