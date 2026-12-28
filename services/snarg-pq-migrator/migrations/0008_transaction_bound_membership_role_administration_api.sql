@@ -222,7 +222,9 @@ BEGIN
         WHEN v_target_membership_id IS NULL OR v_target_membership_status <> 'active' THEN 'inactive_target_membership'
         WHEN v_target_membership_version = 9223372036854775807 THEN 'membership_version_exhausted'
         WHEN v_target_role_id IS NULL AND p_operation = 'revoke' THEN 'active_assignment_not_found'
-        WHEN v_target_role_id IS NOT NULL AND p_operation = 'grant' AND v_target_assignment_revoked_at IS NULL THEN 'assignment_already_active'
+        WHEN v_target_assignment_id IS NOT NULL AND v_target_role_id IS NOT NULL
+             AND p_operation = 'grant' AND v_target_assignment_revoked_at IS NULL
+            THEN 'assignment_already_active'
         WHEN NOT EXISTS (SELECT 1 FROM snarg_control.roles r WHERE r.role_key=p_role_key AND r.status='active') THEN 'inactive_or_unknown_role'
         WHEN v_epoch = 9223372036854775807 THEN 'authorization_epoch_exhausted'
         ELSE NULL
@@ -259,20 +261,20 @@ BEGIN
             v_decision_id, p_correlation_id
         ) RETURNING membership_roles.assignment_id INTO v_result_assignment_id;
     ELSIF v_allowed AND p_operation = 'revoke' THEN
-        UPDATE snarg_control.membership_roles
+        UPDATE snarg_control.membership_roles AS target_assignment
            SET revoked_at = v_now
-         WHERE assignment_id = v_target_assignment_id
-         RETURNING membership_roles.assignment_id INTO v_result_assignment_id;
+         WHERE target_assignment.assignment_id = v_target_assignment_id
+         RETURNING target_assignment.assignment_id INTO v_result_assignment_id;
     END IF;
 
     IF v_allowed THEN
         UPDATE snarg_control.memberships
            SET membership_version = membership_version + 1
          WHERE membership_id = v_target_membership_id;
-        UPDATE snarg_control.tenant_authority_state
-           SET authorization_epoch = authorization_epoch + 1,
+        UPDATE snarg_control.tenant_authority_state AS authority_state
+           SET authorization_epoch = authority_state.authorization_epoch + 1,
                updated_at = clock_timestamp()
-         WHERE tenant_id = v_binding.tenant_id;
+         WHERE authority_state.tenant_id = v_binding.tenant_id;
         INSERT INTO snarg_control.authority_audit (
             tenant_id, backend_pid, transaction_id, consumed_challenge_id,
             assertion_decision_id, trust_anchor_id, trust_anchor_record_version,
