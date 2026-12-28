@@ -1039,7 +1039,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .await
     .expect("verify membership provisioning audit and outbox");
     assert!(provision_evidence);
-    provision_tx.commit().await.expect("commit membership provisioning");
+    provision_tx
+        .commit()
+        .await
+        .expect("commit membership provisioning");
     let persisted_epoch: i64 = sqlx::query_scalar(
         "SELECT authorization_epoch FROM snarg_control.tenant_authority_state
           WHERE tenant_id = 'authority-test'",
