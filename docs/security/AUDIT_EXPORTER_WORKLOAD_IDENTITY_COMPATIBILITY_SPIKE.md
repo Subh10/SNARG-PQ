@@ -1,6 +1,6 @@
 # Audit Exporter Workload-Identity Compatibility Spike
 
-**Status:** required pre-implementation gate; not an approved deployment profile.
+**Status:** compatibility gate passed in disposable PostgreSQL 16 CI on 2026-12-29; candidate self-hosted profile validated, not production-approved.
 **Scope:** prove a dedicated audit-exporter workload can authenticate to PostgreSQL using short-lived OpenBao-issued client certificates, without shared passwords or role inheritance.
 **Related contract:** `docs/security/AUTHORITY_AUDIT_INTEGRITY_RETENTION_CONTRACT.md`, sections 7–8.
 **Current production boundary:** migrations 0005–0008 create transactional authority audit/outbox evidence, but no exporter login, claim/acknowledgement API, or runtime grants.
@@ -88,4 +88,6 @@ Database-local hash chaining may provide row-level tamper evidence, but it is no
 
 ## Current status
 
-**Not run / not passed.** This document defines the acceptance gate. No exporter credentials, roles, grants, production migration, deployment, or archive configuration have been created.
+**Compatibility gate: PASSED (disposable CI only).** Commit `472b323012d04d9120db8834e5ff786b1c3f9fb5` passed the `Audit exporter workload identity compatibility` workflow (run `52358176821`) and the `PostgreSQL 16 pgsodium verifier runtime smoke` workflow (run `52358176815`). The shared harness exercised PostgreSQL 16.16 and OpenBao 2.7.4, including valid client-certificate mapping, missing/expired/wrong-identity/untrusted-certificate rejection, CRL revocation after PostgreSQL reload, certificate renewal, and CA overlap/cutover. The OpenBao image resolved to digest `sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908` in this run; the workflow still references the version tag, so immutable digest pinning remains required before treating the environment as reproducible.
+
+This pass validates the candidate OpenBao PKI + PostgreSQL TLS client-certificate compatibility path in disposable CI only. It does not measure a production revocation propagation SLO, approve a deployment profile, create production credentials/roles/grants, implement claim/acknowledgement functions, configure an archive, or authorize deployment. Production exporter implementation remains a separate reviewed migration/service slice. No production migration or deployment has occurred.
