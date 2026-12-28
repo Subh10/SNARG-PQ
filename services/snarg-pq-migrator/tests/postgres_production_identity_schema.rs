@@ -1177,7 +1177,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         &mut rollback_operation_tx,
         "telemetry.events.read",
         "cd",
-        "ce",
+        "cececececececececececececececece",
     )
     .await;
     sqlx::query("SET LOCAL ROLE snarg_control_owner")
