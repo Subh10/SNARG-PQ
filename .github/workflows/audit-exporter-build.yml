@@ -32,6 +32,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.87.0
       - uses: Swatinem/rust-cache@v2
       - name: Compile exporter
-        run: cargo check --locked -p snarg-pq-audit-exporter
+        run: cargo check -p snarg-pq-audit-exporter
       - name: Run exporter unit tests
-        run: cargo test --locked -p snarg-pq-audit-exporter
+        run: cargo test -p snarg-pq-audit-exporter
