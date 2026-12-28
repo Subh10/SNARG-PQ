@@ -105,6 +105,10 @@ BEGIN
 END
 $$;
 GRANT CONNECT ON DATABASE snarg_pgsodium_smoke TO snarg_audit_exporter;
+CREATE SCHEMA IF NOT EXISTS audit_exporter_acl_fixture AUTHORIZATION postgres;
+CREATE TABLE IF NOT EXISTS audit_exporter_acl_fixture.source_audit (event_id bigint PRIMARY KEY, payload text NOT NULL);
+REVOKE ALL ON SCHEMA audit_exporter_acl_fixture FROM PUBLIC, snarg_audit_exporter;
+REVOKE ALL ON TABLE audit_exporter_acl_fixture.source_audit FROM PUBLIC, snarg_audit_exporter;
 SQL
 
 sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
@@ -128,6 +132,36 @@ chmod 0600 "$WORK"/*.key
 # Valid OpenBao-issued certificate maps CN exactly to the dedicated PostgreSQL login.
 psql --no-psqlrc --set ON_ERROR_STOP=1 -Atqc \
   "SELECT current_user" | grep -Fx "snarg_audit_exporter"
+
+# Assert the authenticated login is constrained and has no source-table access.
+acl_result="$(psql --no-psqlrc --set ON_ERROR_STOP=1 -Atqc "
+  SELECT r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication,
+         r.rolbypassrls,
+         has_schema_privilege(current_user, 'audit_exporter_acl_fixture', 'USAGE'),
+         has_table_privilege(current_user, 'audit_exporter_acl_fixture.source_audit', 'SELECT'),
+         has_table_privilege(current_user, 'audit_exporter_acl_fixture.source_audit', 'INSERT'),
+         has_table_privilege(current_user, 'audit_exporter_acl_fixture.source_audit', 'UPDATE'),
+         has_table_privilege(current_user, 'audit_exporter_acl_fixture.source_audit', 'DELETE'),
+         has_table_privilege(current_user, 'audit_exporter_acl_fixture.source_audit', 'TRUNCATE')
+  FROM pg_roles r WHERE r.rolname = current_user
+")"
+if [[ "$acl_result" != "f|f|f|f|f|f|f|f|f|f|f" ]]; then
+  echo "FAIL: exporter effective role/table privileges are broader than intended: $acl_result"
+  exit 1
+fi
+
+# An expired certificate must fail even when it chains to the trusted OpenBao CA.
+bao_write "pki/issue/snarg-ci" \\
+  '{"common_name":"snarg-audit-exporter","ttl":"1s"}' > "$WORK/expired.json"
+jq -er '.data.certificate' "$WORK/expired.json" > "$WORK/expired.crt"
+jq -er '.data.private_key' "$WORK/expired.json" > "$WORK/expired.key"
+chmod 0600 "$WORK/expired.key"
+sleep 2
+if PGSSLCERT="$WORK/expired.crt" PGSSLKEY="$WORK/expired.key" \\
+   psql --no-psqlrc -Atqc "SELECT 1" >/dev/null 2>&1; then
+  echo "FAIL: PostgreSQL accepted an expired client certificate"
+  exit 1
+fi
 
 # Missing certificate must fail.
 if env -u PGSSLCERT -u PGSSLKEY psql --no-psqlrc -Atqc "SELECT 1" >/dev/null 2>&1; then
