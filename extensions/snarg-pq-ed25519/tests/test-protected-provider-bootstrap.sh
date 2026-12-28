@@ -79,13 +79,25 @@ CREATE EXTENSION snarg_pq_ed25519 WITH SCHEMA snarg_provider VERSION '0.1.1';
 
 ALTER FUNCTION snarg_provider.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea)
   OWNER TO snarg_identity_owner;
+ALTER FUNCTION snarg_provider.snarg_pq_tenant_assertion_v1_scope(bytea)
+  OWNER TO snarg_identity_owner;
+ALTER FUNCTION snarg_provider.snarg_pq_tenant_assertion_v1_execution_context(bytea)
+  OWNER TO snarg_identity_owner;
+ALTER FUNCTION snarg_provider.snarg_pq_tenant_assertion_v1_claims(bytea)
+  OWNER TO snarg_identity_owner;
 REVOKE ALL ON SCHEMA snarg_provider FROM PUBLIC;
 REVOKE ALL ON FUNCTION
-  snarg_provider.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea)
+  snarg_provider.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea),
+  snarg_provider.snarg_pq_tenant_assertion_v1_scope(bytea),
+  snarg_provider.snarg_pq_tenant_assertion_v1_execution_context(bytea),
+  snarg_provider.snarg_pq_tenant_assertion_v1_claims(bytea)
   FROM PUBLIC;
 GRANT USAGE ON SCHEMA snarg_provider TO snarg_identity_owner;
 GRANT EXECUTE ON FUNCTION
-  snarg_provider.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea)
+  snarg_provider.snarg_pq_verify_tenant_assertion_v1(bytea, bytea, bytea),
+  snarg_provider.snarg_pq_tenant_assertion_v1_scope(bytea),
+  snarg_provider.snarg_pq_tenant_assertion_v1_execution_context(bytea),
+  snarg_provider.snarg_pq_tenant_assertion_v1_claims(bytea)
   TO snarg_identity_owner;
 
 DO $ownership$
