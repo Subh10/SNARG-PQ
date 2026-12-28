@@ -11,9 +11,9 @@ use jsonwebtoken::{
     Algorithm, DecodingKey, Validation, decode, decode_header,
     jwk::JwkSet,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::{PgPool, Row, types::Json as SqlJson};
+use sqlx::{PgPool, types::Json as SqlJson};
 use uuid::Uuid;
 
 use crate::{
@@ -298,7 +298,7 @@ pub async fn create_security_asset(
         Ok(value) => value,
         Err(status) => return (status, Json(json!({"error":"identity_verification_failed"}))),
     };
-    let result = sqlx::query(
+    let result: Result<(bool, String, Option<String>, String), sqlx::Error> = sqlx::query_as(
         "SELECT allowed, reason_code, asset_id::text AS asset_id, decision_uuid::text AS decision_uuid
            FROM snarg_app.create_security_asset_v1($1, $2, $3, $4, $5, $6)"
     )
@@ -311,16 +311,12 @@ pub async fn create_security_asset(
     .fetch_one(&mut *tx)
     .await;
     match result {
-        Ok(row) => {
-            let allowed: bool = row.try_get("allowed").unwrap_or(false);
-            let reason: String = row.try_get("reason_code").unwrap_or_else(|_| "internal_error".into());
-            let asset_id: Option<String> = row.try_get("asset_id").ok();
-            let decision_id: Option<String> = row.try_get("decision_uuid").ok();
+        Ok((allowed, reason, asset_id, decision_id)) => {
             if tx.commit().await.is_err() {
                 return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":"transaction_commit_failed"})));
             }
             if !allowed {
-                return (StatusCode::FORBIDDEN, Json(json!({"error":"permission_denied","reason_code":reason,"decision_id":decision_id})));
+                return (StatusCode::FORBIDDEN, Json(json!({"error":"permission_denied","reason_code":reason,"decision_id":Some(decision_id)})));
             }
             (StatusCode::CREATED, Json(json!({"asset_id":asset_id,"decision_id":decision_id})))
         }
@@ -354,7 +350,7 @@ pub async fn get_security_asset(
         Ok(value) => value,
         Err(status) => return (status, Json(json!({"error":"identity_verification_failed"}))),
     };
-    let result = sqlx::query(
+    let result: Result<(bool, String, bool, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, String), sqlx::Error> = sqlx::query_as(
         "SELECT allowed, reason_code, found, asset_id::text AS asset_id,
                 asset_type, asset_name, external_identifier, metadata::text AS metadata,
                 created_at::text AS created_at, decision_uuid::text AS decision_uuid
@@ -366,28 +362,23 @@ pub async fn get_security_asset(
     .fetch_one(&mut *tx)
     .await;
     match result {
-        Ok(row) => {
-            let allowed: bool = row.try_get("allowed").unwrap_or(false);
-            let found: bool = row.try_get("found").unwrap_or(false);
-            let reason: String = row.try_get("reason_code").unwrap_or_else(|_| "internal_error".into());
-            let decision_id: Option<String> = row.try_get("decision_uuid").ok();
+        Ok((allowed, reason, found, asset_id, asset_type, asset_name, external_identifier, metadata, created_at, decision_id)) => {
             if tx.commit().await.is_err() {
                 return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":"transaction_commit_failed"})));
             }
             if !allowed {
-                return (StatusCode::FORBIDDEN, Json(json!({"error":"permission_denied","reason_code":reason,"decision_id":decision_id})));
+                return (StatusCode::FORBIDDEN, Json(json!({"error":"permission_denied","reason_code":reason,"decision_id":Some(decision_id)})));
             }
             if !found {
                 return (StatusCode::NOT_FOUND, Json(json!({"error":"asset_not_found","decision_id":decision_id})));
             }
-            let metadata: Option<String> = row.try_get("metadata").ok();
             (StatusCode::OK, Json(json!({
-                "asset_id": row.try_get::<String, _>("asset_id").ok(),
-                "asset_type": row.try_get::<String, _>("asset_type").ok(),
-                "asset_name": row.try_get::<String, _>("asset_name").ok(),
-                "external_identifier": row.try_get::<String, _>("external_identifier").ok(),
+                "asset_id": asset_id,
+                "asset_type": asset_type,
+                "asset_name": asset_name,
+                "external_identifier": external_identifier,
                 "metadata": metadata.and_then(|value| serde_json::from_str::<Value>(&value).ok()),
-                "created_at": row.try_get::<String, _>("created_at").ok(),
+                "created_at": created_at,
                 "decision_id": decision_id
             })))
         }
