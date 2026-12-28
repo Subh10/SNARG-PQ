@@ -292,6 +292,29 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .await
     .expect("bind exact permission to role");
     sqlx::query(
+        "INSERT INTO snarg_control.permissions (resource_key, action_key, status)
+         VALUES ('tenant.memberships', 'provision', 'active')",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create delegated membership provisioning permission");
+    sqlx::query(
+        "INSERT INTO snarg_control.role_permissions (role_id, permission_id)
+         SELECT $1, permission_id FROM snarg_control.permissions
+          WHERE resource_key = 'tenant.memberships' AND action_key = 'provision'",
+    )
+    .bind(role_id)
+    .execute(&mut connection)
+    .await
+    .expect("delegate membership provisioning to test actor role");
+    sqlx::query(
+        "INSERT INTO snarg_control.principals (issuer, subject, principal_type, status)
+         VALUES ('https://issuer.example', 'target-1', 'human', 'active')",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create pre-existing target principal for provisioning acceptance");
+    sqlx::query(
         "INSERT INTO snarg_control.membership_roles (tenant_id, membership_id, role_id)
          VALUES ('authority-test', $1, $2)",
     )
@@ -891,6 +914,141 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .await
     .expect("verify deferred binding cleanup at commit");
     assert_eq!(stale_binding_count, 0, "binding must not survive commit");
+
+    // Provision a membership through the owner-controlled API. Identity,
+    // tenant and actor are derived from the verifier binding; the target
+    // principal already exists and the actor must hold the exact delegated
+    // tenant.memberships.provision permission.
+    let mut provision_tx = connection
+        .begin()
+        .await
+        .expect("begin transaction-bound membership provisioning");
+    let _: Vec<u8> = sqlx::query_scalar(
+        "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+             'https://issuer.example', 'key-v1', 'snarg-api'
+         )",
+    )
+    .fetch_one(&mut *provision_tx)
+    .await
+    .expect("lock trust anchor before provisioning challenge");
+    let provision_challenge: i64 = sqlx::query_scalar(
+        "SELECT issued_challenge_id FROM snarg_identity.issue_tenant_assertion_challenge(
+             decode(repeat('ac', 32), 'hex'),
+             'https://issuer.example', 'snarg-api', 'tenant.memberships.provision'
+         )",
+    )
+    .fetch_one(&mut *provision_tx)
+    .await
+    .expect("issue provisioning challenge");
+    let consumed_provision_challenge: i64 = sqlx::query_scalar(
+        "SELECT consumed_challenge_id FROM snarg_identity.consume_tenant_assertion_challenge(
+             decode(repeat('ac', 32), 'hex'),
+             'https://issuer.example', 'snarg-api', 'tenant.memberships.provision'
+         )",
+    )
+    .fetch_one(&mut *provision_tx)
+    .await
+    .expect("consume provisioning challenge");
+    assert_eq!(provision_challenge, consumed_provision_challenge);
+    let (provision_pid, provision_xid): (i32, String) =
+        sqlx::query_as("SELECT pg_backend_pid(), pg_current_xact_id()::text")
+            .fetch_one(&mut *provision_tx)
+            .await
+            .expect("read provisioning backend and xid8");
+    let (provision_anchor_id, provision_anchor_version): (i64, i64) =
+        sqlx::query_as(
+            "SELECT trust_anchor_id, record_version
+               FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+                   'https://issuer.example', 'key-v1', 'snarg-api'
+               )",
+        )
+        .fetch_one(&mut *provision_tx)
+        .await
+        .expect("read provisioning trust anchor evidence");
+    sqlx::query("SET LOCAL ROLE snarg_identity_owner")
+        .execute(&mut *provision_tx)
+        .await
+        .expect("assume verifier owner for provisioning test binding");
+    sqlx::query(
+        "INSERT INTO snarg_identity.verified_tenant_assertion_bindings (
+            backend_pid, transaction_id, consumed_challenge_id, tenant_id,
+            subject_id, actor_type, issuer, audience, operation_scope,
+            membership_version, trust_anchor_id, trust_anchor_record_version,
+            assertion_decision_id, nonce_sha256, verified_at
+         ) VALUES (
+            $1, $2::xid8, $3, 'authority-test', 'actor-1', 1,
+            'https://issuer.example', 'snarg-api', 'tenant.memberships.provision',
+            '1', $4, $5, decode(repeat('ad', 16), 'hex'),
+            decode(repeat('ac', 32), 'hex'), clock_timestamp()
+         )",
+    )
+    .bind(provision_pid)
+    .bind(&provision_xid)
+    .bind(consumed_provision_challenge)
+    .bind(provision_anchor_id)
+    .bind(provision_anchor_version)
+    .execute(&mut *provision_tx)
+    .await
+    .expect("insert transaction-bound provisioning test evidence");
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *provision_tx)
+        .await
+        .expect("assume authority owner for provisioning API");
+    let (provision_allowed, provision_reason, provision_membership_id, provision_epoch):
+        (bool, String, i64, i64) = sqlx::query_as(
+            "SELECT allowed, reason_code, membership_id, authorization_epoch
+               FROM snarg_control.provision_current_tenant_membership_v1(
+                   'https://issuer.example', 'target-1', 'human',
+                   clock_timestamp(), NULL,
+                   '44444444-4444-4444-8444-444444444444'::uuid,
+                   'membership-provision-acceptance'
+               )",
+        )
+        .fetch_one(&mut *provision_tx)
+        .await
+        .expect("provision target membership under delegated authority");
+    assert!(provision_allowed, "delegated membership provisioning should allow");
+    assert_eq!(provision_reason, "policy_allow");
+    let target_membership_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM snarg_control.memberships
+              WHERE membership_id = $1 AND tenant_id = 'authority-test'
+                AND principal_id = (
+                    SELECT principal_id FROM snarg_control.principals
+                     WHERE issuer = 'https://issuer.example' AND subject = 'target-1'
+                )
+                AND status = 'active'
+         )",
+    )
+    .bind(provision_membership_id)
+    .fetch_one(&mut *provision_tx)
+    .await
+    .expect("verify provisioned membership is bound to target principal and tenant");
+    assert!(target_membership_exists);
+    let provision_evidence: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM snarg_control.authority_audit a
+             JOIN snarg_control.authority_audit_outbox o ON o.event_id = a.event_id
+             WHERE a.event_type = 'membership.provisioned'
+               AND a.target_id = $1
+               AND a.correlation_id = '44444444-4444-4444-8444-444444444444'::uuid
+         )",
+    )
+    .bind(provision_membership_id.to_string())
+    .fetch_one(&mut *provision_tx)
+    .await
+    .expect("verify membership provisioning audit and outbox");
+    assert!(provision_evidence);
+    provision_tx.commit().await.expect("commit membership provisioning");
+    let persisted_epoch: i64 = sqlx::query_scalar(
+        "SELECT authorization_epoch FROM snarg_control.tenant_authority_state
+          WHERE tenant_id = 'authority-test'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("read epoch after membership provisioning");
+    assert_eq!(persisted_epoch, provision_epoch);
+
 
     let mut stale_version_tx = connection
         .begin()
