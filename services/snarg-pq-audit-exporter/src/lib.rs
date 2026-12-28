@@ -16,7 +16,7 @@ use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions, PgSslMode},
     types::Json,
 };
-use uuid::Uuid;
+use uuid::Uuid;\n\nmod assurance;\npub use assurance::AssuranceReport;
 
 #[derive(Clone)]
 pub struct Config {
@@ -239,7 +239,7 @@ impl Exporter {
                 encoding_version: event.encoding_version,
             })
             .collect();
-        let canonical_events = serde_json::to_vec(&archive_events)?;
+        let canonical_events = assurance::canonical_json(&serde_json::to_value(&archive_events)?)?;
         let batch_digest = hex::encode(Sha256::digest(&canonical_events));
         let retention_until = Utc::now() + chrono::Duration::days(self.config.retention_days);
         let checkpoint = CheckpointUnsigned {
