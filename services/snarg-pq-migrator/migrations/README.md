@@ -4,13 +4,22 @@ This package is a deployment-time executable, deliberately separate from
 `snarg-pq-runtime`. The application runtime must never apply schema changes
 during startup.
 
-## Current safety gate
+## Current implementation slice
 
-There are no approved production migrations embedded in this package yet.
-The executable therefore exits before reading credentials or connecting to
-PostgreSQL. Do not copy the experimental `aegis_authority` migrations into
-this directory. Production DDL must first be approved against the canonical
-`snarg_control` authority model.
+The first candidate production migration creates the dedicated
+`snarg_identity` schema and the immutable trust-anchor scope/revision
+registry. It is owned by `snarg_identity_owner`, uses the existing
+bootstrap-provisioned roles, and grants no privileges to runtime identities.
+The migration is under review and is not authorized for production execution.
+
+This is deliberately a narrow identity-owned slice. It does not yet create
+the transaction-scoped challenge API, trusted signature-verification API,
+verified-binding handoff, or runtime grants. The existing fixture migrations
+remain test-only and are not embedded in this production migrator.
+
+The executable now embeds exactly this one candidate migration. Do not run
+it against a production database until the migration and its PG16/17
+restricted-role acceptance tests have been reviewed and explicitly approved.
 
 ## Configuration
 
@@ -67,3 +76,15 @@ The role/ledger ownership split must be proven in PostgreSQL rather than assumed
 
 This executable is not production-ready until those tests pass and an approved
 canonical migration set exists.
+
+### Bootstrap prerequisite for the first identity schema
+
+The first migration executes `SET LOCAL ROLE snarg_identity_owner` before
+creating the schema. PostgreSQL requires the effective role to have
+`CREATE` on the current database for `CREATE SCHEMA`. The bootstrap
+operator must therefore grant that privilege temporarily to
+`snarg_identity_owner` for the initial schema-creation migration, then
+revoke it immediately after successful creation. Do not leave database-level
+`CREATE` on the identity owner or any runtime role. The PG16/17 integration
+test models this temporary grant and verifies it is removed. Subsequent
+migrations do not need the database-level grant once the schema exists.

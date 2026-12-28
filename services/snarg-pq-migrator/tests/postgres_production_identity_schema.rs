@@ -1,0 +1,406 @@
+use std::str::FromStr;
+
+use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
+
+const MIGRATOR_ROLE: &str = "snarg_identity_migrator";
+const LEDGER_OWNER: &str = "snarg_identity_ledger_owner";
+const LEDGER_SCHEMA: &str = "snarg_identity_migration_ledger";
+const TEST_PASSWORD: &str = "snarg_identity_migrator_test_only";
+static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
+#[tokio::test]
+async fn production_identity_registry_is_owned_and_closed_to_public() {
+    let Ok(database_url) = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL") else {
+        return;
+    };
+    let options = PgConnectOptions::from_str(&database_url).expect("valid PostgreSQL test URL");
+    let mut connection = PgConnection::connect_with(&options)
+        .await
+        .expect("PostgreSQL test service must be available");
+
+    sqlx::query("DROP SCHEMA IF EXISTS snarg_identity CASCADE")
+        .execute(&mut connection)
+        .await
+        .expect("remove prior identity schema");
+    sqlx::query(&format!("DROP SCHEMA IF EXISTS {LEDGER_SCHEMA} CASCADE"))
+        .execute(&mut connection)
+        .await
+        .expect("remove prior isolated ledger schema");
+    for role in [MIGRATOR_ROLE, "snarg_identity_owner", LEDGER_OWNER] {
+        sqlx::query(&format!("DROP ROLE IF EXISTS {role}"))
+            .execute(&mut connection)
+            .await
+            .expect("remove prior identity migration role");
+    }
+
+    sqlx::query(
+        "CREATE ROLE snarg_identity_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create isolated identity owner role");
+    sqlx::query(
+        "CREATE ROLE snarg_identity_ledger_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create isolated migration-ledger owner role");
+    sqlx::query(&format!(
+        "CREATE ROLE {MIGRATOR_ROLE} LOGIN PASSWORD '{TEST_PASSWORD}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT"
+    ))
+    .execute(&mut connection)
+    .await
+    .expect("create restricted non-superuser migrator");
+    sqlx::query(&format!(
+        "GRANT snarg_identity_owner TO {MIGRATOR_ROLE} WITH INHERIT FALSE, SET TRUE"
+    ))
+    .execute(&mut connection)
+    .await
+    .expect("grant SET-only identity-owner capability");
+
+    sqlx::query(&format!(
+        "CREATE SCHEMA {LEDGER_SCHEMA} AUTHORIZATION {LEDGER_OWNER}"
+    ))
+    .execute(&mut connection)
+    .await
+    .expect("create separately owned migration ledger schema");
+    sqlx::query(&format!("SET ROLE {LEDGER_OWNER}"))
+        .execute(&mut connection)
+        .await
+        .expect("assume ledger owner");
+    sqlx::query(&format!(
+        "CREATE TABLE {LEDGER_SCHEMA}._sqlx_migrations (
+            version BIGINT PRIMARY KEY,
+            description TEXT NOT NULL,
+            installed_on TIMESTAMPTZ NOT NULL DEFAULT now(),
+            success BOOLEAN NOT NULL,
+            checksum BYTEA NOT NULL,
+            execution_time BIGINT NOT NULL
+        )"
+    ))
+    .execute(&mut connection)
+    .await
+    .expect("create SQLx migration ledger under its owner");
+    sqlx::query("RESET ROLE")
+        .execute(&mut connection)
+        .await
+        .expect("restore test administrator");
+    sqlx::query(&format!(
+        "GRANT USAGE, CREATE ON SCHEMA {LEDGER_SCHEMA} TO {MIGRATOR_ROLE}"
+    ))
+    .execute(&mut connection)
+    .await
+    .expect("grant SQLx ledger schema privileges");
+    sqlx::query(&format!(
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON {LEDGER_SCHEMA}._sqlx_migrations TO {MIGRATOR_ROLE}"
+    ))
+    .execute(&mut connection)
+    .await
+    .expect("grant SQLx ledger DML");
+    let grant_create: String = sqlx::query_scalar(
+        "SELECT format('GRANT CREATE ON DATABASE %I TO snarg_identity_owner', current_database())",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("build temporary database CREATE grant");
+    sqlx::query(&grant_create)
+        .execute(&mut connection)
+        .await
+        .expect("temporarily permit identity owner to create its schema");
+
+    let database_url = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL")
+        .expect("test database URL was checked above");
+    let migrator_options = PgConnectOptions::from_str(&database_url)
+        .expect("valid PostgreSQL test URL")
+        .username(MIGRATOR_ROLE)
+        .password(TEST_PASSWORD);
+    let mut migrator = PgConnection::connect_with(&migrator_options)
+        .await
+        .expect("connect using restricted migration identity");
+    sqlx::query(&format!("SET search_path TO {LEDGER_SCHEMA}, public"))
+        .execute(&mut migrator)
+        .await
+        .expect("select isolated SQLx migration ledger");
+    MIGRATOR
+        .run(&mut migrator)
+        .await
+        .expect("run production identity migration as restricted migrator");
+    migrator.close().await.expect("close restricted migrator");
+
+    let revoke_create: String = sqlx::query_scalar(
+        "SELECT format('REVOKE CREATE ON DATABASE %I FROM snarg_identity_owner', current_database())",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("build temporary database CREATE revoke");
+    sqlx::query(&revoke_create)
+        .execute(&mut connection)
+        .await
+        .expect("remove temporary database CREATE privilege");
+    let owner_retains_database_create: bool = sqlx::query_scalar(
+        "SELECT has_database_privilege('snarg_identity_owner', current_database(), 'CREATE')",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect temporary database CREATE grant removal");
+    assert!(
+        !owner_retains_database_create,
+        "identity owner must not retain database CREATE after schema bootstrap"
+    );
+
+    let schema_owner: String = sqlx::query_scalar(
+        "SELECT r.rolname FROM pg_namespace n
+         JOIN pg_roles r ON r.oid = n.nspowner
+         WHERE n.nspname = 'snarg_identity'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("read identity schema owner");
+    assert_eq!(schema_owner, "snarg_identity_owner");
+
+    let wrong_table_owners: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_class c
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         JOIN pg_roles r ON r.oid = c.relowner
+         WHERE n.nspname = 'snarg_identity'
+           AND c.relkind IN ('r', 'p', 'S')
+           AND r.rolname <> 'snarg_identity_owner'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect identity relation owners");
+    assert_eq!(wrong_table_owners, 0);
+
+    let public_schema_access: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1
+             FROM pg_namespace n,
+                  LATERAL aclexplode(COALESCE(n.nspacl, acldefault('n', n.nspowner))) a
+             WHERE n.nspname = 'snarg_identity'
+               AND a.grantee = 0
+               AND a.privilege_type IN ('USAGE', 'CREATE')
+         )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect PUBLIC schema ACL");
+    assert!(!public_schema_access, "PUBLIC must have no schema access");
+
+    let resolver_owner: String = sqlx::query_scalar(
+        "SELECT r.rolname FROM pg_proc p
+         JOIN pg_namespace n ON n.oid = p.pronamespace
+         JOIN pg_roles r ON r.oid = p.proowner
+         WHERE n.nspname = 'snarg_identity'
+           AND p.proname = 'resolve_trusted_tenant_assertion_anchor'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect resolver owner");
+    assert_eq!(resolver_owner, "snarg_identity_owner");
+
+    let public_can_resolve: bool = sqlx::query_scalar(
+        "SELECT has_function_privilege(
+             'public',
+             'snarg_identity.resolve_trusted_tenant_assertion_anchor(text,text,text)',
+             'EXECUTE'
+         )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect resolver PUBLIC execute privilege");
+    assert!(!public_can_resolve, "PUBLIC must not execute the resolver");
+
+    sqlx::query(
+        "CREATE ROLE snarg_identity_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create restricted runtime identity");
+    let runtime_has_schema_usage: bool = sqlx::query_scalar(
+        "SELECT has_schema_privilege('snarg_identity_runtime', 'snarg_identity', 'USAGE')",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect runtime schema usage");
+    assert!(
+        !runtime_has_schema_usage,
+        "runtime must not access identity schema"
+    );
+    let runtime_has_table_access: bool = sqlx::query_scalar(
+        "SELECT has_table_privilege('snarg_identity_runtime', 'snarg_identity.trust_anchor_revisions', 'SELECT')",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect runtime table access");
+    assert!(
+        !runtime_has_table_access,
+        "runtime must not read trust-anchor rows"
+    );
+    let runtime_can_resolve: bool = sqlx::query_scalar(
+        "SELECT has_function_privilege('snarg_identity_runtime', 'snarg_identity.resolve_trusted_tenant_assertion_anchor(text,text,text)', 'EXECUTE')",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect runtime resolver execution");
+    assert!(
+        !runtime_can_resolve,
+        "runtime must not execute raw key resolver"
+    );
+
+    sqlx::query("SET ROLE snarg_identity_owner")
+        .execute(&mut connection)
+        .await
+        .expect("assume identity owner for registry behavior tests");
+    sqlx::query(
+        "INSERT INTO snarg_identity.trust_anchor_scopes (issuer, key_id, audience)
+         VALUES ('https://issuer.example', 'key-v1', 'snarg-api')",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("register exact trust-anchor scope");
+    sqlx::query(
+        "INSERT INTO snarg_identity.trust_anchor_revisions
+            (issuer, key_id, audience, signature_algorithm, public_key, valid_from, valid_until,
+             created_by_issuer, created_by_subject)
+         VALUES
+            ('https://issuer.example', 'key-v1', 'snarg-api', 1, decode(repeat('11', 32), 'hex'),
+             clock_timestamp() - interval '1 minute', clock_timestamp() + interval '1 hour',
+             'https://operator.example', 'operator-1')",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("register Ed25519 trust-anchor revision");
+    let resolved_key: Vec<u8> = sqlx::query_scalar(
+        "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+             'https://issuer.example', 'key-v1', 'snarg-api'
+         )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("resolve active trust anchor");
+    assert_eq!(resolved_key.len(), 32);
+
+    let wrong_audience = sqlx::query_scalar::<_, Vec<u8>>(
+        "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+             'https://issuer.example', 'key-v1', 'wrong-audience'
+         )",
+    )
+    .fetch_optional(&mut connection)
+    .await;
+    assert!(
+        wrong_audience.is_err(),
+        "an unregistered audience must fail closed"
+    );
+
+    let mut overlap_tx = connection
+        .begin()
+        .await
+        .expect("begin overlap rejection test");
+    let overlap = sqlx::query(
+        "INSERT INTO snarg_identity.trust_anchor_revisions
+            (issuer, key_id, audience, signature_algorithm, public_key, valid_from, valid_until,
+             created_by_issuer, created_by_subject)
+         VALUES
+            ('https://issuer.example', 'key-v1', 'snarg-api', 1, decode(repeat('22', 32), 'hex'),
+             clock_timestamp(), clock_timestamp() + interval '2 hours',
+             'https://operator.example', 'operator-1')",
+    )
+    .execute(&mut *overlap_tx)
+    .await;
+    assert!(
+        overlap.is_err(),
+        "overlapping active revision must be rejected"
+    );
+    overlap_tx
+        .rollback()
+        .await
+        .expect("rollback overlap attempt");
+
+    let immutable_update = sqlx::query(
+        "UPDATE snarg_identity.trust_anchor_revisions
+         SET public_key = decode(repeat('33', 32), 'hex') WHERE key_id = 'key-v1'",
+    )
+    .execute(&mut connection)
+    .await;
+    assert!(
+        immutable_update.is_err(),
+        "public key material must be immutable"
+    );
+    sqlx::query("ROLLBACK")
+        .execute(&mut connection)
+        .await
+        .expect("clear expected immutable-update error");
+
+    sqlx::query(
+        "UPDATE snarg_identity.trust_anchor_revisions
+         SET lifecycle_state = 'revoked',
+             lifecycle_changed_at = clock_timestamp(),
+             lifecycle_changed_by_issuer = 'https://operator.example',
+             lifecycle_changed_by_subject = 'operator-1',
+             lifecycle_reason_code = 'key_compromise'
+         WHERE key_id = 'key-v1'",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("allow attributed terminal revocation");
+    let revoked_resolution = sqlx::query_scalar::<_, Vec<u8>>(
+        "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+             'https://issuer.example', 'key-v1', 'snarg-api'
+         )",
+    )
+    .fetch_optional(&mut connection)
+    .await;
+    assert!(
+        revoked_resolution.is_err(),
+        "a revoked trust anchor must no longer resolve"
+    );
+    let reactivation = sqlx::query(
+        "UPDATE snarg_identity.trust_anchor_revisions
+         SET lifecycle_state = 'active',
+             lifecycle_changed_at = NULL,
+             lifecycle_changed_by_issuer = NULL,
+             lifecycle_changed_by_subject = NULL,
+             lifecycle_reason_code = NULL
+         WHERE key_id = 'key-v1'",
+    )
+    .execute(&mut connection)
+    .await;
+    assert!(
+        reactivation.is_err(),
+        "revoked trust anchors must not reactivate"
+    );
+    sqlx::query("ROLLBACK")
+        .execute(&mut connection)
+        .await
+        .expect("clear expected reactivation error");
+    sqlx::query("RESET ROLE")
+        .execute(&mut connection)
+        .await
+        .expect("restore test administrator role");
+
+    sqlx::query("DROP ROLE snarg_identity_runtime")
+        .execute(&mut connection)
+        .await
+        .expect("clean up restricted runtime role");
+    sqlx::query("DROP SCHEMA snarg_identity CASCADE")
+        .execute(&mut connection)
+        .await
+        .expect("clean up identity schema");
+    sqlx::query(&format!("DROP SCHEMA {LEDGER_SCHEMA} CASCADE"))
+        .execute(&mut connection)
+        .await
+        .expect("clean up migration ledger schema");
+    sqlx::query(&format!("DROP ROLE {MIGRATOR_ROLE}"))
+        .execute(&mut connection)
+        .await
+        .expect("clean up restricted migrator role");
+    sqlx::query(&format!("DROP ROLE {LEDGER_OWNER}"))
+        .execute(&mut connection)
+        .await
+        .expect("clean up migration-ledger owner role");
+    sqlx::query("DROP ROLE snarg_identity_owner")
+        .execute(&mut connection)
+        .await
+        .expect("clean up identity owner role");
+    connection.close().await.expect("close test connection");
+}

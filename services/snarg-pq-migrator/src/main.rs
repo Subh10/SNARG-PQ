@@ -76,7 +76,11 @@ mod tests {
     use super::MIGRATOR;
 
     #[test]
-    fn production_migrator_embeds_no_unapproved_migrations() {
-        assert!(MIGRATOR.migrations.is_empty());
+    fn production_migrator_embeds_only_the_reviewed_identity_schema_slice() {
+        assert_eq!(MIGRATOR.migrations.len(), 1);
+        assert_eq!(
+            MIGRATOR.migrations[0].description,
+            "production identity trust anchor registry"
+        );
     }
 }
