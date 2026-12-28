@@ -148,8 +148,8 @@ impl IdentityVerifier {
         validation.set_audience(&[self.config.oidc_audience.as_str()]);
         validation.set_required_spec_claims(&["exp", "iss", "sub"]);
         validation.validate_exp = true;
-        let token = decode::<OidcClaims>(token, &key, &validation).map_err(|_| ())?;
-        let claims = token.claims;
+        let decoded_token = decode::<OidcClaims>(token, &key, &validation).map_err(|_| ())?;
+        let claims = decoded_token.claims;
         if claims.iss != self.config.oidc_issuer
             || claims.sub.is_empty()
             || claims.sub.len() > 256
