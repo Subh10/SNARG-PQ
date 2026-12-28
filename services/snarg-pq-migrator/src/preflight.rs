@@ -186,7 +186,7 @@ pub async fn verify_bootstrap_roles(
                )
          )",
     )
-    .bind(protected_roles)
+    .bind(&protected_roles)
     .bind(OWNER_ROLE)
     .bind(MIGRATOR_ROLE)
     .bind(IDENTITY_OWNER_ROLE)
@@ -194,6 +194,48 @@ pub async fn verify_bootstrap_roles(
     .await?;
     if unexpected_protected_membership {
         return Err("a protected bootstrap role has an unexpected role membership".into());
+    }
+
+    // Independently inspect the transitive membership closure. This is
+    // intentionally redundant with the edge-level allowlist above: a future
+    // change to that allowlist must not accidentally permit an indirect path
+    // from a runtime identity to an owner, migrator, or ledger capability.
+    let transitive_membership_path: bool = sqlx::query_scalar(
+        "WITH RECURSIVE membership_paths(root_oid, reachable_oid, depth) AS (
+             SELECT oid, oid, 0
+             FROM pg_roles
+             WHERE rolname = ANY($1)
+             UNION
+             SELECT paths.root_oid, memberships.roleid, paths.depth + 1
+             FROM membership_paths paths
+             JOIN pg_auth_members memberships
+               ON memberships.member = paths.reachable_oid
+             WHERE paths.depth < 32
+         )
+         SELECT EXISTS (
+             SELECT 1
+             FROM membership_paths paths
+             JOIN pg_roles root_role ON root_role.oid = paths.root_oid
+             JOIN pg_roles reachable_role ON reachable_role.oid = paths.reachable_oid
+             WHERE paths.depth > 0
+               AND reachable_role.rolname = ANY($1)
+               AND NOT (
+                   paths.depth = 1
+                   AND root_role.rolname = $2
+                   AND reachable_role.rolname IN ($3, $4)
+               )
+         )",
+    )
+    .bind(&protected_roles)
+    .bind(MIGRATOR_ROLE)
+    .bind(OWNER_ROLE)
+    .bind(IDENTITY_OWNER_ROLE)
+    .fetch_one(&mut *connection)
+    .await?;
+    if transitive_membership_path {
+        return Err(
+            "a protected bootstrap role has an unapproved transitive membership path".into(),
+        );
     }
 
     Ok(())
