@@ -94,6 +94,9 @@ mod tests {
             MIGRATOR.migrations[3].description,
             "transaction bound verified identity binding"
         );
-        assert_eq!(MIGRATOR.migrations[4].description, "production tenant authority schema");
+        assert_eq!(
+            MIGRATOR.migrations[4].description,
+            "production tenant authority schema"
+        );
     }
 }
