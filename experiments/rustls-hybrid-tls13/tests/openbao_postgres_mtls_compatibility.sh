@@ -7,7 +7,7 @@ set -euo pipefail
 
 BAO_ADDR="http://127.0.0.1:8200"
 BAO_TOKEN="snarg-ci-dev-root-token"
-BAO_IMAGE="ghcr.io/openbao/openbao:2.7.4"
+BAO_IMAGE="ghcr.io/openbao/openbao@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908"
 WORK="/tmp/snarg-openbao-mtls"
 mkdir -p "$WORK"
 chmod 0700 "$WORK"
