@@ -145,9 +145,17 @@ $fn$;
 -- mTLS authentication profile. Caller-supplied IDs and session variables are
 -- never treated as authentication.
 GRANT USAGE, CREATE ON SCHEMA snarg_control TO snarg_audit_exporter_fn_owner;
-GRANT SELECT, UPDATE ON snarg_control.authority_audit_outbox
+GRANT SELECT ON snarg_control.authority_audit_outbox
     TO snarg_audit_exporter_fn_owner;
-GRANT SELECT, UPDATE ON snarg_control.authority_audit_export_streams
+GRANT UPDATE (
+    lease_token, lease_generation, lease_expires_at, lease_exporter_identity,
+    attempt_count, exported_at
+) ON snarg_control.authority_audit_outbox
+    TO snarg_audit_exporter_fn_owner;
+GRANT SELECT ON snarg_control.authority_audit_export_streams
+    TO snarg_audit_exporter_fn_owner;
+GRANT UPDATE (last_exported_sequence, updated_at)
+    ON snarg_control.authority_audit_export_streams
     TO snarg_audit_exporter_fn_owner;
 
 SET LOCAL ROLE snarg_audit_exporter_fn_owner;
