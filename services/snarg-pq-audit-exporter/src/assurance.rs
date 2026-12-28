@@ -260,7 +260,7 @@ mod assurance_tests {
 
     #[test]
     fn retention_floor_is_one_year() {
-        let occurred = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let occurred = DateTime::<Utc>::from_timestamp(1_800_000_000, 0).unwrap();
         assert!(occurred + Duration::days(365) > occurred);
     }
 }
