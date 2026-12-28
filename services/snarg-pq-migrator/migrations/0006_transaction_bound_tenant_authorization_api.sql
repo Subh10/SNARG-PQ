@@ -122,9 +122,6 @@ BEGIN
             USING ERRCODE = '42501';
     END IF;
     IF v_binding.membership_version !~ '^(0|[1-9][0-9]*)
-        RAISE EXCEPTION 'verified membership version is invalid'
-            USING ERRCODE = '22000';
-    END IF;
 
     -- Canonical lock order: principal, tenant, membership, catalogue
     -- singleton, catalogue source rows, then tenant authority state.
@@ -274,7 +271,6 @@ COMMENT ON FUNCTION snarg_control.authorize_current_operation_v1(text, text, uui
     'Owner-controlled authorization decision from the current verifier binding; no runtime EXECUTE grant until PG16/17 adversarial acceptance is complete.';
 
 RESET ROLE;
-
        OR v_binding.membership_version::numeric < 1
        OR v_binding.membership_version::numeric > 9223372036854775807 THEN
         RAISE EXCEPTION 'verified membership version is invalid'
