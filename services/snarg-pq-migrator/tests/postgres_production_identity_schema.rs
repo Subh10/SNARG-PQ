@@ -1169,7 +1169,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut *provision_tx)
         .await
         .expect("assume authority owner for provisioning API");
-    let (provision_allowed, provision_reason, provision_membership_id, provision_epoch): (
+    let (provision_allowed, provision_reason, provision_membership_id, _provision_epoch): (
         bool,
         String,
         i64,
