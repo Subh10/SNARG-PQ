@@ -313,7 +313,6 @@ mod tests {
     }
 }
 
-
 /// Decision returned by the transaction-bound production authority API.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TenantAuthorizationDecision {
