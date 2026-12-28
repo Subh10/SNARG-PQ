@@ -1,7 +1,7 @@
 //! Real PostgreSQL acceptance for the production Tenant Assertion runtime API.
 //!
 //! The bootstrap script installs the native provider and applies migrations
-//! 0001-0003 before invoking this test. Every assertion is signed dynamically
+//! 0001-0004 before invoking this test. Every assertion is signed dynamically
 //! from the challenge returned by the live PostgreSQL transaction.
 
 use std::env;
