@@ -210,6 +210,10 @@ jobs:
         env:
           SNARG_PQ_MIGRATOR_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
         run: cargo test -p snarg-pq-migrator --test postgres_migrations -- --nocapture
+      - name: Test production identity and authority schema migrations
+        env:
+          SNARG_PQ_MIGRATOR_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+        run: cargo test -p snarg-pq-migrator --test postgres_production_identity_schema -- --nocapture
       - name: Apply verifier-profile version reservation migration
         run: psql "$DATABASE_URL" --set ON_ERROR_STOP=1 --file experiments/rustls-hybrid-tls13/migrations/postgresql/0008_verifier_profile_version_reservations.sql
       - name: Create isolated verifier allocator database
