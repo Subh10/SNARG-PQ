@@ -955,16 +955,15 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
             .fetch_one(&mut *provision_tx)
             .await
             .expect("read provisioning backend and xid8");
-    let (provision_anchor_id, provision_anchor_version): (i64, i64) =
-        sqlx::query_as(
-            "SELECT trust_anchor_id, record_version
-               FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
-                   'https://issuer.example', 'key-v1', 'snarg-api'
-               )",
-        )
-        .fetch_one(&mut *provision_tx)
-        .await
-        .expect("read provisioning trust anchor evidence");
+    let (provision_anchor_id, provision_anchor_version): (i64, i64) = sqlx::query_as(
+        "SELECT trust_anchor_id, record_version
+         FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+             'https://issuer.example', 'key-v1', 'snarg-api'
+         )",
+    )
+    .fetch_one(&mut *provision_tx)
+    .await
+    .expect("read provisioning trust anchor evidence");
     sqlx::query("SET LOCAL ROLE snarg_identity_owner")
         .execute(&mut *provision_tx)
         .await
@@ -994,20 +993,27 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut *provision_tx)
         .await
         .expect("assume authority owner for provisioning API");
-    let (provision_allowed, provision_reason, provision_membership_id, provision_epoch):
-        (bool, String, i64, i64) = sqlx::query_as(
-            "SELECT allowed, reason_code, membership_id, authorization_epoch
-               FROM snarg_control.provision_current_tenant_membership_v1(
-                   'https://issuer.example', 'target-1', 'human',
-                   clock_timestamp(), NULL,
-                   '44444444-4444-4444-8444-444444444444'::uuid,
-                   'membership-provision-acceptance'
-               )",
-        )
-        .fetch_one(&mut *provision_tx)
-        .await
-        .expect("provision target membership under delegated authority");
-    assert!(provision_allowed, "delegated membership provisioning should allow");
+    let (provision_allowed, provision_reason, provision_membership_id, provision_epoch): (
+        bool,
+        String,
+        i64,
+        i64,
+    ) = sqlx::query_as(
+        "SELECT allowed, reason_code, membership_id, authorization_epoch
+         FROM snarg_control.provision_current_tenant_membership_v1(
+             'https://issuer.example', 'target-1', 'human',
+             clock_timestamp(), NULL,
+             '44444444-4444-4444-8444-444444444444'::uuid,
+             'membership-provision-acceptance'
+         )",
+    )
+    .fetch_one(&mut *provision_tx)
+    .await
+    .expect("provision target membership under delegated authority");
+    assert!(
+        provision_allowed,
+        "delegated membership provisioning should allow"
+    );
     assert_eq!(provision_reason, "policy_allow");
     let target_membership_exists: bool = sqlx::query_scalar(
         "SELECT EXISTS (
