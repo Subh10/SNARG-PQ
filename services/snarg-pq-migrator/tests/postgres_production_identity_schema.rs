@@ -289,6 +289,20 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         !public_can_verify,
         "PUBLIC must not execute the protected verifier"
     );
+    let public_can_bind: bool = sqlx::query_scalar(
+        "SELECT has_function_privilege(
+             'public',
+             'snarg_identity.verify_and_bind_tenant_assertion_v1(bytea,bytea,text,text,smallint,text,text,text)',
+             'EXECUTE'
+         )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect verifier-owned binding wrapper PUBLIC execution");
+    assert!(
+        !public_can_bind,
+        "PUBLIC must not execute the verifier-owned binding wrapper"
+    );
 
     sqlx::query(
         "CREATE ROLE snarg_identity_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
