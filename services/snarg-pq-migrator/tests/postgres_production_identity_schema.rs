@@ -1736,45 +1736,67 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .await
         .expect("connect as dedicated exporter login");
 
-    let direct_read = sqlx::query(
-        "SELECT event_id FROM snarg_control.authority_audit_outbox LIMIT 1"
-    )
-    .fetch_optional(&mut exporter)
-    .await;
-    assert!(direct_read.is_err(), "exporter must not read the outbox table directly");
-    let direct_audit_read = sqlx::query(
-        "SELECT event_id FROM snarg_control.authority_audit LIMIT 1"
-    )
-    .fetch_optional(&mut exporter)
-    .await;
-    assert!(direct_audit_read.is_err(), "exporter must not read source audit rows");
-    let direct_payload_update = sqlx::query(
-        "UPDATE snarg_control.authority_audit_outbox SET event_payload = '{}'::jsonb"
-    )
-    .execute(&mut exporter)
-    .await;
-    assert!(direct_payload_update.is_err(), "exporter must not mutate event payloads");
+    let direct_read =
+        sqlx::query("SELECT event_id FROM snarg_control.authority_audit_outbox LIMIT 1")
+            .fetch_optional(&mut exporter)
+            .await;
+    assert!(
+        direct_read.is_err(),
+        "exporter must not read the outbox table directly"
+    );
+    let direct_audit_read =
+        sqlx::query("SELECT event_id FROM snarg_control.authority_audit LIMIT 1")
+            .fetch_optional(&mut exporter)
+            .await;
+    assert!(
+        direct_audit_read.is_err(),
+        "exporter must not read source audit rows"
+    );
+    let direct_payload_update =
+        sqlx::query("UPDATE snarg_control.authority_audit_outbox SET event_payload = '{}'::jsonb")
+            .execute(&mut exporter)
+            .await;
+    assert!(
+        direct_payload_update.is_err(),
+        "exporter must not mutate event payloads"
+    );
     let assume_owner = sqlx::query("SET ROLE snarg_control_owner")
         .execute(&mut exporter)
         .await;
-    assert!(assume_owner.is_err(), "exporter must not assume the schema owner role");
+    assert!(
+        assume_owner.is_err(),
+        "exporter must not assume the schema owner role"
+    );
     let assume_function_owner = sqlx::query("SET ROLE snarg_audit_exporter_fn_owner")
         .execute(&mut exporter)
         .await;
-    assert!(assume_function_owner.is_err(), "exporter must not assume the function owner role");
+    assert!(
+        assume_function_owner.is_err(),
+        "exporter must not assume the function owner role"
+    );
 
     let first_batch: Vec<(i64, String, i64, String, i64)> = sqlx::query_as(
         "SELECT event_id, event_uuid::text, stream_sequence, lease_token::text, lease_generation
            FROM snarg_control.claim_authority_audit_outbox_v1('authority-test', 2, 30)
-          ORDER BY stream_sequence"
+          ORDER BY stream_sequence",
     )
     .fetch_all(&mut exporter)
     .await
     .expect("claim first ordered exporter batch");
-    assert!(!first_batch.is_empty(), "test authority events should be exportable");
-    assert!(first_batch.len() <= 2, "claim must honor the bounded batch size");
+    assert!(
+        !first_batch.is_empty(),
+        "test authority events should be exportable"
+    );
+    assert!(
+        first_batch.len() <= 2,
+        "claim must honor the bounded batch size"
+    );
     for pair in first_batch.windows(2) {
-        assert_eq!(pair[1].2, pair[0].2 + 1, "claimed stream sequences must be contiguous");
+        assert_eq!(
+            pair[1].2,
+            pair[0].2 + 1,
+            "claimed stream sequences must be contiguous"
+        );
     }
     assert!(first_batch.iter().all(|row| row.3 == first_batch[0].3));
 
@@ -1787,12 +1809,15 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .expect("connect second exporter session");
     let competing_batch: Vec<(i64,)> = sqlx::query_as(
         "SELECT event_id
-           FROM snarg_control.claim_authority_audit_outbox_v1('authority-test', 2, 30)"
+           FROM snarg_control.claim_authority_audit_outbox_v1('authority-test', 2, 30)",
     )
     .fetch_all(&mut exporter_two)
     .await
     .expect("second exporter claim should fail closed without skipping the live lease");
-    assert!(competing_batch.is_empty(), "concurrent exporter must not claim a live batch");
+    assert!(
+        competing_batch.is_empty(),
+        "concurrent exporter must not claim a live batch"
+    );
 
     let first_ids: Vec<i64> = first_batch.iter().map(|row| row.0).collect();
     let first_generations: Vec<i64> = first_batch.iter().map(|row| row.4).collect();
@@ -1803,18 +1828,21 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         reversed_ids.reverse();
         reversed_generations.reverse();
         let out_of_order_ack = sqlx::query(
-            "SELECT * FROM snarg_control.acknowledge_authority_audit_outbox_v1($1, $2, $3::uuid)"
+            "SELECT * FROM snarg_control.acknowledge_authority_audit_outbox_v1($1, $2, $3::uuid)",
         )
         .bind(&reversed_ids)
         .bind(&reversed_generations)
         .bind(&first_token)
         .fetch_one(&mut exporter)
         .await;
-        assert!(out_of_order_ack.is_err(), "out-of-order batch acknowledgement must fail");
+        assert!(
+            out_of_order_ack.is_err(),
+            "out-of-order batch acknowledgement must fail"
+        );
     }
     let acknowledged: i32 = sqlx::query_scalar(
         "SELECT acknowledged_count
-           FROM snarg_control.acknowledge_authority_audit_outbox_v1($1, $2, $3::uuid)"
+           FROM snarg_control.acknowledge_authority_audit_outbox_v1($1, $2, $3::uuid)",
     )
     .bind(&first_ids)
     .bind(&first_generations)
@@ -1826,7 +1854,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
 
     let leased_once: Vec<(i64, String, i64, String, i64)> = sqlx::query_as(
         "SELECT event_id, event_uuid::text, stream_sequence, lease_token::text, lease_generation
-           FROM snarg_control.claim_authority_audit_outbox_v1('authority-test', 1, 1)"
+           FROM snarg_control.claim_authority_audit_outbox_v1('authority-test', 1, 1)",
     )
     .fetch_all(&mut exporter)
     .await
@@ -1835,7 +1863,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     let reclaimed: Vec<(i64, String, i64, String, i64)> = sqlx::query_as(
         "SELECT event_id, event_uuid::text, stream_sequence, lease_token::text, lease_generation
-           FROM snarg_control.claim_authority_audit_outbox_v1('authority-test', 1, 30)"
+           FROM snarg_control.claim_authority_audit_outbox_v1('authority-test', 1, 30)",
     )
     .fetch_all(&mut exporter_two)
     .await
@@ -1846,14 +1874,17 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     assert_ne!(reclaimed[0].3, leased_once[0].3);
 
     let stale_ack = sqlx::query(
-        "SELECT * FROM snarg_control.acknowledge_authority_audit_outbox_v1($1, $2, $3::uuid)"
+        "SELECT * FROM snarg_control.acknowledge_authority_audit_outbox_v1($1, $2, $3::uuid)",
     )
     .bind(vec![leased_once[0].0])
     .bind(vec![leased_once[0].4])
     .bind(&leased_once[0].3)
     .fetch_one(&mut exporter)
     .await;
-    assert!(stale_ack.is_err(), "stale lease token/generation must not acknowledge");
+    assert!(
+        stale_ack.is_err(),
+        "stale lease token/generation must not acknowledge"
+    );
 
     let reclaimed_ack: i32 = sqlx::query_scalar(
         "SELECT acknowledged_count
@@ -1866,7 +1897,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .await
     .expect("acknowledge reclaimed event with current fencing generation");
     assert_eq!(reclaimed_ack, 1);
-    exporter_two.close().await.expect("close second exporter connection");
+    exporter_two
+        .close()
+        .await
+        .expect("close second exporter connection");
     exporter.close().await.expect("close exporter connection");
 
     let exporter_table_privileges: (bool, bool) = sqlx::query_as(
