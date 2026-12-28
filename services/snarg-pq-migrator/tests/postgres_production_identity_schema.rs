@@ -103,6 +103,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut connection)
         .await
         .expect("remove prior provider test schema");
+    sqlx::query("DROP SCHEMA IF EXISTS snarg_app CASCADE")
+        .execute(&mut connection)
+        .await
+        .expect("remove prior application resource schema");
     sqlx::query("DROP SCHEMA IF EXISTS snarg_control CASCADE")
         .execute(&mut connection)
         .await
@@ -401,7 +405,9 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .expect("create distinct target role for delegated grant acceptance");
     let permission_id: i64 = sqlx::query_scalar(
         "INSERT INTO snarg_control.permissions (resource_key, action_key, status)
-         VALUES ('telemetry.events', 'read', 'active')
+         VALUES ('telemetry.events', 'read', 'active'),
+                ('security.assets', 'create', 'active'),
+                ('security.assets', 'read', 'active')
          RETURNING permission_id",
     )
     .fetch_one(&mut connection)
@@ -416,6 +422,16 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .execute(&mut connection)
     .await
     .expect("bind exact permission to role");
+    sqlx::query(
+        "INSERT INTO snarg_control.role_permissions (role_id, permission_id)
+         SELECT $1, permission_id FROM snarg_control.permissions
+          WHERE resource_key = 'security.assets'
+            AND action_key IN ('create', 'read')",
+    )
+    .bind(role_id)
+    .execute(&mut connection)
+    .await
+    .expect("grant security asset create/read permissions to test actor role");
     sqlx::query(
         "INSERT INTO snarg_control.permissions (resource_key, action_key, status)
          VALUES ('tenant.memberships', 'provision', 'active')",
@@ -1167,6 +1183,135 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .expect("verify authorized protected operation committed");
     assert!(committed_protected_write);
 
+    // Exercise a real application resource through its owner-controlled,
+    // transaction-bound API. The resource insert, authorization decision,
+    // authority audit, and outbox event must commit atomically.
+    let mut asset_create_tx = connection
+        .begin()
+        .await
+        .expect("begin protected security asset creation");
+    bind_authority_test_identity(
+        &mut asset_create_tx,
+        "security.assets.create",
+        "ab",
+        "abababababababababababababababab",
+    )
+    .await;
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *asset_create_tx)
+        .await
+        .expect("assume application API owner");
+    let (asset_allowed, asset_reason, asset_id, asset_decision): (
+        bool,
+        String,
+        Option<String>,
+        String,
+    ) = sqlx::query_as(
+        "SELECT allowed, reason_code, asset_id::text, decision_uuid::text
+               FROM snarg_app.create_security_asset_v1(
+                   'cloud.account', 'Acceptance account', 'cloud://account/acceptance-1',
+                   '{\"provider\":\"test\",\"environment\":\"acceptance\"}'::jsonb,
+                   'abababab-abab-4bab-8bab-abababababab'::uuid,
+                   'protected-asset-create-1'
+               )",
+    )
+    .fetch_one(&mut *asset_create_tx)
+    .await
+    .expect("create actual protected security asset");
+    assert!(asset_allowed);
+    assert_eq!(asset_reason, "policy_allow");
+    let asset_id = asset_id.expect("allowed create returns asset ID");
+    asset_create_tx
+        .commit()
+        .await
+        .expect("commit protected asset and evidence");
+    sqlx::query("RESET ROLE")
+        .execute(&mut connection)
+        .await
+        .expect("restore test administrator after asset create");
+
+    let asset_evidence: (bool, bool, bool) = sqlx::query_as(
+        "SELECT
+            EXISTS (SELECT 1 FROM snarg_app.security_assets
+                     WHERE asset_id = $1::uuid AND tenant_id = 'authority-test'),
+            EXISTS (SELECT 1 FROM snarg_control.authority_audit
+                     WHERE event_type = 'security.asset.created'
+                       AND target_id = $1),
+            EXISTS (SELECT 1 FROM snarg_control.authority_audit_outbox
+                     WHERE event_type = 'security.asset.created'
+                       AND event_payload->>'target_id' = $1)",
+    )
+    .bind(&asset_id)
+    .fetch_one(&mut connection)
+    .await
+    .expect("verify asset, independent audit event, and outbox row");
+    assert_eq!(asset_evidence, (true, true, true));
+    let _ = asset_decision;
+
+    // The real protected read API re-authorizes and scopes the row to the
+    // verified tenant binding; the caller never supplies tenant_id.
+    let mut asset_read_tx = connection
+        .begin()
+        .await
+        .expect("begin protected asset read");
+    bind_authority_test_identity(
+        &mut asset_read_tx,
+        "security.assets.read",
+        "ac",
+        "acacacacacacacacacacacacacacacac",
+    )
+    .await;
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *asset_read_tx)
+        .await
+        .expect("assume application API owner for protected read");
+    let (read_allowed, read_reason, found, read_name): (bool, String, bool, Option<String>) =
+        sqlx::query_as(
+            "SELECT allowed, reason_code, found, asset_name
+               FROM snarg_app.get_security_asset_v1(
+                   $1::uuid, 'adadadad-adad-4dad-8dad-adadadadadad'::uuid,
+                   'protected-asset-read-1'
+               )",
+        )
+        .bind(&asset_id)
+        .fetch_one(&mut *asset_read_tx)
+        .await
+        .expect("read actual protected security asset");
+    assert!(read_allowed && found);
+    assert_eq!(read_reason, "policy_allow");
+    assert_eq!(read_name.as_deref(), Some("Acceptance account"));
+    asset_read_tx
+        .commit()
+        .await
+        .expect("commit protected read audit");
+    sqlx::query("RESET ROLE")
+        .execute(&mut connection)
+        .await
+        .expect("restore test administrator after asset read");
+
+    // The protected resource schema exposes no direct table or function
+    // privileges to a fresh runtime login until a separate grant gate.
+    sqlx::query(
+        "CREATE ROLE snarg_asset_runtime_test LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create disposable application runtime login");
+    let asset_runtime_privileges: (bool, bool, bool) = sqlx::query_as(
+        "SELECT has_schema_privilege('snarg_asset_runtime_test', 'snarg_app', 'USAGE'),
+                has_table_privilege('snarg_asset_runtime_test', 'snarg_app.security_assets', 'SELECT'),
+                has_function_privilege('snarg_asset_runtime_test',
+                    'snarg_app.create_security_asset_v1(text,text,text,jsonb,uuid,text)', 'EXECUTE')",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect application runtime ACLs");
+    assert_eq!(asset_runtime_privileges, (false, false, false));
+    sqlx::query("DROP ROLE snarg_asset_runtime_test")
+        .execute(&mut connection)
+        .await
+        .expect("remove disposable application runtime login");
+
     // A second allowed decision followed by rollback must remove the protected
     // write, decision, audit event, outbox row, and deferred identity binding.
     let mut rollback_operation_tx = connection
@@ -1242,7 +1387,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .expect("lock trust anchor before provisioning challenge");
     let provision_challenge: i64 = sqlx::query_scalar(
         "SELECT issued_challenge_id FROM snarg_identity.issue_tenant_assertion_challenge(
-             decode(repeat('ac', 32), 'hex'),
+             decode(repeat('ae', 32), 'hex'),
              'https://issuer.example', 'snarg-api', 'tenant.memberships.provision'
          )",
     )
@@ -1251,7 +1396,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .expect("issue provisioning challenge");
     let consumed_provision_challenge: i64 = sqlx::query_scalar(
         "SELECT consumed_challenge_id FROM snarg_identity.consume_tenant_assertion_challenge(
-             decode(repeat('ac', 32), 'hex'),
+             decode(repeat('ae', 32), 'hex'),
              'https://issuer.example', 'snarg-api', 'tenant.memberships.provision'
          )",
     )
@@ -1287,7 +1432,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
             $1, $2::xid8, $3, 'authority-test', 'actor-1', 1,
             'https://issuer.example', 'snarg-api', 'tenant.memberships.provision',
             '1', $4, $5, decode(repeat('ad', 16), 'hex'),
-            decode(repeat('ac', 32), 'hex'), clock_timestamp()
+            decode(repeat('ae', 32), 'hex'), clock_timestamp()
          )",
     )
     .bind(provision_pid)

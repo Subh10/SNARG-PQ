@@ -182,3 +182,12 @@ The functions are owned by the dedicated `snarg_audit_exporter_fn_owner` NOLOGIN
 The deployment bootstrap must provision `snarg_audit_exporter_fn_owner` as NOLOGIN, NOINHERIT, non-superuser, without database/role creation, replication, or BYPASSRLS attributes, and grant the deployment migrator a non-inheriting SET-only membership. Preflight validates this exact role edge. The eventual `snarg_audit_exporter` LOGIN, its mTLS mapping, and EXECUTE grants remain a separate deployment approval step; no production credential or runtime grant is created by this candidate migration.
 
 The PostgreSQL integration test exercises direct-table denial, bounded ordered claims, a competing exporter being unable to leapfrog a live lease, acknowledgement of an exact batch, lease expiry/reclaim, and stale token/generation rejection. This is database protocol acceptance only: it does not configure an immutable archive, prove archive persistence, create signed external checkpoints, or close F-04. The database cursor is not an independent archive checkpoint, and production deployment remains unauthorized.
+
+
+## Protected security asset resource (candidate migration 0010)
+
+Migration `0010_protected_security_asset_resource.sql` introduces the first real tenant-scoped application resource in `snarg_app.security_assets`. The application table has no PUBLIC or runtime table grants. Its create/read APIs require the verifier-owned binding for the current PostgreSQL backend and top-level transaction, then call the existing `snarg_control.authorize_current_operation_v1` API using the exact `security.assets.create` or `security.assets.read` scope.
+
+Creation derives tenant and actor identity from the verifier binding; no caller-supplied tenant or actor identifier is accepted. The security-asset insert, authorization decision, `security.asset.created` audit event, and outbox insert share one transaction. Reads are tenant-filtered by the same binding and independently authorized. The migration issues no PUBLIC or runtime EXECUTE grant; a separate deployment grant and the HTTP identity-broker integration remain gated.
+
+The PostgreSQL 16/17 acceptance test is extended to exercise real resource create/read behavior, verify the audit/outbox evidence, and assert a fresh runtime login has no schema, table, or function privileges. This is a database resource/API integration slice; it is not yet the externally exposed runtime HTTP endpoint or complete signed-broker request path.

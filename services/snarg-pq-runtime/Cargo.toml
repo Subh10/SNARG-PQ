@@ -9,11 +9,17 @@ description = "Dedicated SNARG-PQ application runtime"
 
 [dependencies]
 axum = "0.8"
+base64 = "0.22"
+jsonwebtoken = "=9.3.1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+subtle = "2"
+uuid = { version = "1", features = ["v4"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
 tracing = "0.1"
 serde_json = "1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-sqlx = { version = "=0.8.6", default-features = false, features = ["runtime-tokio-rustls", "postgres"] }
+sqlx = { version = "=0.8.6", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json", "uuid"] }
 snarg-pq-core = { path = "../../crates/snarg-pq-core", default-features = false, features = ["tenant-assertion-v1"] }
 
 [dev-dependencies]
