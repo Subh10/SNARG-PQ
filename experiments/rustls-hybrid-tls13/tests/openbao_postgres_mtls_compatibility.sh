@@ -96,7 +96,7 @@ sudo install -o postgres -g postgres -m 0644 "$WORK/server.crt" "$PGDATA/snarg-s
 sudo install -o postgres -g postgres -m 0600 "$WORK/server.key" "$PGDATA/snarg-server.key"
 sudo install -o postgres -g postgres -m 0644 "$WORK/root-ca.pem" "$PGDATA/snarg-client-ca.pem"
 
-sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 <<'SQL'
+sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 --dbname=snarg_pgsodium_smoke <<'SQL'
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='snarg_audit_exporter') THEN
