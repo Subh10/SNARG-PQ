@@ -1385,7 +1385,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .commit()
         .await
         .expect("finish authority epoch verification");
-    assert_eq!(persisted_epoch, provision_epoch);
+    assert_eq!(persisted_epoch, regrant_epoch);
 
     let mut stale_version_tx = connection
         .begin()
