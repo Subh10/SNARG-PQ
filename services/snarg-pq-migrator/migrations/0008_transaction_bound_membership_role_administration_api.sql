@@ -36,6 +36,7 @@ DECLARE
     v_binding record;
     v_actor_id bigint;
     v_actor_type text;
+    v_actor_principal_type text;
     v_actor_status text;
     v_target_id bigint;
     v_target_status text;
@@ -106,7 +107,7 @@ BEGIN
      ORDER BY p.principal_id
      FOR UPDATE;
     SELECT p.principal_id, p.principal_type, p.status
-      INTO v_actor_id, v_actor_type, v_actor_status
+      INTO v_actor_id, v_actor_principal_type, v_actor_status
       FROM snarg_control.principals p
      WHERE p.issuer = v_binding.issuer AND p.subject = v_binding.subject_id;
     SELECT p.principal_id, p.status
@@ -196,10 +197,10 @@ BEGIN
 
     v_now := clock_timestamp();
     v_reason := CASE
-        WHEN v_binding.operation_scope <> v_resource || '.' || p_operation THEN 'scope_mismatch'
+        WHEN v_binding.operation_scope <> (v_resource || '.' || p_operation) THEN 'scope_mismatch'
         WHEN v_actor_id IS NULL THEN 'unknown_principal'
         WHEN v_actor_status <> 'active' THEN 'inactive_principal'
-        WHEN (SELECT p.principal_type FROM snarg_control.principals p WHERE p.principal_id=v_actor_id) <> v_actor_type THEN 'actor_type_mismatch'
+        WHEN v_actor_principal_type <> v_actor_type THEN 'actor_type_mismatch'
         WHEN v_tenant_status IS DISTINCT FROM 'active' THEN 'inactive_tenant'
         WHEN v_actor_membership_id IS NULL THEN 'missing_membership'
         WHEN v_actor_membership_status <> 'active' THEN 'inactive_membership'
