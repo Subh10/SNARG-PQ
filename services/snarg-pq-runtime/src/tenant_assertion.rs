@@ -213,8 +213,8 @@ pub struct VerifiedTenantAssertion {
     pub verified_at: String,
 }
 
-/// Authenticate the exact signed payload and consume its challenge using the
-/// protected database wrapper. The caller must pass the same transaction used
+/// Authenticate the exact signed payload, consume its challenge, and persist a
+/// verifier-owned binding for the current backend and top-level transaction. The caller must pass the same transaction used
 /// by `issue_tenant_assertion_challenge`; this function never uses the pool.
 pub async fn verify_and_consume_tenant_assertion_v1(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -226,7 +226,7 @@ pub async fn verify_and_consume_tenant_assertion_v1(
         "SELECT consumed_challenge_id, trust_anchor_id, trust_anchor_record_version, \
                 tenant_id, subject_id, actor_type, membership_version, decision_id, \
                 nonce_sha256, verified_at::text AS verified_at \
-         FROM snarg_identity.verify_and_consume_tenant_assertion_v1( \
+         FROM snarg_identity.verify_and_bind_tenant_assertion_v1( \
              $1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(payload)
