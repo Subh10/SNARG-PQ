@@ -892,6 +892,110 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .expect("verify deferred binding cleanup at commit");
     assert_eq!(stale_binding_count, 0, "binding must not survive commit");
 
+    let mut stale_version_tx = connection
+        .begin()
+        .await
+        .expect("begin stale membership-version denial test");
+    let _: Vec<u8> = sqlx::query_scalar(
+        "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+             'https://issuer.example', 'key-v1', 'snarg-api'
+         )",
+    )
+    .fetch_one(&mut *stale_version_tx)
+    .await
+    .expect("lock trusted anchor before stale-version challenge");
+    let _: i64 = sqlx::query_scalar(
+        "SELECT issued_challenge_id
+           FROM snarg_identity.issue_tenant_assertion_challenge(
+               decode(repeat('ee', 32), 'hex'),
+               'https://issuer.example', 'snarg-api', 'telemetry.events.read'
+           )",
+    )
+    .fetch_one(&mut *stale_version_tx)
+    .await
+    .expect("issue stale-version challenge");
+    let stale_challenge_id: i64 = sqlx::query_scalar(
+        "SELECT consumed_challenge_id
+           FROM snarg_identity.consume_tenant_assertion_challenge(
+               decode(repeat('ee', 32), 'hex'),
+               'https://issuer.example', 'snarg-api', 'telemetry.events.read'
+           )",
+    )
+    .fetch_one(&mut *stale_version_tx)
+    .await
+    .expect("consume stale-version challenge");
+    let (stale_pid, stale_xid): (i32, String) =
+        sqlx::query_as("SELECT pg_backend_pid(), pg_current_xact_id()::text")
+            .fetch_one(&mut *stale_version_tx)
+            .await
+            .expect("read stale-version transaction identity");
+    let (stale_anchor_id, stale_anchor_version): (i64, i64) = sqlx::query_as(
+        "SELECT trust_anchor_id, record_version
+           FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+               'https://issuer.example', 'key-v1', 'snarg-api'
+           )",
+    )
+    .fetch_one(&mut *stale_version_tx)
+    .await
+    .expect("read trust-anchor evidence for stale-version binding");
+    sqlx::query("SET LOCAL ROLE snarg_identity_owner")
+        .execute(&mut *stale_version_tx)
+        .await
+        .expect("assume identity owner for stale-version binding");
+    sqlx::query(
+        "INSERT INTO snarg_identity.verified_tenant_assertion_bindings (
+            backend_pid, transaction_id, consumed_challenge_id, tenant_id,
+            subject_id, actor_type, issuer, audience, operation_scope,
+            membership_version, trust_anchor_id, trust_anchor_record_version,
+            assertion_decision_id, nonce_sha256, verified_at
+         ) VALUES (
+            $1, $2::xid8, $3, 'authority-test', 'actor-1', 1,
+            'https://issuer.example', 'snarg-api', 'telemetry.events.read',
+            '2', $4, $5, decode(repeat('fa', 16), 'hex'),
+            decode(repeat('ee', 32), 'hex'), clock_timestamp()
+         )",
+    )
+    .bind(stale_pid)
+    .bind(&stale_xid)
+    .bind(stale_challenge_id)
+    .bind(stale_anchor_id)
+    .bind(stale_anchor_version)
+    .execute(&mut *stale_version_tx)
+    .await
+    .expect("insert stale membership-version binding");
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *stale_version_tx)
+        .await
+        .expect("assume control owner for stale-version authorization");
+    let (stale_allowed, stale_reason, stale_decision_uuid): (bool, String, String) =
+        sqlx::query_as(
+            "SELECT allowed, reason_code, decision_uuid::text
+               FROM snarg_control.authorize_current_operation_v1(
+                   'telemetry.events', 'read',
+                   '33333333-3333-4333-8333-333333333333'::uuid,
+                   'authority-acceptance-stale-version'
+               )",
+        )
+        .fetch_one(&mut *stale_version_tx)
+        .await
+        .expect("record stale membership-version denial");
+    assert!(!stale_allowed, "stale membership version must deny");
+    assert_eq!(stale_reason, "membership_version_mismatch");
+    let versions_recorded: (i64, i64) = sqlx::query_as(
+        "SELECT membership_version, current_membership_version
+           FROM snarg_control.authorization_decisions
+          WHERE decision_uuid = $1::uuid",
+    )
+    .bind(&stale_decision_uuid)
+    .fetch_one(&mut *stale_version_tx)
+    .await
+    .expect("verify asserted and observed versions are both retained");
+    assert_eq!(versions_recorded, (2, 1));
+    stale_version_tx
+        .commit()
+        .await
+        .expect("commit stale-version denial evidence");
+
     // A rollback discards issuance. A fresh transaction gets a new challenge
     // and can consume it exactly once before commit.
     let mut rolled_back_tx = connection
