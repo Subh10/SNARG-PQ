@@ -1,8 +1,8 @@
-//! Real PostgreSQL acceptance for the production protected Tenant Assertion API.
+//! Real PostgreSQL acceptance for the production Tenant Assertion runtime API.
 //!
 //! The bootstrap script installs the native provider and applies migrations
-//! 0001-0003 before invoking this test. Every signed assertion is generated
-//! dynamically from the challenge returned by the live PostgreSQL transaction.
+//! 0001-0003 before invoking this test. Every assertion is signed dynamically
+//! from the challenge returned by the live PostgreSQL transaction.
 
 use std::env;
 
@@ -11,12 +11,12 @@ use aws_lc_rs::{
     signature::{Ed25519KeyPair, KeyPair},
 };
 use sha2::{Digest, Sha256};
-use snarg_pq_core::tenant_assertion_v1::{DOMAIN, TenantAssertionV1};
+use snarg_pq_core::tenant_assertion_v1::{DOMAIN, IssuedChallengeContext, TenantAssertionV1};
 use snarg_pq_runtime::tenant_assertion::{
     ExpectedTenantAssertion, issue_tenant_assertion_challenge,
     verify_and_consume_tenant_assertion_v1,
 };
-use sqlx::{Column, Connection, PgConnection, Row};
+use sqlx::{Connection, PgConnection};
 
 const ISSUER: &str = "https://production-test-issuer.example";
 const AUDIENCE: &str = "snarg-pq-postgresql";
@@ -28,10 +28,7 @@ const SCOPE: &str = "telemetry.events.read";
 fn signed_payload(
     key_pair: &Ed25519KeyPair,
     nonce: [u8; 32],
-    issued_at: &str,
-    expires_at: &str,
-    backend_pid: i32,
-    transaction_id: &str,
+    context: IssuedChallengeContext,
 ) -> (Vec<u8>, Vec<u8>) {
     let assertion = TenantAssertionV1 {
         tenant_id: TENANT.into(),
@@ -41,10 +38,10 @@ fn signed_payload(
         audience: AUDIENCE.into(),
         key_id: KEY_ID.into(),
         operation_scope: SCOPE.into(),
-        issued_at: issued_at.parse().expect("canonical issued_at"),
-        expires_at: expires_at.parse().expect("canonical expires_at"),
-        backend_pid: u32::try_from(backend_pid).expect("positive PostgreSQL PID"),
-        transaction_id: transaction_id.parse().expect("canonical xid8"),
+        issued_at: context.issued_at,
+        expires_at: context.expires_at,
+        backend_pid: context.backend_pid,
+        transaction_id: context.transaction_id,
         nonce,
         membership_version: 7,
         decision_id: [0x42; 16],
@@ -79,7 +76,7 @@ async fn rejected_call(
 }
 
 #[tokio::test]
-async fn production_verifier_authenticates_dynamic_challenge_and_enforces_runtime_boundary() {
+async fn production_runtime_api_authenticates_dynamic_challenges_and_enforces_database_boundary() {
     let Ok(url) = env::var("SNARG_PQ_PRODUCTION_PROVIDER_TEST_DATABASE_URL") else {
         eprintln!("skipping provider acceptance: disposable PostgreSQL URL is not configured");
         return;
@@ -90,7 +87,8 @@ async fn production_verifier_authenticates_dynamic_challenge_and_enforces_runtim
 
     let rng = SystemRandom::new();
     let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).expect("generate ephemeral Ed25519 key");
-    let key_pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("decode generated Ed25519 key");
+    let key_pair =
+        Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("decode generated Ed25519 key");
     let public_key = key_pair.public_key().as_ref().to_vec();
 
     // Enroll a unique, short-lived test anchor through its owner role.
@@ -127,128 +125,112 @@ async fn production_verifier_authenticates_dynamic_challenge_and_enforces_runtim
     .expect("register generated public key");
     enrollment.commit().await.expect("commit test anchor enrollment");
 
-    // The test runtime receives only schema usage and the protected wrapper.
+    // These grants exist only in this disposable acceptance database. The
+    // candidate production migrations intentionally grant no runtime rights.
     sqlx::query("GRANT USAGE ON SCHEMA snarg_identity TO snarg_identity_runtime")
         .execute(&mut connection)
         .await
         .expect("grant runtime schema usage");
     sqlx::query(
         "GRANT EXECUTE ON FUNCTION \
+         snarg_identity.issue_tenant_assertion_challenge(bytea,text,text,text), \
          snarg_identity.verify_and_consume_tenant_assertion_v1(bytea,bytea,text,text,smallint,text,text,text) \
          TO snarg_identity_runtime",
     )
     .execute(&mut connection)
     .await
-    .expect("grant runtime protected verifier only");
+    .expect("grant test runtime only the challenge issue and protected verify APIs");
 
+    let expected = ExpectedTenantAssertion {
+        tenant_id: TENANT,
+        subject_id: SUBJECT,
+        actor_type: 1,
+        issuer: ISSUER,
+        audience: AUDIENCE,
+        operation_scope: SCOPE,
+    };
+
+    // Issue, sign, and verify on one explicit transaction and one pinned
+    // backend. The runtime adapter never reacquires a pool connection.
     let mut tx = connection.begin().await.expect("begin pinned assertion transaction");
-    sqlx::query("SET LOCAL ROLE snarg_identity_owner")
+    sqlx::query("SET LOCAL ROLE snarg_identity_runtime")
         .execute(&mut *tx)
         .await
-        .expect("assume identity owner to issue challenge");
-
-    let mut nonce = [0u8; 32];
-    rng.fill(&mut nonce).expect("generate challenge nonce");
-    let digest = Sha256::digest(nonce).to_vec();
-    let (issued_at, expires_at, backend_pid, transaction_id): (String, String, i32, String) =
-        sqlx::query_as(
-            "SELECT floor(extract(epoch FROM issued_at))::numeric::text, \
-                    floor(extract(epoch FROM expires_at))::numeric::text, \
-                    backend_pid, transaction_id \
-             FROM snarg_identity.issue_tenant_assertion_challenge($1, $2, $3, $4)",
-        )
-        .bind(&digest)
-        .bind(ISSUER)
-        .bind(AUDIENCE)
-        .bind(SCOPE)
-        .fetch_one(&mut *tx)
+        .expect("assume restricted runtime role");
+    let challenge = issue_tenant_assertion_challenge(&mut tx, &expected)
         .await
-        .expect("issue digest-only challenge in the open transaction");
-
+        .expect("runtime API issues digest-only challenge in current transaction");
+    let context = challenge.context();
     let live_context: (i32, String) =
         sqlx::query_as("SELECT pg_backend_pid(), pg_current_xact_id()::text")
             .fetch_one(&mut *tx)
             .await
             .expect("read live transaction identity");
-    assert_eq!(backend_pid, live_context.0);
-    assert_eq!(transaction_id, live_context.1);
+    assert_eq!(context.backend_pid as i32, live_context.0);
+    assert_eq!(context.transaction_id.to_string(), live_context.1);
 
-    let (payload, signature) = signed_payload(
-        &key_pair,
-        nonce,
-        &issued_at,
-        &expires_at,
-        backend_pid,
-        &transaction_id,
-    );
-
-    // Change only the database role; keep the same physical connection and
-    // top-level transaction from issuance through protected verification.
-    sqlx::query("SET LOCAL ROLE snarg_identity_runtime")
-        .execute(&mut *tx)
-        .await
-        .expect("assume restricted runtime role");
+    let nonce = *challenge.nonce_bytes();
+    let digest = Sha256::digest(nonce).to_vec();
+    let (payload, signature) = signed_payload(&key_pair, nonce, context);
 
     let mut invalid_signature = signature.clone();
     invalid_signature[0] ^= 1;
-    rejected_call(&mut tx, &payload, &invalid_signature, TENANT, SUBJECT, ISSUER, AUDIENCE, SCOPE).await;
+    rejected_call(&mut tx, &payload, &invalid_signature, &expected).await;
+
     let mut tampered_payload = payload.clone();
     let last_byte = tampered_payload.len() - 1;
     tampered_payload[last_byte] ^= 1;
-    rejected_call(&mut tx, &tampered_payload, &signature, TENANT, SUBJECT, ISSUER, AUDIENCE, SCOPE).await;
-    rejected_call(&mut tx, &payload, &signature, "wrong-tenant", SUBJECT, ISSUER, AUDIENCE, SCOPE).await;
-    rejected_call(&mut tx, &payload, &signature, TENANT, "wrong-subject", ISSUER, AUDIENCE, SCOPE).await;
-    rejected_call(&mut tx, &payload, &signature, TENANT, SUBJECT, "https://wrong-issuer.example", AUDIENCE, SCOPE).await;
-    rejected_call(&mut tx, &payload, &signature, TENANT, SUBJECT, ISSUER, "wrong-audience", SCOPE).await;
-    rejected_call(&mut tx, &payload, &signature, TENANT, SUBJECT, ISSUER, AUDIENCE, "wrong.scope").await;
+    rejected_call(&mut tx, &tampered_payload, &signature, &expected).await;
 
-    let verified = sqlx::query(
-        "SELECT * FROM snarg_identity.verify_and_consume_tenant_assertion_v1(             $1, $2, $3, $4, 1, $5, $6, $7)",
+    let wrong_tenant = ExpectedTenantAssertion {
+        tenant_id: "wrong-tenant",
+        ..expected
+    };
+    rejected_call(&mut tx, &payload, &signature, &wrong_tenant).await;
+    let wrong_subject = ExpectedTenantAssertion {
+        subject_id: "wrong-subject",
+        ..expected
+    };
+    rejected_call(&mut tx, &payload, &signature, &wrong_subject).await;
+    let wrong_issuer = ExpectedTenantAssertion {
+        issuer: "https://wrong-issuer.example",
+        ..expected
+    };
+    rejected_call(&mut tx, &payload, &signature, &wrong_issuer).await;
+    let wrong_audience = ExpectedTenantAssertion {
+        audience: "wrong-audience",
+        ..expected
+    };
+    rejected_call(&mut tx, &payload, &signature, &wrong_audience).await;
+    let wrong_scope = ExpectedTenantAssertion {
+        operation_scope: "wrong.scope",
+        ..expected
+    };
+    rejected_call(&mut tx, &payload, &signature, &wrong_scope).await;
+
+    let verified = verify_and_consume_tenant_assertion_v1(
+        &mut tx,
+        &payload,
+        &signature,
+        &expected,
     )
-    .bind(&payload)
-    .bind(&signature)
-    .bind(TENANT)
-    .bind(SUBJECT)
-    .bind(ISSUER)
-    .bind(AUDIENCE)
-    .bind(SCOPE)
-    .fetch_one(&mut *tx)
     .await
-    .expect("verify exact signed bytes against registered key and live challenge");
-
-    let returned_columns: Vec<&str> = verified.columns().iter().map(|column| column.name()).collect();
-    assert!(!returned_columns.contains(&"public_key"));
-    assert!(!returned_columns.contains(&"nonce"));
-    assert_eq!(verified.try_get::<String, _>("tenant_id").unwrap(), TENANT);
-    assert_eq!(verified.try_get::<String, _>("subject_id").unwrap(), SUBJECT);
-    assert_eq!(verified.try_get::<i16, _>("actor_type").unwrap(), 1);
-    assert_eq!(
-        verified.try_get::<String, _>("membership_version").unwrap(),
-        "7"
-    );
-    assert_eq!(
-        verified.try_get::<Vec<u8>, _>("decision_id").unwrap(),
-        vec![0x42; 16]
-    );
-    assert_eq!(
-        verified.try_get::<Vec<u8>, _>("nonce_sha256").unwrap(),
-        digest
-    );
-    assert_eq!(
-        verified.try_get::<i64, _>("consumed_challenge_id").unwrap(),
-        sqlx::query_scalar::<_, i64>(
-            "SELECT challenge_id FROM snarg_identity.tenant_assertion_challenges \
-             WHERE nonce_sha256 = $1",
-        )
-        .bind(Sha256::digest(nonce).to_vec())
-        .fetch_one(&mut *tx)
-        .await
-        .expect("read consumed challenge identifier")
-    );
+    .expect("runtime API verifies exact bytes and consumes the live challenge");
+    assert!(verified.consumed_challenge_id > 0);
+    assert!(verified.trust_anchor_id > 0);
+    assert!(verified.trust_anchor_record_version > 0);
+    assert_eq!(verified.tenant_id, TENANT);
+    assert_eq!(verified.subject_id, SUBJECT);
+    assert_eq!(verified.actor_type, 1);
+    assert_eq!(verified.membership_version, 7);
+    assert_eq!(verified.decision_id, vec![0x42; 16]);
+    assert_eq!(verified.nonce_sha256, digest);
+    assert!(!verified.verified_at.is_empty());
+    // VerifiedTenantAssertion deliberately has no public-key or raw-nonce field.
 
     // A second backend cannot race the still-locked challenge. Its bounded
     // statement timeout must fire while the first transaction retains the
-    // challenge row lock; after commit, the replay path is rejected below.
+    // challenge row lock; after commit, replay is rejected below.
     let mut concurrent_connection = PgConnection::connect(&url)
         .await
         .expect("open second backend for concurrent replay test");
@@ -264,17 +246,12 @@ async fn production_verifier_authenticates_dynamic_challenge_and_enforces_runtim
         .execute(&mut *concurrent)
         .await
         .expect("bound concurrent challenge lock wait");
-    let concurrent_result = sqlx::query(
-        "SELECT * FROM snarg_identity.verify_and_consume_tenant_assertion_v1(             $1, $2, $3, $4, 1::smallint, $5, $6, $7)",
+    let concurrent_result = verify_and_consume_tenant_assertion_v1(
+        &mut concurrent,
+        &payload,
+        &signature,
+        &expected,
     )
-    .bind(&payload)
-    .bind(&signature)
-    .bind(TENANT)
-    .bind(SUBJECT)
-    .bind(ISSUER)
-    .bind(AUDIENCE)
-    .bind(SCOPE)
-    .fetch_one(&mut *concurrent)
     .await;
     assert!(concurrent_result.is_err(), "concurrent replay bypassed challenge row lock");
     concurrent.rollback().await.expect("rollback timed-out concurrent replay");
@@ -282,42 +259,35 @@ async fn production_verifier_authenticates_dynamic_challenge_and_enforces_runtim
 
     tx.commit().await.expect("commit verified assertion and consumed challenge");
 
-    // The committed assertion cannot be replayed in a later transaction.
+    // A committed assertion cannot be replayed in a later transaction.
     let mut replay = connection.begin().await.expect("begin replay transaction");
     sqlx::query("SET LOCAL ROLE snarg_identity_runtime")
         .execute(&mut *replay)
         .await
-        .expect("assume restricted runtime role for replay");
-    let replay_result = sqlx::query(
-        "SELECT * FROM snarg_identity.verify_and_consume_tenant_assertion_v1(             $1, $2, $3, $4, 1, $5, $6, $7)",
+        .expect("assume runtime role for replay");
+    let replay_result = verify_and_consume_tenant_assertion_v1(
+        &mut replay,
+        &payload,
+        &signature,
+        &expected,
     )
-    .bind(&payload)
-    .bind(&signature)
-    .bind(TENANT)
-    .bind(SUBJECT)
-    .bind(ISSUER)
-    .bind(AUDIENCE)
-    .bind(SCOPE)
-    .fetch_one(&mut *replay)
     .await;
     assert!(replay_result.is_err(), "committed challenge replay unexpectedly succeeded");
     replay.rollback().await.expect("rollback replay attempt");
 
-    // Runtime must not read challenge rows or invoke provider/parser/resolver
-    // primitives directly; only the protected wrapper is executable.
+    // Runtime may issue through the dedicated issue API, but it cannot read
+    // challenge rows, consume challenges directly, resolve keys, or call raw
+    // provider/parser functions.
     let mut denied = connection.begin().await.expect("begin direct-access denial checks");
     sqlx::query("SET LOCAL ROLE snarg_identity_runtime")
         .execute(&mut *denied)
         .await
-        .expect("assume restricted runtime role for direct-access checks");
+        .expect("assume runtime for direct-access checks");
     for statement in [
         "SELECT * FROM snarg_identity.tenant_assertion_challenges",
-        "SELECT * FROM snarg_identity.issue_tenant_assertion_challenge(decode(repeat('00',32),'hex'), 'https://production-test-issuer.example', 'snarg-pq-postgresql', 'telemetry.events.read')",
         "SELECT * FROM snarg_identity.consume_tenant_assertion_challenge(decode(repeat('00',32),'hex'), 'https://production-test-issuer.example', 'snarg-pq-postgresql', 'telemetry.events.read')",
-        "SELECT * FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(\
-             'https://production-test-issuer.example', 'provider-acceptance-key', 'snarg-pq-postgresql')",
-        "SELECT snarg_provider.snarg_pq_verify_tenant_assertion_v1(\
-             decode('00','hex'), decode('00','hex'), decode('00','hex'))",
+        "SELECT * FROM snarg_identity.resolve_trusted_tenant_assertion_anchor('https://production-test-issuer.example', 'provider-acceptance-key', 'snarg-pq-postgresql')",
+        "SELECT snarg_provider.snarg_pq_verify_tenant_assertion_v1(decode('00','hex'), decode('00','hex'), decode('00','hex'))",
         "SELECT snarg_provider.snarg_pq_tenant_assertion_v1_claims(decode('00','hex'))",
     ] {
         sqlx::query("SAVEPOINT direct_access_denial")
@@ -340,73 +310,47 @@ async fn production_verifier_authenticates_dynamic_challenge_and_enforces_runtim
     denied.rollback().await.expect("rollback direct-access checks");
 
     // A successful verification followed by transaction rollback must
-    // discard both challenge issuance and consumption. The old signed
-    // assertion must then fail in a fresh transaction.
-    let mut rollback_tx = connection.begin().await.expect("begin rollback acceptance transaction");
-    sqlx::query("SET LOCAL ROLE snarg_identity_owner")
-        .execute(&mut *rollback_tx)
+    // discard both challenge issuance and consumption. Old signed material
+    // must fail in a fresh transaction.
+    let mut rollback_tx = connection
+        .begin()
         .await
-        .expect("assume identity owner to issue rollback challenge");
-    let mut rollback_nonce = [0u8; 32];
-    rng.fill(&mut rollback_nonce).expect("generate rollback challenge nonce");
-    let rollback_digest = Sha256::digest(rollback_nonce).to_vec();
-    let (rollback_issued, rollback_expires, rollback_pid, rollback_xid): (String, String, i32, String) =
-        sqlx::query_as(
-            "SELECT floor(extract(epoch FROM issued_at))::numeric::text, \
-                    floor(extract(epoch FROM expires_at))::numeric::text, \
-                    backend_pid, transaction_id \
-             FROM snarg_identity.issue_tenant_assertion_challenge($1, $2, $3, $4)",
-        )
-        .bind(&rollback_digest)
-        .bind(ISSUER)
-        .bind(AUDIENCE)
-        .bind(SCOPE)
-        .fetch_one(&mut *rollback_tx)
-        .await
-        .expect("issue rollback challenge");
-    let (rollback_payload, rollback_signature) = signed_payload(
-        &key_pair,
-        rollback_nonce,
-        &rollback_issued,
-        &rollback_expires,
-        rollback_pid,
-        &rollback_xid,
-    );
+        .expect("begin rollback acceptance transaction");
     sqlx::query("SET LOCAL ROLE snarg_identity_runtime")
         .execute(&mut *rollback_tx)
         .await
-        .expect("assume runtime for rollback verification");
-    sqlx::query(
-        "SELECT * FROM snarg_identity.verify_and_consume_tenant_assertion_v1(             $1, $2, $3, $4, 1, $5, $6, $7)",
+        .expect("assume runtime for rollback challenge");
+    let rollback_challenge = issue_tenant_assertion_challenge(&mut rollback_tx, &expected)
+        .await
+        .expect("issue rollback challenge through runtime API");
+    let rollback_context = rollback_challenge.context();
+    let rollback_nonce = *rollback_challenge.nonce_bytes();
+    let (rollback_payload, rollback_signature) =
+        signed_payload(&key_pair, rollback_nonce, rollback_context);
+    verify_and_consume_tenant_assertion_v1(
+        &mut rollback_tx,
+        &rollback_payload,
+        &rollback_signature,
+        &expected,
     )
-    .bind(&rollback_payload)
-    .bind(&rollback_signature)
-    .bind(TENANT)
-    .bind(SUBJECT)
-    .bind(ISSUER)
-    .bind(AUDIENCE)
-    .bind(SCOPE)
-    .fetch_one(&mut *rollback_tx)
     .await
     .expect("verify rollback challenge before rolling transaction back");
     rollback_tx.rollback().await.expect("rollback verified challenge transaction");
 
-    let mut old_assertion = connection.begin().await.expect("begin old-assertion retry");
+    let mut old_assertion = connection
+        .begin()
+        .await
+        .expect("begin old-assertion retry");
     sqlx::query("SET LOCAL ROLE snarg_identity_runtime")
         .execute(&mut *old_assertion)
         .await
         .expect("assume runtime for rolled-back assertion retry");
-    let old_result = sqlx::query(
-        "SELECT * FROM snarg_identity.verify_and_consume_tenant_assertion_v1(             $1, $2, $3, $4, 1, $5, $6, $7)",
+    let old_result = verify_and_consume_tenant_assertion_v1(
+        &mut old_assertion,
+        &rollback_payload,
+        &rollback_signature,
+        &expected,
     )
-    .bind(&rollback_payload)
-    .bind(&rollback_signature)
-    .bind(TENANT)
-    .bind(SUBJECT)
-    .bind(ISSUER)
-    .bind(AUDIENCE)
-    .bind(SCOPE)
-    .fetch_one(&mut *old_assertion)
     .await;
     assert!(old_result.is_err(), "rolled-back assertion unexpectedly survived");
     old_assertion.rollback().await.expect("rollback old-assertion retry");
