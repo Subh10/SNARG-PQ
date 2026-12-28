@@ -233,7 +233,9 @@ pub async fn verify_bootstrap_roles(
     .fetch_one(&mut *connection)
     .await?;
     if transitive_membership_path {
-        return Err("a protected bootstrap role has an unapproved transitive membership path".into());
+        return Err(
+            "a protected bootstrap role has an unapproved transitive membership path".into(),
+        );
     }
 
     Ok(())
