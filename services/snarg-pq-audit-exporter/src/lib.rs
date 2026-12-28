@@ -60,6 +60,12 @@ impl Config {
             "tenant" => Some(required_env("SNARG_AUDIT_STREAM_TENANT")?),
             _ => return Err("SNARG_AUDIT_STREAM_KIND must be either tenant or system".into()),
         };
+        if config.tenant_stream.as_deref().is_some_and(|tenant| {
+            tenant.is_empty() || tenant.len() > 128
+                || !tenant.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+        }) {
+            return Err("tenant stream ID must be canonical".into());
+        }
         Ok(config)
     }
 
