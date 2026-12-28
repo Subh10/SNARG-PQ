@@ -43,18 +43,6 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut connection)
         .await
         .expect("create isolated provider schema for SQL contract tests");
-    let runtime_can_verify: bool = sqlx::query_scalar(
-        "SELECT has_function_privilege(
-             'snarg_identity_runtime',
-             'snarg_identity.verify_and_consume_tenant_assertion_v1(bytea,bytea,text,text,smallint,text,text,text)',
-             'EXECUTE'
-         )",
-    )
-    .fetch_one(&mut connection)
-    .await
-    .expect("inspect runtime protected verifier execution");
-    assert!(!runtime_can_verify, "runtime must not execute the unapproved verifier");
-
     sqlx::query("SET ROLE snarg_identity_owner")
         .execute(&mut connection)
         .await
@@ -295,6 +283,18 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .execute(&mut connection)
     .await
     .expect("create restricted runtime identity");
+    let runtime_can_verify: bool = sqlx::query_scalar(
+        "SELECT has_function_privilege(
+             'snarg_identity_runtime',
+             'snarg_identity.verify_and_consume_tenant_assertion_v1(bytea,bytea,text,text,smallint,text,text,text)',
+             'EXECUTE'
+         )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect runtime protected verifier execution");
+    assert!(!runtime_can_verify, "runtime must not execute the unapproved verifier");
+
     let runtime_has_schema_usage: bool = sqlx::query_scalar(
         "SELECT has_schema_privilege('snarg_identity_runtime', 'snarg_identity', 'USAGE')",
     )
