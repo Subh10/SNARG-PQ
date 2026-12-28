@@ -161,6 +161,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn protected_security_asset_endpoint_rejects_missing_bearer_before_database_access() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://snarg:invalid@127.0.0.1:1/snarg")
+            .unwrap();
+        let config = security_assets::SecurityApiConfig {
+            oidc_issuer: "https://issuer.example".into(),
+            oidc_audience: "snarg-pq-api".into(),
+            oidc_jwks_url: "https://issuer.example/.well-known/jwks.json".into(),
+            assertion_audience: "snarg-pq-postgresql".into(),
+            assertion_key_id: "snarg-assertion-v1".into(),
+            assertion_key_version: 1,
+            openbao_addr: "https://openbao.example".into(),
+            openbao_token: "test-only-token".into(),
+            openbao_transit_key: "snarg-tenant-assertion".into(),
+        };
+        let app = app_with_security(pool, config).unwrap();
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/security-assets")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"asset_type":"cloud.account","asset_name":"A","external_identifier":"cloud://a","metadata":{},"correlation_id":"abababab-abab-4bab-8bab-abababababab"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
     async fn readiness_succeeds_after_a_live_postgresql_round_trip() {
         let Ok(database_url) = std::env::var("SNARG_PQ_TEST_DATABASE_URL") else {
             return;
