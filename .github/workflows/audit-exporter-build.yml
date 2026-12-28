@@ -1,0 +1,37 @@
+name: Audit exporter build and tests
+
+on:
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "services/snarg-pq-audit-exporter/**"
+      - ".github/workflows/audit-exporter-build.yml"
+  push:
+    branches:
+      - "security/day2-audit-exporter-protected-resource"
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "services/snarg-pq-audit-exporter/**"
+      - ".github/workflows/audit-exporter-build.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-exporter-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.87.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Compile exporter
+        run: cargo check --locked -p snarg-pq-audit-exporter
+      - name: Run exporter unit tests
+        run: cargo test --locked -p snarg-pq-audit-exporter
