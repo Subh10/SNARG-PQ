@@ -137,7 +137,7 @@ async fn production_runtime_api_authenticates_dynamic_challenges_and_enforces_da
     sqlx::query(
         "GRANT EXECUTE ON FUNCTION \
          snarg_identity.issue_tenant_assertion_challenge(bytea,text,text,text), \
-         snarg_identity.verify_and_consume_tenant_assertion_v1(bytea,bytea,text,text,smallint,text,text,text) \
+         snarg_identity.verify_and_bind_tenant_assertion_v1(bytea,bytea,text,text,smallint,text,text,text) \
          TO snarg_identity_runtime",
     )
     .execute(&mut connection)
