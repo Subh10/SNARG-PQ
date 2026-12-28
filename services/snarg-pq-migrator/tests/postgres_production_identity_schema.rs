@@ -8,6 +8,86 @@ const LEDGER_SCHEMA: &str = "snarg_identity_migration_ledger";
 const TEST_PASSWORD: &str = "snarg_identity_migrator_test_only";
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
+async fn bind_authority_test_identity(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    scope: &str,
+    nonce_hex: &str,
+    decision_hex: &str,
+) {
+    let _: Vec<u8> = sqlx::query_scalar(
+        "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+             'https://issuer.example', 'key-v1', 'snarg-api'
+         )",
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .expect("lock registered trust anchor before authority challenge");
+    let issue_sql = format!(
+        "SELECT issued_challenge_id FROM snarg_identity.issue_tenant_assertion_challenge(
+            decode(repeat('{nonce_hex}', 32), 'hex'),
+            'https://issuer.example', 'snarg-api', $1
+         )"
+    );
+    let issued: i64 = sqlx::query_scalar(&issue_sql)
+        .bind(scope)
+        .fetch_one(&mut **tx)
+        .await
+        .expect("issue transaction-bound authority challenge");
+    let consume_sql = format!(
+        "SELECT consumed_challenge_id FROM snarg_identity.consume_tenant_assertion_challenge(
+            decode(repeat('{nonce_hex}', 32), 'hex'),
+            'https://issuer.example', 'snarg-api', $1
+         )"
+    );
+    let consumed: i64 = sqlx::query_scalar(&consume_sql)
+        .bind(scope)
+        .fetch_one(&mut **tx)
+        .await
+        .expect("consume transaction-bound authority challenge");
+    assert_eq!(issued, consumed);
+    let (pid, xid): (i32, String) =
+        sqlx::query_as("SELECT pg_backend_pid(), pg_current_xact_id()::text")
+            .fetch_one(&mut **tx)
+            .await
+            .expect("read exact backend and top-level xid8");
+    let (anchor_id, anchor_version): (i64, i64) = sqlx::query_as(
+        "SELECT trust_anchor_id, record_version
+           FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+               'https://issuer.example', 'key-v1', 'snarg-api'
+           )",
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .expect("read trust-anchor identity and version");
+    sqlx::query("SET LOCAL ROLE snarg_identity_owner")
+        .execute(&mut **tx)
+        .await
+        .expect("assume verifier owner for test binding");
+    let insert_sql = format!(
+        "INSERT INTO snarg_identity.verified_tenant_assertion_bindings (
+            backend_pid, transaction_id, consumed_challenge_id, tenant_id,
+            subject_id, actor_type, issuer, audience, operation_scope,
+            membership_version, trust_anchor_id, trust_anchor_record_version,
+            assertion_decision_id, nonce_sha256, verified_at
+         ) VALUES (
+            $1, $2::xid8, $3, 'authority-test', 'actor-1', 1,
+            'https://issuer.example', 'snarg-api', $4, '1', $5, $6,
+            decode('{decision_hex}', 'hex'),
+            decode(repeat('{nonce_hex}', 32), 'hex'), clock_timestamp()
+         )"
+    );
+    sqlx::query(&insert_sql)
+        .bind(pid)
+        .bind(&xid)
+        .bind(consumed)
+        .bind(scope)
+        .bind(anchor_id)
+        .bind(anchor_version)
+        .execute(&mut **tx)
+        .await
+        .expect("insert verifier-owned transaction-bound test evidence");
+}
+
 #[tokio::test]
 async fn production_identity_registry_is_owned_and_closed_to_public() {
     let Ok(database_url) = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL") else {
@@ -1131,6 +1211,101 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .commit()
         .await
         .expect("commit membership provisioning");
+
+    // Grant, revoke, and re-grant a role. Each call has a fresh verifier
+    // challenge and exact signed scope; revoked assignment episodes are retained.
+    let mut role_grant_tx = connection.begin().await.expect("begin role grant");
+    bind_authority_test_identity(
+        &mut role_grant_tx,
+        "tenant.membership_roles.grant",
+        "b1",
+        "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+    ).await;
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *role_grant_tx)
+        .await
+        .expect("assume authority owner for role grant");
+    let (grant_allowed, grant_reason, first_assignment_id, _grant_decision, grant_epoch): (
+        bool, String, i64, String, i64
+    ) = sqlx::query_as(
+        "SELECT allowed, reason_code, assignment_id, decision_uuid::text, authorization_epoch
+           FROM snarg_control.manage_current_membership_role_v1(
+             'https://issuer.example', 'target-1', 'telemetry_reader', 'grant',
+             '55555555-5555-4555-8555-555555555555'::uuid, 'role-grant-acceptance'
+           )",
+    ).fetch_one(&mut *role_grant_tx).await.expect("grant delegated role");
+    assert!(grant_allowed, "delegated role grant should allow: {grant_reason}");
+    assert_eq!(grant_reason, "policy_allow");
+    role_grant_tx.commit().await.expect("commit role grant");
+
+    let mut role_revoke_tx = connection.begin().await.expect("begin role revoke");
+    bind_authority_test_identity(
+        &mut role_revoke_tx,
+        "tenant.membership_roles.revoke",
+        "b3",
+        "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
+    ).await;
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *role_revoke_tx)
+        .await
+        .expect("assume authority owner for role revoke");
+    let (revoke_allowed, revoke_reason, revoked_assignment_id, _revoke_decision, revoke_epoch): (
+        bool, String, i64, String, i64
+    ) = sqlx::query_as(
+        "SELECT allowed, reason_code, assignment_id, decision_uuid::text, authorization_epoch
+           FROM snarg_control.manage_current_membership_role_v1(
+             'https://issuer.example', 'target-1', 'telemetry_reader', 'revoke',
+             '66666666-6666-4666-8666-666666666666'::uuid, 'role-revoke-acceptance'
+           )",
+    ).fetch_one(&mut *role_revoke_tx).await.expect("revoke delegated role");
+    assert!(revoke_allowed, "delegated role revoke should allow: {revoke_reason}");
+    assert_eq!(revoke_reason, "policy_allow");
+    assert_eq!(revoked_assignment_id, first_assignment_id);
+    role_revoke_tx.commit().await.expect("commit role revoke");
+
+    let mut role_regrant_tx = connection.begin().await.expect("begin role re-grant");
+    bind_authority_test_identity(
+        &mut role_regrant_tx,
+        "tenant.membership_roles.grant",
+        "b5",
+        "b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6",
+    ).await;
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *role_regrant_tx)
+        .await
+        .expect("assume authority owner for role re-grant");
+    let (regrant_allowed, regrant_reason, second_assignment_id, _regrant_decision, regrant_epoch): (
+        bool, String, i64, String, i64
+    ) = sqlx::query_as(
+        "SELECT allowed, reason_code, assignment_id, decision_uuid::text, authorization_epoch
+           FROM snarg_control.manage_current_membership_role_v1(
+             'https://issuer.example', 'target-1', 'telemetry_reader', 'grant',
+             '77777777-7777-4777-8777-777777777777'::uuid, 'role-regrant-acceptance'
+           )",
+    ).fetch_one(&mut *role_regrant_tx).await.expect("re-grant delegated role");
+    assert!(regrant_allowed, "role re-grant should create a new episode: {regrant_reason}");
+    assert_eq!(regrant_reason, "policy_allow");
+    assert_ne!(second_assignment_id, first_assignment_id);
+    let episode_counts: (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE revoked_at IS NULL)
+           FROM snarg_control.membership_roles
+          WHERE tenant_id='authority-test' AND membership_id=$1 AND role_id=$2",
+    ).bind(provision_membership_id).bind(role_id)
+      .fetch_one(&mut *role_regrant_tx).await.expect("verify retained role episodes");
+    assert_eq!(episode_counts, (2, 1));
+    let role_audit_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM snarg_control.authority_audit
+          WHERE event_type IN ('membership_role.grant','membership_role.revoke')
+            AND correlation_id IN (
+              '55555555-5555-4555-8555-555555555555'::uuid,
+              '66666666-6666-4666-8666-666666666666'::uuid,
+              '77777777-7777-4777-8777-777777777777'::uuid
+            )",
+    ).fetch_one(&mut *role_regrant_tx).await.expect("verify role change audit evidence");
+    assert_eq!(role_audit_count, 3);
+    role_regrant_tx.commit().await.expect("commit role re-grant");
+    assert!(grant_epoch < revoke_epoch && revoke_epoch < regrant_epoch);
+
     let mut epoch_tx = connection
         .begin()
         .await
