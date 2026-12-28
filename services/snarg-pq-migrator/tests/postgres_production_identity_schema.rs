@@ -712,15 +712,18 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .fetch_one(&mut *authority_tx)
     .await
     .expect("lock registered trust anchor before authority challenge");
+    let issued_challenge_id: i64 = sqlx::query_scalar(
+        "SELECT issued_challenge_id
+           FROM snarg_identity.issue_tenant_assertion_challenge(
+               decode(repeat('dd', 32), 'hex'),
+               'https://issuer.example', 'snarg-api', 'telemetry.events.read'
+           )",
+    )
+    .fetch_one(&mut *authority_tx)
+    .await
+    .expect("issue database-bound authority challenge");
     let consumed_challenge_id: i64 = sqlx::query_scalar(
-        "WITH issued AS (
-             SELECT issued_challenge_id
-               FROM snarg_identity.issue_tenant_assertion_challenge(
-                   decode(repeat('dd', 32), 'hex'),
-                   'https://issuer.example', 'snarg-api', 'telemetry.events.read'
-               )
-         )
-         SELECT consumed_challenge_id
+        "SELECT consumed_challenge_id
            FROM snarg_identity.consume_tenant_assertion_challenge(
                decode(repeat('dd', 32), 'hex'),
                'https://issuer.example', 'snarg-api', 'telemetry.events.read'
@@ -729,6 +732,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .fetch_one(&mut *authority_tx)
     .await
     .expect("consume database-issued authority challenge");
+    assert_eq!(issued_challenge_id, consumed_challenge_id);
     let (backend_pid, transaction_id): (i32, String) = sqlx::query_as(
         "SELECT pg_backend_pid(), pg_current_xact_id()::text",
     )
@@ -773,8 +777,8 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut *authority_tx)
         .await
         .expect("assume authority function owner for API acceptance");
-    let (allowed, reason, decision_uuid): (bool, String, uuid::Uuid) = sqlx::query_as(
-        "SELECT allowed, reason_code, decision_uuid
+    let (allowed, reason, decision_uuid): (bool, String, String) = sqlx::query_as(
+        "SELECT allowed, reason_code, decision_uuid::text
            FROM snarg_control.authorize_current_operation_v1(
                'telemetry.events', 'read',
                '22222222-2222-4222-8222-222222222222'::uuid,
@@ -793,7 +797,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
                ON a.correlation_id = d.correlation_id
              JOIN snarg_control.authority_audit_outbox o
                ON o.event_id = a.event_id
-             WHERE d.decision_uuid = $1
+             WHERE d.decision_uuid = $1::uuid
                AND d.allowed
                AND d.membership_version = 1
          )",
