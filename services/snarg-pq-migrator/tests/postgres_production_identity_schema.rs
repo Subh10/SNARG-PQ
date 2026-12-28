@@ -220,6 +220,92 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .expect("inspect production authority schema PUBLIC ACL");
     assert!(!authority_public_access, "PUBLIC must not access authority schema");
 
+    sqlx::query(
+        "INSERT INTO snarg_control.tenants (tenant_id, display_name, status) VALUES ('authority-test', 'Authority Test', 'active')",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create tenant and initialize authority epoch");
+    let initialized_epoch: i64 = sqlx::query_scalar(
+        "SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = 'authority-test'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("verify tenant authority state initialization");
+    assert_eq!(initialized_epoch, 1);
+
+    sqlx::query(
+        "INSERT INTO snarg_control.principals (issuer, subject, principal_type, status) VALUES ('https://authority.example', 'actor-1', 'human', 'active')",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create authority test principal");
+    let principal_id: i64 = sqlx::query_scalar(
+        "SELECT principal_id FROM snarg_control.principals WHERE issuer = 'https://authority.example' AND subject = 'actor-1'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("resolve authority test principal");
+    sqlx::query(
+        "INSERT INTO snarg_control.memberships (tenant_id, principal_id, status) VALUES ('authority-test', $1, 'active')",
+    )
+    .bind(principal_id)
+    .execute(&mut connection)
+    .await
+    .expect("create authority test membership");
+    let membership_id: i64 = sqlx::query_scalar(
+        "SELECT membership_id FROM snarg_control.memberships WHERE tenant_id = 'authority-test' AND principal_id = $1",
+    )
+    .bind(principal_id)
+    .fetch_one(&mut connection)
+    .await
+    .expect("resolve authority test membership");
+
+    sqlx::query(
+        "INSERT INTO snarg_control.authorization_decisions (
+            backend_pid, transaction_id, consumed_challenge_id, assertion_decision_id,
+            trust_anchor_id, trust_anchor_record_version, tenant_id, principal_id,
+            membership_id, actor_issuer, actor_subject, actor_type, resource_key,
+            action_key, allowed, reason_code, authorization_epoch, catalogue_version,
+            correlation_id
+         ) VALUES (
+            pg_backend_pid(), pg_current_xact_id(), 1, decode(repeat('ab', 16), 'hex'),
+            1, 1, 'authority-test', $1, $2, 'https://authority.example', 'actor-1',
+            'human', 'telemetry.events', 'read', true, 'policy_allow', 1, 1,
+            '11111111-1111-4111-8111-111111111111'
+         )",
+    )
+    .bind(principal_id)
+    .bind(membership_id)
+    .execute(&mut connection)
+    .await
+    .expect("insert authorization decision and atomically emit audit/outbox");
+    let decision_audit_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM snarg_control.authority_audit WHERE event_type = 'authorization.decision' AND tenant_id = 'authority-test'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("verify authorization decision audit");
+    let decision_outbox_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM snarg_control.authority_audit_outbox WHERE event_type = 'authorization.decision'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("verify authorization decision outbox");
+    assert_eq!(decision_audit_count, 1);
+    assert_eq!(decision_outbox_count, 1);
+
+    let decision_mutation = sqlx::query(
+        "UPDATE snarg_control.authorization_decisions SET allowed = false WHERE tenant_id = 'authority-test'",
+    )
+    .execute(&mut connection)
+    .await;
+    assert!(decision_mutation.is_err(), "authorization decisions must be append-only");
+    sqlx::query("ROLLBACK")
+        .execute(&mut connection)
+        .await
+        .expect("clear expected append-only decision error");
+
     let schema_owner: String = sqlx::query_scalar(
         "SELECT r.rolname FROM pg_namespace n
          JOIN pg_roles r ON r.oid = n.nspowner
