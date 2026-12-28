@@ -65,6 +65,7 @@ CREATE TABLE snarg_control.memberships (
     expires_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     UNIQUE (tenant_id, membership_id),
+    UNIQUE (tenant_id, membership_id, principal_id),
     CHECK (expires_at IS NULL OR expires_at > not_before)
 );
 CREATE UNIQUE INDEX memberships_one_live_episode_uq
@@ -139,9 +140,10 @@ CREATE TABLE snarg_control.authorization_decisions (
     correlation_id uuid NOT NULL,
     request_id text CHECK (request_id IS NULL OR octet_length(request_id) BETWEEN 1 AND 160),
     decided_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    FOREIGN KEY (tenant_id, membership_id)
-        REFERENCES snarg_control.memberships(tenant_id, membership_id)
+    FOREIGN KEY (tenant_id, membership_id, principal_id)
+        REFERENCES snarg_control.memberships(tenant_id, membership_id, principal_id)
         ON UPDATE RESTRICT ON DELETE RESTRICT,
+    CHECK (membership_id IS NULL OR principal_id IS NOT NULL),
     UNIQUE (decision_id, tenant_id)
 );
 CREATE INDEX authorization_decisions_tenant_time_idx
