@@ -225,7 +225,7 @@ impl Exporter {
             event_count: events.len(),
             last_event_uuid: last.event_uuid,
             occurred_at: last.occurred_at.clone(),
-            retention_until,
+            retention_until: retention_until.clone(),
         };
         let checkpoint_bytes = serde_json::to_vec(&checkpoint)?;
         let signature = self.sign_checkpoint(&checkpoint_bytes).await?;
