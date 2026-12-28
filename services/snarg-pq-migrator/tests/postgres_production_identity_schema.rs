@@ -1259,7 +1259,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         sqlx::query_as(
             "SELECT allowed, reason_code, found, asset_name
                FROM snarg_app.get_security_asset_v1(
-                   $1::uuid, 'acacacac-acac-4cac-8cac-acacacacacac'::uuid,
+                   $1::uuid, 'adadadad-adad-4dad-8dad-adadadadadad'::uuid,
                    'protected-asset-read-1'
                )",
         )
