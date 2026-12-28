@@ -138,11 +138,11 @@ acl_result="$(psql --no-psqlrc --set ON_ERROR_STOP=1 -Atqc "
   SELECT r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication,
          r.rolbypassrls,
          has_schema_privilege(current_user, 'audit_exporter_acl_fixture', 'USAGE'),
-         has_table_privilege(current_user, 'audit_exporter_acl_fixture.source_audit', 'SELECT'),
-         has_table_privilege(current_user, 'audit_exporter_acl_fixture.source_audit', 'INSERT'),
-         has_table_privilege(current_user, 'audit_exporter_acl_fixture.source_audit', 'UPDATE'),
-         has_table_privilege(current_user, 'audit_exporter_acl_fixture.source_audit', 'DELETE'),
-         has_table_privilege(current_user, 'audit_exporter_acl_fixture.source_audit', 'TRUNCATE')
+         has_table_privilege(current_user, (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'audit_exporter_acl_fixture' AND c.relname = 'source_audit'), 'SELECT'),
+         has_table_privilege(current_user, (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'audit_exporter_acl_fixture' AND c.relname = 'source_audit'), 'INSERT'),
+         has_table_privilege(current_user, (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'audit_exporter_acl_fixture' AND c.relname = 'source_audit'), 'UPDATE'),
+         has_table_privilege(current_user, (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'audit_exporter_acl_fixture' AND c.relname = 'source_audit'), 'DELETE'),
+         has_table_privilege(current_user, (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'audit_exporter_acl_fixture' AND c.relname = 'source_audit'), 'TRUNCATE')
   FROM pg_roles r WHERE r.rolname = current_user
 ")"
 if [[ "$acl_result" != "f|f|f|f|f|f|f|f|f|f|f" ]]; then
