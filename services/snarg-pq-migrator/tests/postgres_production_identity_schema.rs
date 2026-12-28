@@ -331,6 +331,49 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         !runtime_has_table_access,
         "runtime must not read trust-anchor rows"
     );
+
+    let control_owner_can_read_binding: bool = sqlx::query_scalar(
+        "SELECT has_table_privilege(
+             'snarg_control_owner',
+             'snarg_identity.verified_tenant_assertion_bindings',
+             'SELECT'
+         )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect narrow authority-owner binding read");
+    assert!(
+        control_owner_can_read_binding,
+        "control owner needs read-only access to verifier-created binding evidence"
+    );
+    for privilege in ["INSERT", "UPDATE", "DELETE"] {
+        let can_write: bool = sqlx::query_scalar(
+            "SELECT has_table_privilege(
+                 'snarg_control_owner',
+                 'snarg_identity.verified_tenant_assertion_bindings',
+                 $1
+             )",
+        )
+        .bind(privilege)
+        .fetch_one(&mut connection)
+        .await
+        .expect("inspect authority-owner binding write privileges");
+        assert!(!can_write, "control owner must not {privilege} identity bindings");
+    }
+    let runtime_can_read_binding: bool = sqlx::query_scalar(
+        "SELECT has_table_privilege(
+             'snarg_identity_runtime',
+             'snarg_identity.verified_tenant_assertion_bindings',
+             'SELECT'
+         )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect runtime binding table access");
+    assert!(
+        !runtime_can_read_binding,
+        "application runtime must not read verifier-owned bindings"
+    );
     let runtime_can_resolve: bool = sqlx::query_scalar(
         "SELECT has_function_privilege('snarg_identity_runtime', 'snarg_identity.resolve_trusted_tenant_assertion_anchor(text,text,text)', 'EXECUTE')",
     )
