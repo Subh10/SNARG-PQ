@@ -28,7 +28,20 @@ must resolve and lock the trusted anchor before touching the challenge row,
 preserving the approved trust-anchor -> challenge -> authority lock order.
 
 The verifier returns only minimal verified identity/evidence fields; it never
-returns public-key bytes or the raw nonce. It has no runtime grants. The
+returns public-key bytes or the raw nonce. It has no runtime grants.
+
+The application runtime now has a transaction-bound adapter in
+`services/snarg-pq-runtime/src/tenant_assertion.rs`. It generates nonce
+material with the OS CSPRNG, persists only the digest through the PostgreSQL
+issue function on the caller's existing transaction, decodes database-issued
+microsecond timestamps/PID/xid8 exactly, and invokes the protected verifier on
+that same transaction. It does not acquire another pool connection, commit,
+or retry. The raw nonce remains in an opaque zeroizing challenge object until
+the caller has handed it to the signer. The runtime adapter is not a grant:
+production execution remains disabled until a separately reviewed deployment
+role/privilege plan is approved. The provider-backed PG16/17 acceptance
+harness grants the two functions only inside its disposable test database.
+ The
 migration test uses isolated parser/verifier contract stubs to validate SQL
 ownership and privilege boundaries; the separate PG16/17 provider bootstrap
 gate must validate the real native extension and operator installation path. The existing fixture migrations remain test-only
