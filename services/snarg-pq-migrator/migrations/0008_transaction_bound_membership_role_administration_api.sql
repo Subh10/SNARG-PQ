@@ -147,6 +147,10 @@ BEGIN
       FROM snarg_control.catalogue_state c WHERE c.singleton FOR SHARE;
 
     -- Assignment locks follow the catalogue singleton; source rows follow assignments.
+    SELECT r.role_id INTO v_target_role_id
+      FROM snarg_control.roles r
+     WHERE r.role_key = p_role_key;
+
     PERFORM mr.assignment_id
       FROM snarg_control.membership_roles mr
      WHERE mr.tenant_id = v_binding.tenant_id
@@ -154,17 +158,21 @@ BEGIN
      ORDER BY mr.membership_id, mr.role_id, mr.assignment_id
      FOR UPDATE;
 
-    IF v_target_membership_id IS NOT NULL THEN
-        SELECT mr.assignment_id, mr.revoked_at, mr.role_id
-          INTO v_target_assignment_id, v_target_assignment_revoked_at, v_target_role_id
+    IF v_target_membership_id IS NOT NULL AND v_target_role_id IS NOT NULL THEN
+        SELECT mr.assignment_id, mr.revoked_at
+          INTO v_target_assignment_id, v_target_assignment_revoked_at
           FROM snarg_control.membership_roles mr
-          JOIN snarg_control.roles r ON r.role_id = mr.role_id
          WHERE mr.tenant_id = v_binding.tenant_id
            AND mr.membership_id = v_target_membership_id
-           AND r.role_key = p_role_key
+           AND mr.role_id = v_target_role_id
            AND (p_operation = 'grant' OR mr.revoked_at IS NULL)
          ORDER BY mr.assignment_id DESC
          LIMIT 1;
+    END IF;
+
+    IF v_target_role_id IS NOT NULL THEN
+        PERFORM r.role_id FROM snarg_control.roles r
+         WHERE r.role_id = v_target_role_id FOR SHARE;
     END IF;
 
     PERFORM 1
