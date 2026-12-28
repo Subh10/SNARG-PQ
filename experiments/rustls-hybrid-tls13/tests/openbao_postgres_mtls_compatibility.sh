@@ -151,13 +151,13 @@ if [[ "$acl_result" != "f|f|f|f|f|f|f|f|f|f|f" ]]; then
 fi
 
 # An expired certificate must fail even when it chains to the trusted OpenBao CA.
-bao_write "pki/issue/snarg-ci" \\
+bao_write "pki/issue/snarg-ci" \
   '{"common_name":"snarg-audit-exporter","ttl":"1s"}' > "$WORK/expired.json"
 jq -er '.data.certificate' "$WORK/expired.json" > "$WORK/expired.crt"
 jq -er '.data.private_key' "$WORK/expired.json" > "$WORK/expired.key"
 chmod 0600 "$WORK/expired.key"
 sleep 2
-if PGSSLCERT="$WORK/expired.crt" PGSSLKEY="$WORK/expired.key" \\
+if PGSSLCERT="$WORK/expired.crt" PGSSLKEY="$WORK/expired.key" \
    psql --no-psqlrc -Atqc "SELECT 1" >/dev/null 2>&1; then
   echo "FAIL: PostgreSQL accepted an expired client certificate"
   exit 1
