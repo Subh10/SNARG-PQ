@@ -6,6 +6,7 @@ use snarg_pq_migrator::preflight::verify_bootstrap_roles;
 
 const OWNER: &str = "snarg_control_owner";
 const IDENTITY_OWNER: &str = "snarg_identity_owner";
+const AUDIT_EXPORTER_FN_OWNER: &str = "snarg_audit_exporter_fn_owner";
 const LEDGER_OWNER: &str = "snarg_migration_ledger_owner";
 const MIGRATOR: &str = "snarg_control_migrator";
 const EXTRA_ROLE: &str = "snarg_preflight_unexpected_role";
@@ -27,12 +28,14 @@ async fn admin_connection() -> Option<PgConnection> {
 }
 
 async fn cleanup(admin: &mut PgConnection) {
-    for role in
-        RUNTIMES
-            .iter()
-            .copied()
-            .chain([EXTRA_ROLE, MIGRATOR, OWNER, IDENTITY_OWNER, LEDGER_OWNER])
-    {
+    for role in RUNTIMES.iter().copied().chain([
+        EXTRA_ROLE,
+        MIGRATOR,
+        OWNER,
+        IDENTITY_OWNER,
+        AUDIT_EXPORTER_FN_OWNER,
+        LEDGER_OWNER,
+    ]) {
         let _ = sqlx::query(&format!("DROP ROLE IF EXISTS {role} CASCADE"))
             .execute(&mut *admin)
             .await;
@@ -46,7 +49,7 @@ async fn bootstrap_preflight_accepts_least_privilege_roles_and_rejects_unsafe_me
     };
     cleanup(&mut admin).await;
 
-    for role in [OWNER, IDENTITY_OWNER, LEDGER_OWNER]
+    for role in [OWNER, IDENTITY_OWNER, AUDIT_EXPORTER_FN_OWNER, LEDGER_OWNER]
         .into_iter()
         .chain(RUNTIMES.iter().copied())
     {
@@ -63,7 +66,7 @@ async fn bootstrap_preflight_accepts_least_privilege_roles_and_rejects_unsafe_me
     .execute(&mut admin)
     .await
     .expect("create non-superuser deployment migrator");
-    for owner_role in [OWNER, IDENTITY_OWNER] {
+    for owner_role in [OWNER, IDENTITY_OWNER, AUDIT_EXPORTER_FN_OWNER] {
         sqlx::query(&format!(
             "GRANT {owner_role} TO {MIGRATOR} WITH INHERIT FALSE, SET TRUE"
         ))
@@ -101,6 +104,25 @@ async fn bootstrap_preflight_accepts_least_privilege_roles_and_rejects_unsafe_me
         .execute(&mut admin)
         .await
         .expect("remove unsafe identity-owner runtime membership");
+
+    sqlx::query(&format!(
+        "GRANT {AUDIT_EXPORTER_FN_OWNER} TO {}",
+        RUNTIMES[0]
+    ))
+    .execute(&mut admin)
+    .await
+    .expect("introduce unsafe exporter function-owner runtime membership");
+    assert!(
+        verify_bootstrap_roles(&mut admin).await.is_err(),
+        "preflight must reject runtime membership in the exporter function owner"
+    );
+    sqlx::query(&format!(
+        "REVOKE {AUDIT_EXPORTER_FN_OWNER} FROM {}",
+        RUNTIMES[0]
+    ))
+    .execute(&mut admin)
+    .await
+    .expect("remove unsafe exporter function-owner runtime membership");
 
     sqlx::query(&format!(
         "GRANT {LEDGER_OWNER} TO {MIGRATOR} WITH INHERIT FALSE, SET TRUE"

@@ -6,6 +6,7 @@ const MIGRATOR_ROLE: &str = "snarg_identity_migrator";
 const LEDGER_OWNER: &str = "snarg_identity_ledger_owner";
 const LEDGER_SCHEMA: &str = "snarg_identity_migration_ledger";
 const TEST_PASSWORD: &str = "snarg_identity_migrator_test_only";
+const EXPORTER_TEST_PASSWORD: &str = "snarg_audit_exporter_test_only";
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 async fn bind_authority_test_identity(
@@ -118,6 +119,8 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         MIGRATOR_ROLE,
         "snarg_identity_owner",
         "snarg_control_owner",
+        "snarg_audit_exporter_fn_owner",
+        "snarg_audit_exporter",
         LEDGER_OWNER,
     ] {
         sqlx::query(&format!("DROP ROLE IF EXISTS {role}"))
@@ -132,6 +135,12 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .execute(&mut connection)
     .await
     .expect("create separate control authority owner role");
+    sqlx::query(
+        "CREATE ROLE snarg_audit_exporter_fn_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create dedicated audit exporter function owner role");
     sqlx::query(
         "CREATE ROLE snarg_identity_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
     )
@@ -189,6 +198,12 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .execute(&mut connection)
     .await
     .expect("grant SET-only control-owner capability");
+    sqlx::query(&format!(
+        "GRANT snarg_audit_exporter_fn_owner TO {MIGRATOR_ROLE} WITH INHERIT FALSE, SET TRUE"
+    ))
+    .execute(&mut connection)
+    .await
+    .expect("grant SET-only audit exporter function-owner capability");
 
     sqlx::query(&format!(
         "CREATE SCHEMA {LEDGER_SCHEMA} AUTHORIZATION {LEDGER_OWNER}"
@@ -261,6 +276,28 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .await
         .expect("run production identity migration as restricted migrator");
     migrator.close().await.expect("close restricted migrator");
+
+    // A disposable protected resource owned by the authority role lets this
+    // acceptance test prove the authorization decision and the protected write
+    // share one top-level transaction. It is not a production application table.
+    sqlx::query("SET ROLE snarg_control_owner")
+        .execute(&mut connection)
+        .await
+        .expect("assume control owner for protected-operation fixture");
+    sqlx::query(
+        "CREATE TABLE snarg_control.protected_operation_acceptance (
+            operation_id text PRIMARY KEY,
+            tenant_id text NOT NULL,
+            payload text NOT NULL
+        )",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create disposable protected-operation fixture");
+    sqlx::query("RESET ROLE")
+        .execute(&mut connection)
+        .await
+        .expect("restore test administrator after fixture creation");
 
     for owner in ["snarg_identity_owner", "snarg_control_owner"] {
         let revoke_create: String = sqlx::query_scalar(
@@ -1061,6 +1098,27 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         "active membership with exact role permission should allow"
     );
     assert_eq!(reason, "policy_allow");
+    // The protected write occurs only after an allow decision and before the
+    // same transaction commits. A failure/rollback must discard both.
+    sqlx::query(
+        "INSERT INTO snarg_control.protected_operation_acceptance
+            (operation_id, tenant_id, payload)
+         VALUES ('authorized-operation-1', 'authority-test', 'committed')",
+    )
+    .execute(&mut *authority_tx)
+    .await
+    .expect("execute protected write in the authorized transaction");
+    let protected_write_visible: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM snarg_control.protected_operation_acceptance
+             WHERE operation_id = 'authorized-operation-1'
+               AND tenant_id = 'authority-test'
+         )",
+    )
+    .fetch_one(&mut *authority_tx)
+    .await
+    .expect("verify protected write is visible in authorizing transaction");
+    assert!(protected_write_visible);
     let audited_decision: bool = sqlx::query_scalar(
         "SELECT EXISTS (
              SELECT 1 FROM snarg_control.authorization_decisions d
@@ -1083,6 +1141,14 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .await
         .expect("commit authorized transaction and clear ephemeral binding");
 
+    // The setup session previously assumed the identity owner role to seed
+    // trust anchors. Restore the administrative test role before inspecting
+    // both schemas and the committed protected-resource fixture.
+    sqlx::query("RESET ROLE")
+        .execute(&mut connection)
+        .await
+        .expect("restore test administrator after authority transaction");
+
     let stale_binding_count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM snarg_identity.verified_tenant_assertion_bindings",
     )
@@ -1090,6 +1156,73 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .await
     .expect("verify deferred binding cleanup at commit");
     assert_eq!(stale_binding_count, 0, "binding must not survive commit");
+    let committed_protected_write: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM snarg_control.protected_operation_acceptance
+             WHERE operation_id = 'authorized-operation-1'
+         )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("verify authorized protected operation committed");
+    assert!(committed_protected_write);
+
+    // A second allowed decision followed by rollback must remove the protected
+    // write, decision, audit event, outbox row, and deferred identity binding.
+    let mut rollback_operation_tx = connection
+        .begin()
+        .await
+        .expect("begin protected-operation rollback acceptance");
+    bind_authority_test_identity(
+        &mut rollback_operation_tx,
+        "telemetry.events.read",
+        "cd",
+        "cececececececececececececececece",
+    )
+    .await;
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *rollback_operation_tx)
+        .await
+        .expect("assume authority owner for rollback operation");
+    let (rollback_allowed, rollback_decision): (bool, String) = sqlx::query_as(
+        "SELECT allowed, decision_uuid::text
+           FROM snarg_control.authorize_current_operation_v1(
+               'telemetry.events', 'read',
+               '55555555-5555-4555-8555-555555555555'::uuid,
+               'protected-operation-rollback'
+           )",
+    )
+    .fetch_one(&mut *rollback_operation_tx)
+    .await
+    .expect("authorize protected operation before injected rollback");
+    assert!(rollback_allowed);
+    sqlx::query(
+        "INSERT INTO snarg_control.protected_operation_acceptance
+            (operation_id, tenant_id, payload)
+         VALUES ('rolled-back-operation-1', 'authority-test', 'must-not-persist')",
+    )
+    .execute(&mut *rollback_operation_tx)
+    .await
+    .expect("perform protected write before rollback");
+    rollback_operation_tx
+        .rollback()
+        .await
+        .expect("rollback protected operation and its authority evidence");
+    let rollback_artifacts: (bool, bool, bool, i64) = sqlx::query_as(
+        "SELECT
+            EXISTS (SELECT 1 FROM snarg_control.protected_operation_acceptance
+                     WHERE operation_id = 'rolled-back-operation-1'),
+            EXISTS (SELECT 1 FROM snarg_control.authorization_decisions
+                     WHERE decision_uuid = $1::uuid),
+            EXISTS (SELECT 1 FROM snarg_control.authority_audit
+                     WHERE correlation_id = '55555555-5555-4555-8555-555555555555'::uuid),
+            (SELECT count(*) FROM snarg_identity.verified_tenant_assertion_bindings)",
+    )
+    .bind(&rollback_decision)
+    .fetch_one(&mut connection)
+    .await
+    .expect("verify rollback removed protected write and authorization evidence");
+    assert_eq!(rollback_artifacts, (false, false, false, 0));
 
     // Provision a membership through the owner-controlled API. Identity,
     // tenant and actor are derived from the verifier binding; the target
@@ -1691,6 +1824,247 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .await
         .expect("restore test administrator role");
 
+    // The exporter is a distinct PostgreSQL login. These grants exist only
+    // in this disposable acceptance database; migration 0009 grants no runtime
+    // EXECUTE or direct table privileges.
+    sqlx::query(&format!(
+        "CREATE ROLE snarg_audit_exporter LOGIN PASSWORD '{EXPORTER_TEST_PASSWORD}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT"
+    ))
+    .execute(&mut connection)
+    .await
+    .expect("create disposable exporter login");
+    sqlx::query("GRANT USAGE ON SCHEMA snarg_control TO snarg_audit_exporter")
+        .execute(&mut connection)
+        .await
+        .expect("grant exporter schema usage in disposable test only");
+    sqlx::query(
+        "GRANT EXECUTE ON FUNCTION snarg_control.claim_authority_audit_outbox_v1(text, integer, integer), snarg_control.acknowledge_authority_audit_outbox_v1(bigint[], bigint[], uuid) TO snarg_audit_exporter"
+    )
+    .execute(&mut connection)
+    .await
+    .expect("grant only exporter API execution in disposable test");
+
+    let exporter_url = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL")
+        .expect("test database URL is configured");
+    let exporter_options = PgConnectOptions::from_str(&exporter_url)
+        .expect("valid exporter test URL")
+        .username("snarg_audit_exporter")
+        .password(EXPORTER_TEST_PASSWORD);
+    let mut exporter = PgConnection::connect_with(&exporter_options)
+        .await
+        .expect("connect as dedicated exporter login");
+
+    let direct_read =
+        sqlx::query("SELECT event_id FROM snarg_control.authority_audit_outbox LIMIT 1")
+            .fetch_optional(&mut exporter)
+            .await;
+    assert!(
+        direct_read.is_err(),
+        "exporter must not read the outbox table directly"
+    );
+    let direct_audit_read =
+        sqlx::query("SELECT event_id FROM snarg_control.authority_audit LIMIT 1")
+            .fetch_optional(&mut exporter)
+            .await;
+    assert!(
+        direct_audit_read.is_err(),
+        "exporter must not read source audit rows"
+    );
+    let direct_payload_update =
+        sqlx::query("UPDATE snarg_control.authority_audit_outbox SET event_payload = '{}'::jsonb")
+            .execute(&mut exporter)
+            .await;
+    assert!(
+        direct_payload_update.is_err(),
+        "exporter must not mutate event payloads"
+    );
+    let assume_owner = sqlx::query("SET ROLE snarg_control_owner")
+        .execute(&mut exporter)
+        .await;
+    assert!(
+        assume_owner.is_err(),
+        "exporter must not assume the schema owner role"
+    );
+    let assume_function_owner = sqlx::query("SET ROLE snarg_audit_exporter_fn_owner")
+        .execute(&mut exporter)
+        .await;
+    assert!(
+        assume_function_owner.is_err(),
+        "exporter must not assume the function owner role"
+    );
+
+    let first_batch: Vec<(i64, String, i64, String, i64)> = sqlx::query_as(
+        "SELECT event_id, event_uuid::text, stream_sequence, lease_token::text, lease_generation
+           FROM snarg_control.claim_authority_audit_outbox_v1('authority-test', 2, 30)
+          ORDER BY stream_sequence",
+    )
+    .fetch_all(&mut exporter)
+    .await
+    .expect("claim first ordered exporter batch");
+    assert!(
+        !first_batch.is_empty(),
+        "test authority events should be exportable"
+    );
+    assert!(
+        first_batch.len() <= 2,
+        "claim must honor the bounded batch size"
+    );
+    for pair in first_batch.windows(2) {
+        assert_eq!(
+            pair[1].2,
+            pair[0].2 + 1,
+            "claimed stream sequences must be contiguous"
+        );
+    }
+    assert!(first_batch.iter().all(|row| row.3 == first_batch[0].3));
+
+    let exporter_two_options = PgConnectOptions::from_str(&exporter_url)
+        .expect("valid second exporter URL")
+        .username("snarg_audit_exporter")
+        .password(EXPORTER_TEST_PASSWORD);
+    let mut exporter_two = PgConnection::connect_with(&exporter_two_options)
+        .await
+        .expect("connect second exporter session");
+    let competing_batch: Vec<(i64,)> = sqlx::query_as(
+        "SELECT event_id
+           FROM snarg_control.claim_authority_audit_outbox_v1('authority-test', 2, 30)",
+    )
+    .fetch_all(&mut exporter_two)
+    .await
+    .expect("second exporter claim should fail closed without skipping the live lease");
+    assert!(
+        competing_batch.is_empty(),
+        "concurrent exporter must not claim a live batch"
+    );
+
+    let first_ids: Vec<i64> = first_batch.iter().map(|row| row.0).collect();
+    let first_generations: Vec<i64> = first_batch.iter().map(|row| row.4).collect();
+    let first_token = first_batch[0].3.clone();
+    if first_ids.len() > 1 {
+        let mut reversed_ids = first_ids.clone();
+        let mut reversed_generations = first_generations.clone();
+        reversed_ids.reverse();
+        reversed_generations.reverse();
+        let out_of_order_ack = sqlx::query(
+            "SELECT * FROM snarg_control.acknowledge_authority_audit_outbox_v1($1, $2, $3::uuid)",
+        )
+        .bind(&reversed_ids)
+        .bind(&reversed_generations)
+        .bind(&first_token)
+        .fetch_one(&mut exporter)
+        .await;
+        assert!(
+            out_of_order_ack.is_err(),
+            "out-of-order batch acknowledgement must fail"
+        );
+    }
+    let acknowledged: i32 = sqlx::query_scalar(
+        "SELECT acknowledged_count
+           FROM snarg_control.acknowledge_authority_audit_outbox_v1($1, $2, $3::uuid)",
+    )
+    .bind(&first_ids)
+    .bind(&first_generations)
+    .bind(&first_token)
+    .fetch_one(&mut exporter)
+    .await
+    .expect("acknowledge exact archived batch");
+    assert_eq!(acknowledged as usize, first_batch.len());
+
+    let leased_once: Vec<(i64, String, i64, String, i64)> = sqlx::query_as(
+        "SELECT event_id, event_uuid::text, stream_sequence, lease_token::text, lease_generation
+           FROM snarg_control.claim_authority_audit_outbox_v1('authority-test', 1, 1)",
+    )
+    .fetch_all(&mut exporter)
+    .await
+    .expect("claim next event with short lease");
+    assert_eq!(leased_once.len(), 1);
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let reclaimed: Vec<(i64, String, i64, String, i64)> = sqlx::query_as(
+        "SELECT event_id, event_uuid::text, stream_sequence, lease_token::text, lease_generation
+           FROM snarg_control.claim_authority_audit_outbox_v1('authority-test', 1, 30)",
+    )
+    .fetch_all(&mut exporter_two)
+    .await
+    .expect("reclaim expired lease with a new fencing generation");
+    assert_eq!(reclaimed.len(), 1);
+    assert_eq!(reclaimed[0].0, leased_once[0].0);
+    assert!(reclaimed[0].4 > leased_once[0].4);
+    assert_ne!(reclaimed[0].3, leased_once[0].3);
+
+    let stale_ack = sqlx::query(
+        "SELECT * FROM snarg_control.acknowledge_authority_audit_outbox_v1($1, $2, $3::uuid)",
+    )
+    .bind(vec![leased_once[0].0])
+    .bind(vec![leased_once[0].4])
+    .bind(&leased_once[0].3)
+    .fetch_one(&mut exporter)
+    .await;
+    assert!(
+        stale_ack.is_err(),
+        "stale lease token/generation must not acknowledge"
+    );
+
+    let reclaimed_ack: i32 = sqlx::query_scalar(
+        "SELECT acknowledged_count
+           FROM snarg_control.acknowledge_authority_audit_outbox_v1($1, $2, $3::uuid)",
+    )
+    .bind(vec![reclaimed[0].0])
+    .bind(vec![reclaimed[0].4])
+    .bind(&reclaimed[0].3)
+    .fetch_one(&mut exporter_two)
+    .await
+    .expect("acknowledge reclaimed event with current fencing generation");
+    assert_eq!(reclaimed_ack, 1);
+    exporter_two
+        .close()
+        .await
+        .expect("close second exporter connection");
+    exporter.close().await.expect("close exporter connection");
+
+    let exporter_table_privileges: (bool, bool) = sqlx::query_as(
+        "SELECT has_table_privilege('snarg_audit_exporter', 'snarg_control.authority_audit_outbox', 'SELECT'),
+                has_table_privilege('snarg_audit_exporter', 'snarg_control.authority_audit_outbox', 'UPDATE')"
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect exporter direct table privileges");
+    assert_eq!(exporter_table_privileges, (false, false));
+    let function_owner_privileges: (bool, bool, bool) = sqlx::query_as(
+        "SELECT has_column_privilege('snarg_audit_exporter_fn_owner', 'snarg_control.authority_audit_outbox', 'event_payload', 'UPDATE'),
+                has_column_privilege('snarg_audit_exporter_fn_owner', 'snarg_control.authority_audit_outbox', 'lease_token', 'UPDATE'),
+                has_table_privilege('snarg_audit_exporter_fn_owner', 'snarg_control.authority_audit', 'SELECT')"
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect dedicated function-owner column privileges");
+    assert_eq!(function_owner_privileges, (false, true, false));
+
+    sqlx::query("SET ROLE snarg_audit_exporter_fn_owner")
+        .execute(&mut connection)
+        .await
+        .expect("assume function owner for wrong-session-identity test");
+    let wrong_identity_claim = sqlx::query(
+        "SELECT * FROM snarg_control.claim_authority_audit_outbox_v1('authority-test', 1, 30)",
+    )
+    .fetch_all(&mut connection)
+    .await;
+    assert!(
+        wrong_identity_claim.is_err(),
+        "function owner role must not bypass authenticated session_user check"
+    );
+    sqlx::query("RESET ROLE")
+        .execute(&mut connection)
+        .await
+        .expect("restore test administrator after identity denial");
+
+    sqlx::query("DROP OWNED BY snarg_audit_exporter")
+        .execute(&mut connection)
+        .await
+        .expect("remove disposable exporter API grants");
+    sqlx::query("DROP ROLE snarg_audit_exporter")
+        .execute(&mut connection)
+        .await
+        .expect("clean up disposable exporter login");
     sqlx::query("DROP ROLE snarg_identity_runtime")
         .execute(&mut connection)
         .await
@@ -1723,6 +2097,14 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut connection)
         .await
         .expect("clean up identity owner role");
+    sqlx::query("DROP OWNED BY snarg_audit_exporter_fn_owner")
+        .execute(&mut connection)
+        .await
+        .expect("remove exporter function-owner grants");
+    sqlx::query("DROP ROLE snarg_audit_exporter_fn_owner")
+        .execute(&mut connection)
+        .await
+        .expect("clean up exporter function owner role");
     sqlx::query("DROP OWNED BY snarg_control_owner")
         .execute(&mut connection)
         .await

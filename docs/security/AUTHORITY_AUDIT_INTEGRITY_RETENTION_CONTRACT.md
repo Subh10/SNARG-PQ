@@ -108,7 +108,7 @@ Do not implement the database login or choose a specific authentication adapter 
 6. Replayed acknowledgements, duplicate archive responses, bounded retry exhaustion, and exporter credential rotation are covered.
 7. A live database ACL attestation proves the effective privileges and role-membership graph, not merely the intended GRANT statements.
 
-This section is a design contract, not an implemented exporter or proof of authentication. F-04 remains open until the chosen deployment adapter, constrained claim/acknowledgement functions, immutable archive, signing, retention, and recovery evidence pass review.
+This section remains the design and deployment contract. Candidate claim/acknowledgement functions and lease state are now present in migration 0009 and covered by disposable PostgreSQL acceptance tests; this does not prove production authentication, independent archive persistence, signing, retention, or recovery. F-04 remains open until the chosen deployment adapter, immutable archive, signing, retention, and recovery evidence pass review.
 
 
 ## 8. Self-hosted reference authentication profile (candidate; compatibility validated in CI only)
@@ -132,6 +132,23 @@ This is compatibility evidence for a disposable CI profile, not production appro
 3. Prove missing, expired, wrong-CA, wrong-identity, and revoked certificates are rejected. Verify how revocation reaches PostgreSQL (CRL/CA rotation/reload) and measure the maximum revocation propagation window.
 4. Prove certificate renewal and CA overlap/rotation work without granting a second identity or interrupting valid in-flight export.
 5. Inspect the effective role graph and privileges from the authenticated exporter session; prove no role escalation, table access, or access to other tenant/security data.
-6. Capture reproducible CI logs and a deployment runbook. If the revocation or identity-mapping requirements cannot be met, reject this profile and evaluate another workload-identity adapter before writing exporter SQL.
+6. Capture reproducible CI logs and a deployment runbook. If the revocation or identity-mapping requirements cannot be met, reject this profile and evaluate another workload-identity adapter before provisioning production exporter credentials or granting the candidate API.
 
 The disposable compatibility spike has passed, so a separately reviewed exporter protocol implementation may proceed. Production login/function grants and deployment still require complete restricted-role adversarial acceptance, a measured revocation-propagation objective, deployment-specific key custody and trust configuration, and explicit deployment approval.
+
+
+## 9. Candidate database protocol implementation (migration 0009)
+
+Candidate migration `0009_audit_outbox_exporter_claim_ack_api.sql` implements the database-side ordered delivery boundary:
+
+- Existing outbox rows are assigned per-tenant sequences in stable event-ID order; system events use a separate stream. Migration fails closed if legacy rows are already marked exported.
+- New outbox rows allocate their stream sequence while holding the stream-head row lock in the same transaction as the source audit insert.
+- Event payloads carry encoding version 1. The stable event UUID and ordered stream sequence are returned to the exporter; canonical hashing and signed checkpoint generation remain external responsibilities.
+- Claim is bounded to 1–100 events and one stream. It will not leapfrog a live lease, skip a sequence, or claim a batch with an exported row beyond the checkpoint.
+- Each claim uses a random token, a monotonically increasing per-event lease generation, expiry, and the PostgreSQL `session_user` identity. Expired leases can be reclaimed; old tokens and generations are fenced.
+- Acknowledgement requires the exact ordered event IDs, matching lease generations and token, the same authenticated exporter identity, and an unexpired lease. It advances the database stream cursor only over a contiguous batch.
+- The dedicated `snarg_audit_exporter_fn_owner` role receives SELECT and column-scoped UPDATE only on outbox/stream state. It has no source-audit table privileges. The migration does not grant PUBLIC or exporter-login EXECUTE and does not create a LOGIN identity.
+
+The disposable PostgreSQL integration test grants the two functions to a test-only exporter login and verifies direct-table denial, bounded ordered claims, competing exporter denial while a lease is live, acknowledgement, expired-lease reclaim, generation/token fencing, and absence of direct outbox SELECT/UPDATE rights. The test does not prove a production mTLS deployment or archive write.
+
+**Important boundary:** the acknowledgement function cannot independently inspect an external archive. It trusts that the authenticated exporter calls it only after confirming immutable archive persistence. A compromised exporter identity could lie. Independent archive verification, signed external checkpoints, alerting, and restore reconciliation remain mandatory. The database `last_exported_sequence` is not itself an independently trusted checkpoint. F-04 remains open.

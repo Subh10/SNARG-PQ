@@ -4,6 +4,7 @@ const MIN_POSTGRES_VERSION_NUM: i32 = 160_000;
 
 const OWNER_ROLE: &str = "snarg_control_owner";
 const IDENTITY_OWNER_ROLE: &str = "snarg_identity_owner";
+const AUDIT_EXPORTER_FUNCTION_OWNER_ROLE: &str = "snarg_audit_exporter_fn_owner";
 const LEDGER_OWNER_ROLE: &str = "snarg_migration_ledger_owner";
 const MIGRATOR_ROLE: &str = "snarg_control_migrator";
 
@@ -36,6 +37,7 @@ pub async fn verify_bootstrap_roles(
     let required_roles = [
         OWNER_ROLE,
         IDENTITY_OWNER_ROLE,
+        AUDIT_EXPORTER_FUNCTION_OWNER_ROLE,
         LEDGER_OWNER_ROLE,
         MIGRATOR_ROLE,
         RUNTIME_ROLES[0],
@@ -80,7 +82,11 @@ pub async fn verify_bootstrap_roles(
         }
     }
 
-    for owner_role in [OWNER_ROLE, IDENTITY_OWNER_ROLE] {
+    for owner_role in [
+        OWNER_ROLE,
+        IDENTITY_OWNER_ROLE,
+        AUDIT_EXPORTER_FUNCTION_OWNER_ROLE,
+    ] {
         let membership: Option<(bool, bool, bool)> = sqlx::query_as(
             "SELECT m.inherit_option, m.set_option, m.admin_option
              FROM pg_auth_members m
@@ -112,13 +118,14 @@ pub async fn verify_bootstrap_roles(
              SELECT 1 FROM pg_auth_members m
              JOIN pg_roles parent ON parent.oid = m.roleid
              JOIN pg_roles member ON member.oid = m.member
-             WHERE parent.rolname IN ($1, $2, $3)
-               AND member.rolname = ANY($4)
+             WHERE parent.rolname IN ($1, $2, $3, $4)
+               AND member.rolname = ANY($5)
          )",
     )
     .bind(OWNER_ROLE)
     .bind(MIGRATOR_ROLE)
     .bind(IDENTITY_OWNER_ROLE)
+    .bind(AUDIT_EXPORTER_FUNCTION_OWNER_ROLE)
     .bind(runtime_roles)
     .fetch_one(&mut *connection)
     .await?;
@@ -147,12 +154,13 @@ pub async fn verify_bootstrap_roles(
              SELECT 1 FROM pg_auth_members m
              JOIN pg_roles parent ON parent.oid = m.roleid
              JOIN pg_roles member ON member.oid = m.member
-             WHERE member.rolname = $1 AND parent.rolname NOT IN ($2, $3)
+             WHERE member.rolname = $1 AND parent.rolname NOT IN ($2, $3, $4)
          )",
     )
     .bind(MIGRATOR_ROLE)
     .bind(OWNER_ROLE)
     .bind(IDENTITY_OWNER_ROLE)
+    .bind(AUDIT_EXPORTER_FUNCTION_OWNER_ROLE)
     .fetch_one(&mut *connection)
     .await?;
     if unexpected_migrator_membership {
@@ -165,6 +173,7 @@ pub async fn verify_bootstrap_roles(
     let protected_roles: Vec<String> = [
         OWNER_ROLE,
         IDENTITY_OWNER_ROLE,
+        AUDIT_EXPORTER_FUNCTION_OWNER_ROLE,
         LEDGER_OWNER_ROLE,
         RUNTIME_ROLES[0],
         RUNTIME_ROLES[1],
@@ -183,6 +192,7 @@ pub async fn verify_bootstrap_roles(
                AND NOT (
                  (parent.rolname = $2 AND member.rolname = $3)
                  OR (parent.rolname = $4 AND member.rolname = $3)
+                 OR (parent.rolname = $5 AND member.rolname = $3)
                )
          )",
     )
@@ -190,6 +200,7 @@ pub async fn verify_bootstrap_roles(
     .bind(OWNER_ROLE)
     .bind(MIGRATOR_ROLE)
     .bind(IDENTITY_OWNER_ROLE)
+    .bind(AUDIT_EXPORTER_FUNCTION_OWNER_ROLE)
     .fetch_one(&mut *connection)
     .await?;
     if unexpected_protected_membership {
@@ -222,7 +233,7 @@ pub async fn verify_bootstrap_roles(
                AND NOT (
                    paths.depth = 1
                    AND root_role.rolname = $2
-                   AND reachable_role.rolname IN ($3, $4)
+                   AND reachable_role.rolname IN ($3, $4, $5)
                )
          )",
     )
@@ -230,6 +241,7 @@ pub async fn verify_bootstrap_roles(
     .bind(MIGRATOR_ROLE)
     .bind(OWNER_ROLE)
     .bind(IDENTITY_OWNER_ROLE)
+    .bind(AUDIT_EXPORTER_FUNCTION_OWNER_ROLE)
     .fetch_one(&mut *connection)
     .await?;
     if transitive_membership_path {

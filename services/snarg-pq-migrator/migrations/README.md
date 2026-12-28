@@ -46,12 +46,13 @@ ownership and privilege boundaries; the separate PG16/17 provider bootstrap
 gate must validate the real native extension and operator installation path. The existing fixture migrations remain test-only
 and are not embedded in this production migrator.
 
-The executable embeds seven candidate migrations (0001–0007): four identity
+The executable embeds nine candidate migrations (0001–0009): four identity
 migrations followed by the production tenant-authority schema (0005),
-transaction-bound authorization API (0006), and membership provisioning API
-(0007). All seven remain candidate migrations. Do not run them against a production database until the complete
-set and its PG16/17 restricted-role acceptance tests have been reviewed and
-explicitly approved.
+transaction-bound authorization API (0006), membership provisioning API
+(0007), membership-role administration API (0008), and audit outbox exporter
+claim/acknowledgement API (0009). All nine remain candidate migrations. Do not
+run them against a production database until the complete set and its PG16/17
+restricted-role acceptance tests have been reviewed and explicitly approved.
 
 ## Configuration
 
@@ -77,15 +78,15 @@ version belong in a separate deployment attestation—not custom ledger columns.
 
 ## Protected identity-owner prerequisite
 
-The deployment bootstrap contract includes a dedicated
-`snarg_identity_owner` role in addition to `snarg_control_owner` and
-`snarg_migration_ledger_owner`.
+The deployment bootstrap contract includes dedicated `snarg_identity_owner`
+and `snarg_audit_exporter_fn_owner` roles in addition to
+`snarg_control_owner` and `snarg_migration_ledger_owner`.
 
 - `snarg_identity_owner` must be NOLOGIN, NOINHERIT, non-superuser, and have
   no database/role creation, replication, or BYPASSRLS attributes.
 - The deployment migrator `snarg_control_migrator` must receive an explicit
-  SET-only membership in both `snarg_control_owner` and
-  `snarg_identity_owner` (`INHERIT FALSE, SET TRUE, ADMIN FALSE`).
+  SET-only membership in `snarg_control_owner`, `snarg_identity_owner`, and
+  `snarg_audit_exporter_fn_owner` (`INHERIT FALSE, SET TRUE, ADMIN FALSE`).
 - Runtime roles must not be members of either owner role, the migrator, or
   the ledger owner.
 - The migrator preflight validates these memberships and fails closed; it
@@ -168,3 +169,16 @@ and restricted-role adversarial acceptance remain separate gates.
 Migration `0008_transaction_bound_membership_role_administration_api.sql` adds a single owner-controlled delegated API for role grants and revocations. The operation is selected as either `grant` or `revoke` and must match the exact signed scope `tenant.membership_roles.grant` or `tenant.membership_roles.revoke`; the acting membership must hold the corresponding active catalogue permission. The actor and target principals are locked in primary-key order, followed by tenant and membership rows, the catalogue singleton, assignment/catalogue source rows, and tenant authority state.
 
 Role assignments become retained episodes with generated assignment IDs. Revocation closes the active episode; a later grant creates a new row rather than overwriting history. Each successful change increments the target membership version and tenant authorization epoch and emits decision, audit, and outbox evidence in the same transaction. The API has no PUBLIC or runtime EXECUTE grant. It does not authorize application protected writes, and it remains a candidate migration pending PostgreSQL 16/17 adversarial acceptance and security review.
+
+
+## Ordered audit outbox exporter API (candidate migration 0009)
+
+Migration `0009_audit_outbox_exporter_claim_ack_api.sql` adds per-tenant ordered export streams and a separate system-event stream. Existing unexported outbox rows are backfilled in stable `event_id` order; migration fails closed if any legacy row is already marked exported because there is no independently verified cursor to reconcile. Future audit inserts allocate a stream sequence while holding that stream's head row lock in the same transaction as the audit/outbox insert.
+
+The migration adds a versioned event envelope marker, a monotonically increasing lease generation, a random per-batch lease token, lease expiry, and the authenticated exporter identity. The claim API returns only the next contiguous bounded batch for one stream. It refuses to leapfrog an active lease or a missing/exported sequence. Expired leases may be reclaimed with a new token and higher generation. The acknowledgement API requires the exact ordered event IDs, matching generations and token, the authenticated exporter login, and an unexpired lease; it advances the database stream cursor only across a contiguous batch. A crash after archive persistence but before acknowledgement therefore results in safe at-least-once redelivery.
+
+The functions are owned by the dedicated `snarg_audit_exporter_fn_owner` NOLOGIN/NOINHERIT role. That role receives SELECT on the outbox and stream-head tables and column-scoped UPDATE only for lease metadata, attempt count, exported timestamp, and the stream checkpoint. It receives no direct access to the source audit table. Schema CREATE is revoked after function creation. The migration issues no PUBLIC or exporter-login EXECUTE grant and creates no exporter login; the disposable acceptance test grants EXECUTE only inside its isolated database.
+
+The deployment bootstrap must provision `snarg_audit_exporter_fn_owner` as NOLOGIN, NOINHERIT, non-superuser, without database/role creation, replication, or BYPASSRLS attributes, and grant the deployment migrator a non-inheriting SET-only membership. Preflight validates this exact role edge. The eventual `snarg_audit_exporter` LOGIN, its mTLS mapping, and EXECUTE grants remain a separate deployment approval step; no production credential or runtime grant is created by this candidate migration.
+
+The PostgreSQL integration test exercises direct-table denial, bounded ordered claims, a competing exporter being unable to leapfrog a live lease, acknowledgement of an exact batch, lease expiry/reclaim, and stale token/generation rejection. This is database protocol acceptance only: it does not configure an immutable archive, prove archive persistence, create signed external checkpoints, or close F-04. The database cursor is not an independent archive checkpoint, and production deployment remains unauthorized.
