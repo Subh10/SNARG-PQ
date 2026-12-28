@@ -124,7 +124,10 @@ impl std::fmt::Display for TenantAssertionApiError {
             Self::ChallengeGeneration(error) => write!(f, "{error}"),
             Self::Database(_) => f.write_str("PostgreSQL challenge issuance failed"),
             Self::InvalidExpectation(field) => {
-                write!(f, "invalid independently established Tenant Assertion field: {field}")
+                write!(
+                    f,
+                    "invalid independently established Tenant Assertion field: {field}"
+                )
             }
         }
     }
