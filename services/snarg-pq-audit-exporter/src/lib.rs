@@ -16,7 +16,10 @@ use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions, PgSslMode},
     types::Json,
 };
-use uuid::Uuid;\n\nmod assurance;\npub use assurance::AssuranceReport;
+use uuid::Uuid;
+
+mod assurance;
+pub use assurance::AssuranceReport;
 
 #[derive(Clone)]
 pub struct Config {
