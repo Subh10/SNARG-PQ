@@ -13,6 +13,7 @@ The extension exposes these SQL functions:
 
 - `snarg_pq_verify_tenant_assertion_v1(payload bytea, public_key bytea, signature bytea) returns boolean` — low-level cryptographic primitive; never grant to application runtime roles.
 - `snarg_pq_tenant_assertion_v1_scope(payload bytea) returns text[]` — strict parser returning `[issuer, key_id, audience]` from the exact signed payload, or NULL for malformed input. These values are untrusted lookup selectors only; this helper does not authenticate them.
+- `snarg_pq_tenant_assertion_v1_claims(payload bytea) returns text[]` — strict shared-core parser exposing all 14 signed fields in fixed order; unsigned integers are decimal strings and byte arrays are lowercase hex. This is still untrusted parse output; a protected verifier must authenticate the exact original bytes before trusting any claim. Never grant this helper to application runtime roles.
 - `snarg_pq_ed25519_provider_version() returns text`
 
 The verifier delegates all envelope parsing and Ed25519 verification to the
