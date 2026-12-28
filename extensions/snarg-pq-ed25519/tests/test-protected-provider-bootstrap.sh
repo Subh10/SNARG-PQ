@@ -203,6 +203,24 @@ END
 $install$;
 SQL
 
+# Apply the production identity API migrations with the native provider installed.
+# This is a disposable PG16/17 acceptance database, not a production deployment.
+for migration in \
+  services/snarg-pq-migrator/migrations/0001_production_identity_trust_anchor_registry.sql \
+  services/snarg-pq-migrator/migrations/0002_production_transaction_scoped_tenant_assertion_challenges.sql \
+  services/snarg-pq-migrator/migrations/0003_production_tenant_assertion_verifier.sql; do
+  "${psql_admin[@]}" -1 -d snarg_identity_bootstrap_gate -f "$migration"
+done
+"${psql_admin[@]}" -d postgres -c \
+  "REVOKE CREATE ON DATABASE snarg_identity_bootstrap_gate FROM snarg_identity_owner"
+
+# Generate a fresh Ed25519 key and assertion for the live database-issued
+# challenge, then exercise the production SECURITY DEFINER wrapper as runtime.
+export SNARG_PQ_PRODUCTION_PROVIDER_TEST_DATABASE_URL="postgresql://${admin_user}@127.0.0.1:${port}/snarg_identity_bootstrap_gate?sslmode=disable"
+cargo test --manifest-path extensions/snarg-pq-ed25519/Cargo.toml \
+  --no-default-features --features "$feature" \
+  --test production_identity_acceptance -- --nocapture
+
 # Build the registry and prove the trusted verifier before adding challenge state.
 "${psql_admin[@]}" -d snarg_identity_bootstrap_gate -f extensions/snarg-pq-ed25519/tests/trusted-verifier-fixture.sql
 
