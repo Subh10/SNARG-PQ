@@ -233,7 +233,7 @@ impl Exporter {
                 stream_id: &event.stream_id,
                 stream_sequence: event.stream_sequence,
                 tenant_id: event.tenant_id.as_deref(),
-                occurred_at: event.occurred_at.clone(),
+                occurred_at: event.occurred_at,
                 event_type: &event.event_type,
                 event_payload: &event.event_payload.0,
                 encoding_version: event.encoding_version,
@@ -251,8 +251,8 @@ impl Exporter {
             batch_sha256: batch_digest,
             event_count: events.len(),
             last_event_uuid: last.event_uuid,
-            occurred_at: last.occurred_at.clone(),
-            retention_until: retention_until.clone(),
+            occurred_at: last.occurred_at,
+            retention_until: retention_until,
             signing_key_id: self.config.openbao_transit_key.clone(),
         };
         let checkpoint_bytes = serde_json::to_vec(&checkpoint)?;
@@ -279,7 +279,7 @@ impl Exporter {
                 first.stream_id, first.stream_sequence, last.stream_sequence
             ),
             batch_bytes,
-            retention_date.clone(),
+            retention_date,
         )
         .await?;
         self.put_locked(
@@ -320,7 +320,7 @@ impl Exporter {
             .body(ByteStream::from(bytes))
             .content_type("application/json")
             .object_lock_mode(ObjectLockMode::Compliance)
-            .object_lock_retain_until_date(retain_until.clone())
+            .object_lock_retain_until_date(retain_until)
             .send()
             .await?;
 
