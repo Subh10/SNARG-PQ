@@ -12,7 +12,7 @@ use aws_lc_rs::{
 };
 use sha2::{Digest, Sha256};
 use snarg_pq_core::tenant_assertion_v1::{DOMAIN, TenantAssertionV1};
-use sqlx::{Connection, PgConnection, Row};
+use sqlx::{Column, Connection, PgConnection, Row};
 
 const ISSUER: &str = "https://production-test-issuer.example";
 const AUDIENCE: &str = "snarg-pq-postgresql";
@@ -63,7 +63,7 @@ async fn rejected_call(
         .await
         .expect("create verification savepoint");
     let result = sqlx::query(
-        "SELECT * FROM snarg_identity.verify_and_consume_tenant_assertion_v1(             $1, $2, $3, $4, 1, $5, $6, $7)",
+        "SELECT * FROM snarg_identity.verify_and_consume_tenant_assertion_v1(             $1, $2, $3, $4, 1::smallint, $5, $6, $7)",
     )
     .bind(payload)
     .bind(signature)
