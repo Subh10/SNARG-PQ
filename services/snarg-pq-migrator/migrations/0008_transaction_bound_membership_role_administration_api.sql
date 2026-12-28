@@ -261,10 +261,10 @@ BEGIN
             v_decision_id, p_correlation_id
         ) RETURNING membership_roles.assignment_id INTO v_result_assignment_id;
     ELSIF v_allowed AND p_operation = 'revoke' THEN
-        UPDATE snarg_control.membership_roles
+        UPDATE snarg_control.membership_roles AS target_assignment
            SET revoked_at = v_now
-         WHERE assignment_id = v_target_assignment_id
-         RETURNING membership_roles.assignment_id INTO v_result_assignment_id;
+         WHERE target_assignment.assignment_id = v_target_assignment_id
+         RETURNING target_assignment.assignment_id INTO v_result_assignment_id;
     END IF;
 
     IF v_allowed THEN
