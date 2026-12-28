@@ -137,7 +137,7 @@ psql --no-psqlrc --set ON_ERROR_STOP=1 -Atqc \
 acl_result="$(psql --no-psqlrc --set ON_ERROR_STOP=1 -Atqc "
   SELECT r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication,
          r.rolbypassrls,
-         has_schema_privilege(current_user, 'audit_exporter_acl_fixture', 'USAGE'),
+         has_schema_privilege(current_user, (SELECT oid FROM pg_namespace WHERE nspname = 'audit_exporter_acl_fixture'), 'USAGE'),
          has_table_privilege(current_user, (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'audit_exporter_acl_fixture' AND c.relname = 'source_audit'), 'SELECT'),
          has_table_privilege(current_user, (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'audit_exporter_acl_fixture' AND c.relname = 'source_audit'), 'INSERT'),
          has_table_privilege(current_user, (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'audit_exporter_acl_fixture' AND c.relname = 'source_audit'), 'UPDATE'),
