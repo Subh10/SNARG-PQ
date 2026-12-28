@@ -161,6 +161,44 @@ async fn sqlx_ledger_and_schema_owners_are_separated() {
         ledger_owner, LEDGER_OWNER,
         "ledger ownership must remain separate"
     );
+
+    let migrator_is_ledger_member: bool =
+        sqlx::query_scalar("SELECT pg_has_role($1, $2, 'MEMBER')")
+            .bind(MIGRATOR_ROLE)
+            .bind(LEDGER_OWNER)
+            .fetch_one(&mut admin)
+            .await
+            .expect("inspect ledger-owner role membership");
+    assert!(
+        !migrator_is_ledger_member,
+        "migrator must not receive ledger-owner membership"
+    );
+
+    let has_required_ledger_dml: bool =
+        sqlx::query_scalar("SELECT has_table_privilege($1, $2, 'SELECT,INSERT,UPDATE,DELETE')")
+            .bind(MIGRATOR_ROLE)
+            .bind(format!("{LEDGER_SCHEMA}._sqlx_migrations"))
+            .fetch_one(&mut admin)
+            .await
+            .expect("inspect exact SQLx ledger DML privileges");
+    assert!(
+        has_required_ledger_dml,
+        "migrator must have only the ledger DML path required by SQLx"
+    );
+
+    let cannot_alter_ledger = sqlx::query(&format!(
+        "ALTER TABLE {LEDGER_SCHEMA}._sqlx_migrations ADD COLUMN forbidden_probe integer"
+    ))
+    .execute(&mut migrator)
+    .await;
+    assert!(
+        cannot_alter_ledger.is_err(),
+        "migrator must not own or alter the separately owned ledger"
+    );
+    sqlx::query("ROLLBACK")
+        .execute(&mut migrator)
+        .await
+        .expect("clear expected permission-error transaction");
     let can_create_in_ledger: bool =
         sqlx::query_scalar("SELECT has_schema_privilege($1, $2, 'CREATE')")
             .bind(MIGRATOR_ROLE)
