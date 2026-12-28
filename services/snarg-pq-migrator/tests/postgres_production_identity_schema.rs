@@ -179,7 +179,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .fetch_one(&mut connection)
     .await
     .expect("inspect challenge storage columns");
-    assert_eq!(raw_nonce_columns, 0, "raw nonce bytes must never be persisted");
+    assert_eq!(
+        raw_nonce_columns, 0,
+        "raw nonce bytes must never be persisted"
+    );
 
     let public_schema_access: bool = sqlx::query_scalar(
         "SELECT EXISTS (
@@ -223,13 +226,12 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         "snarg_identity.issue_tenant_assertion_challenge(bytea,text,text,text)",
         "snarg_identity.consume_tenant_assertion_challenge(bytea,text,text,text)",
     ] {
-        let public_can_execute: bool = sqlx::query_scalar(
-            "SELECT has_function_privilege('public', $1, 'EXECUTE')",
-        )
-        .bind(signature)
-        .fetch_one(&mut connection)
-        .await
-        .expect("inspect challenge function PUBLIC execute privilege");
+        let public_can_execute: bool =
+            sqlx::query_scalar("SELECT has_function_privilege('public', $1, 'EXECUTE')")
+                .bind(signature)
+                .fetch_one(&mut connection)
+                .await
+                .expect("inspect challenge function PUBLIC execute privilege");
         assert!(
             !public_can_execute,
             "PUBLIC must not execute protected challenge functions"
@@ -293,7 +295,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .fetch_one(&mut connection)
         .await
         .expect("inspect runtime challenge API execution");
-        assert!(!can_execute, "runtime must not call unapproved challenge API");
+        assert!(
+            !can_execute,
+            "runtime must not call unapproved challenge API"
+        );
     }
 
     sqlx::query("SET ROLE snarg_identity_owner")
@@ -343,10 +348,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
 
     // Resolve and lock the trust anchor before touching the challenge row,
     // preserving the approved trust-anchor -> challenge -> authority lock order.
-    let mut wrong_scope_tx = connection
-        .begin()
-        .await
-        .expect("begin scope-binding test");
+    let mut wrong_scope_tx = connection.begin().await.expect("begin scope-binding test");
     let _: Vec<u8> = sqlx::query_scalar(
         "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
              'https://issuer.example', 'key-v1', 'snarg-api'
@@ -404,7 +406,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .fetch_one(&mut *rolled_back_tx)
     .await
     .expect("issue challenge that will be rolled back");
-    rolled_back_tx.rollback().await.expect("discard issued challenge");
+    rolled_back_tx
+        .rollback()
+        .await
+        .expect("discard issued challenge");
 
     let mut retry_tx = connection
         .begin()
