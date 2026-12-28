@@ -1926,7 +1926,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .await
         .expect("assume function owner for wrong-session-identity test");
     let wrong_identity_claim = sqlx::query(
-        "SELECT * FROM snarg_control.claim_authority_audit_outbox_v1('authority-test', 1, 30)"
+        "SELECT * FROM snarg_control.claim_authority_audit_outbox_v1('authority-test', 1, 30)",
     )
     .fetch_all(&mut connection)
     .await;
