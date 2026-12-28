@@ -246,6 +246,29 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         !runtime_can_resolve,
         "runtime must not execute raw key resolver"
     );
+    let runtime_can_read_challenges: bool = sqlx::query_scalar(
+        "SELECT has_table_privilege('snarg_identity_runtime', 'snarg_identity.tenant_assertion_challenges', 'SELECT')",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect runtime challenge table access");
+    assert!(
+        !runtime_can_read_challenges,
+        "runtime must not read challenge digests or state"
+    );
+    for signature in [
+        "snarg_identity.issue_tenant_assertion_challenge(bytea,text,text,text)",
+        "snarg_identity.consume_tenant_assertion_challenge(bytea,text,text,text)",
+    ] {
+        let can_execute: bool = sqlx::query_scalar(
+            "SELECT has_function_privilege('snarg_identity_runtime', $1, 'EXECUTE')",
+        )
+        .bind(signature)
+        .fetch_one(&mut connection)
+        .await
+        .expect("inspect runtime challenge API execution");
+        assert!(!can_execute, "runtime must not call unapproved challenge API");
+    }
 
     sqlx::query("SET ROLE snarg_identity_owner")
         .execute(&mut connection)
@@ -290,6 +313,128 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     assert!(
         wrong_audience.is_err(),
         "an unregistered audience must fail closed"
+    );
+
+    // Resolve and lock the trust anchor before touching the challenge row,
+    // preserving the approved trust-anchor -> challenge -> authority lock order.
+    let mut wrong_scope_tx = connection.begin().await.expect("begin scope-binding test");
+    let _: Vec<u8> = sqlx::query_scalar(
+        "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+             'https://issuer.example', 'key-v1', 'snarg-api'
+         )",
+    )
+    .fetch_one(&mut *wrong_scope_tx)
+    .await
+    .expect("lock trusted anchor before challenge");
+    let _: i64 = sqlx::query_scalar(
+        "SELECT issued_challenge_id FROM snarg_identity.issue_tenant_assertion_challenge(
+             decode(repeat('aa', 32), 'hex'),
+             'https://issuer.example', 'snarg-api', 'telemetry.events.read'
+         )",
+    )
+    .fetch_one(&mut *wrong_scope_tx)
+    .await
+    .expect("issue digest-only challenge");
+    let wrong_operation = sqlx::query_scalar::<_, i64>(
+        "SELECT consumed_challenge_id FROM snarg_identity.consume_tenant_assertion_challenge(
+             decode(repeat('aa', 32), 'hex'),
+             'https://issuer.example', 'snarg-api', 'telemetry.events.write'
+         )",
+    )
+    .fetch_optional(&mut *wrong_scope_tx)
+    .await;
+    assert!(
+        wrong_operation.is_err(),
+        "challenge must be bound to its exact operation scope"
+    );
+    wrong_scope_tx.rollback().await.expect("rollback wrong-scope attempt");
+
+    // A rollback discards issuance. A fresh transaction gets a new challenge
+    // and can consume it exactly once before commit.
+    let mut rolled_back_tx = connection.begin().await.expect("begin rollback challenge test");
+    let _: Vec<u8> = sqlx::query_scalar(
+        "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+             'https://issuer.example', 'key-v1', 'snarg-api'
+         )",
+    )
+    .fetch_one(&mut *rolled_back_tx)
+    .await
+    .expect("lock trust anchor before rolled-back challenge");
+    let rolled_back_id: i64 = sqlx::query_scalar(
+        "SELECT issued_challenge_id FROM snarg_identity.issue_tenant_assertion_challenge(
+             decode(repeat('bb', 32), 'hex'),
+             'https://issuer.example', 'snarg-api', 'telemetry.events.read'
+         )",
+    )
+    .fetch_one(&mut *rolled_back_tx)
+    .await
+    .expect("issue challenge that will be rolled back");
+    rolled_back_tx.rollback().await.expect("discard issued challenge");
+
+    let mut retry_tx = connection.begin().await.expect("begin fresh challenge retry");
+    let _: Vec<u8> = sqlx::query_scalar(
+        "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+             'https://issuer.example', 'key-v1', 'snarg-api'
+         )",
+    )
+    .fetch_one(&mut *retry_tx)
+    .await
+    .expect("lock trust anchor before retry challenge");
+    let retry_id: i64 = sqlx::query_scalar(
+        "SELECT issued_challenge_id FROM snarg_identity.issue_tenant_assertion_challenge(
+             decode(repeat('bb', 32), 'hex'),
+             'https://issuer.example', 'snarg-api', 'telemetry.events.read'
+         )",
+    )
+    .fetch_one(&mut *retry_tx)
+    .await
+    .expect("issue fresh retry challenge");
+    assert_ne!(rolled_back_id, retry_id, "retry must allocate a fresh challenge");
+    let consumed_id: i64 = sqlx::query_scalar(
+        "SELECT consumed_challenge_id FROM snarg_identity.consume_tenant_assertion_challenge(
+             decode(repeat('bb', 32), 'hex'),
+             'https://issuer.example', 'snarg-api', 'telemetry.events.read'
+         )",
+    )
+    .fetch_one(&mut *retry_tx)
+    .await
+    .expect("consume challenge in issuing transaction");
+    assert_eq!(retry_id, consumed_id);
+    retry_tx.commit().await.expect("commit consumed challenge");
+
+    let mut replay_tx = connection.begin().await.expect("begin committed replay test");
+    let replay = sqlx::query_scalar::<_, i64>(
+        "SELECT consumed_challenge_id FROM snarg_identity.consume_tenant_assertion_challenge(
+             decode(repeat('bb', 32), 'hex'),
+             'https://issuer.example', 'snarg-api', 'telemetry.events.read'
+         )",
+    )
+    .fetch_optional(&mut *replay_tx)
+    .await;
+    assert!(replay.is_err(), "committed challenge replay must fail");
+    replay_tx.rollback().await.expect("rollback replay attempt");
+
+    let mut pending_tx = connection.begin().await.expect("begin pending-commit rejection test");
+    let _: Vec<u8> = sqlx::query_scalar(
+        "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+             'https://issuer.example', 'key-v1', 'snarg-api'
+         )",
+    )
+    .fetch_one(&mut *pending_tx)
+    .await
+    .expect("lock trust anchor before pending challenge");
+    let _: i64 = sqlx::query_scalar(
+        "SELECT issued_challenge_id FROM snarg_identity.issue_tenant_assertion_challenge(
+             decode(repeat('cc', 32), 'hex'),
+             'https://issuer.example', 'snarg-api', 'telemetry.events.read'
+         )",
+    )
+    .fetch_one(&mut *pending_tx)
+    .await
+    .expect("issue challenge that must not commit pending");
+    assert!(
+        pending_tx.commit().await.is_err(),
+        "a transaction must not commit an unconsumed challenge"
     );
 
     let mut overlap_tx = connection
