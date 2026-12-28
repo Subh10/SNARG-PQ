@@ -333,13 +333,13 @@ pub async fn authorize_current_operation(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     resource_key: &str,
     action_key: &str,
-    correlation_id: uuid::Uuid,
+    correlation_id: &str,
     request_id: Option<&str>,
 ) -> Result<TenantAuthorizationDecision, sqlx::Error> {
     let row = sqlx::query(
         "SELECT allowed, reason_code, decision_uuid::text AS decision_uuid, \
                 authorization_epoch, catalogue_version \
-           FROM snarg_control.authorize_current_operation_v1($1, $2, $3, $4)",
+           FROM snarg_control.authorize_current_operation_v1($1, $2, $3::uuid, $4)",
     )
     .bind(resource_key)
     .bind(action_key)
