@@ -30,7 +30,12 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut connection)
         .await
         .expect("remove prior isolated ledger schema");
-    for role in [MIGRATOR_ROLE, "snarg_identity_owner", "snarg_control_owner", LEDGER_OWNER] {
+    for role in [
+        MIGRATOR_ROLE,
+        "snarg_identity_owner",
+        "snarg_control_owner",
+        LEDGER_OWNER,
+    ] {
         sqlx::query(&format!("DROP ROLE IF EXISTS {role}"))
             .execute(&mut connection)
             .await
@@ -372,7 +377,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .fetch_one(&mut connection)
         .await
         .expect("inspect authority-owner binding write privileges");
-        assert!(!can_write, "control owner must not {privilege} identity bindings");
+        assert!(
+            !can_write,
+            "control owner must not {privilege} identity bindings"
+        );
     }
     let runtime_can_read_binding: bool = sqlx::query_scalar(
         "SELECT has_table_privilege(
