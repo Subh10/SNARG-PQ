@@ -121,9 +121,9 @@ The first self-hosted reference profile to validate is:
 - Private keys are generated and held by the workload's protected key store where supported; they are not placed in the database, source repository, container image, or outbox.
 - Certificate issuance, renewal, expiry, revocation distribution, trust-bundle rotation, and emergency disablement are owned by the deployment identity operator, separately from database and archive operators.
 
-This candidate profile has passed the disposable PostgreSQL 16 CI compatibility spike on commit `472b323012d04d9120db8834e5ff786b1c3f9fb5` (workflow run `52358176821`), including certificate mapping, negative identity/CA cases, expiry, CRL revocation after PostgreSQL reload, renewal, and CA overlap/cutover. The test used PostgreSQL 16.16 and OpenBao 2.7.4; the observed OpenBao image digest was `sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908`.
+This candidate profile passed the disposable PostgreSQL 16 CI compatibility spike on digest-pinned commit `c33ad2ab3b2e5e624619e1dfe8b6b4cbac2cfba2` (workflow run `52359981575`), including certificate mapping, negative identity/CA cases, expiry, CRL revocation after PostgreSQL reload, renewal, and CA overlap/cutover. All 9 workflows associated with that pull-request commit passed. The test used PostgreSQL 16.16 and OpenBao 2.7.4; the OpenBao image is pinned to digest `sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908`.
 
-This is compatibility evidence for a disposable CI profile, not production approval. It does not establish a production revocation-propagation SLO, production key custody, deployment-region trust configuration, immutable image pinning in the workflow, or an operational runbook. Do not deploy it or issue production credentials based solely on this document.
+This is compatibility evidence for a disposable CI profile, not production approval. It does not establish a production revocation-propagation SLO, production key custody, deployment-region trust configuration, or an operational runbook. Do not deploy it or issue production credentials based solely on this document.
 
 ### Compatibility spike evidence (passed; production approval remains separate)
 
@@ -134,4 +134,4 @@ This is compatibility evidence for a disposable CI profile, not production appro
 5. Inspect the effective role graph and privileges from the authenticated exporter session; prove no role escalation, table access, or access to other tenant/security data.
 6. Capture reproducible CI logs and a deployment runbook. If the revocation or identity-mapping requirements cannot be met, reject this profile and evaluate another workload-identity adapter before writing exporter SQL.
 
-Only after this spike passes may the candidate become the supported reference profile and the exporter login/function implementation proceed.
+The disposable compatibility spike has passed, so a separately reviewed exporter protocol implementation may proceed. Production login/function grants and deployment still require complete restricted-role adversarial acceptance, a measured revocation-propagation objective, deployment-specific key custody and trust configuration, and explicit deployment approval.
