@@ -46,10 +46,10 @@ ownership and privilege boundaries; the separate PG16/17 provider bootstrap
 gate must validate the real native extension and operator installation path. The existing fixture migrations remain test-only
 and are not embedded in this production migrator.
 
-The executable embeds six candidate migrations (0001–0006): four identity
-migrations followed by the production tenant-authority schema (0005) and
-transaction-bound authorization API (0006). All six remain candidate
-migrations. Do not run them against a production database until the complete
+The executable embeds seven candidate migrations (0001–0007): four identity
+migrations followed by the production tenant-authority schema (0005),
+transaction-bound authorization API (0006), and membership provisioning API
+(0007). All seven remain candidate migrations. Do not run them against a production database until the complete
 set and its PG16/17 restricted-role acceptance tests have been reviewed and
 explicitly approved.
 
