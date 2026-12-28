@@ -147,13 +147,13 @@ BEGIN
       FROM snarg_control.catalogue_state c WHERE c.singleton FOR SHARE;
 
     -- Assignment locks follow the catalogue singleton; source rows follow assignments.
-    IF v_actor_membership_id IS NOT NULL THEN
-        PERFORM mr.assignment_id
-          FROM snarg_control.membership_roles mr
-         WHERE mr.tenant_id = v_binding.tenant_id
-           AND mr.membership_id = v_actor_membership_id
-         ORDER BY mr.assignment_id FOR SHARE;
-    END IF;
+    PERFORM mr.assignment_id
+      FROM snarg_control.membership_roles mr
+     WHERE mr.tenant_id = v_binding.tenant_id
+       AND mr.membership_id IN (v_actor_membership_id, v_target_membership_id)
+     ORDER BY mr.membership_id, mr.role_id, mr.assignment_id
+     FOR UPDATE;
+
     IF v_target_membership_id IS NOT NULL THEN
         SELECT mr.assignment_id, mr.revoked_at, mr.role_id
           INTO v_target_assignment_id, v_target_assignment_revoked_at, v_target_role_id
@@ -164,7 +164,7 @@ BEGIN
            AND r.role_key = p_role_key
            AND (p_operation = 'grant' OR mr.revoked_at IS NULL)
          ORDER BY mr.assignment_id DESC
-         LIMIT 1 FOR UPDATE OF mr;
+         LIMIT 1;
     END IF;
 
     PERFORM 1
