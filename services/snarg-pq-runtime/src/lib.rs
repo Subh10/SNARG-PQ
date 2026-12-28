@@ -102,6 +102,7 @@ async fn readiness(State(state): State<AppState>) -> (StatusCode, Json<serde_jso
 
 pub mod postgres;
 pub mod security_assets;
+pub mod assertion_broker;
 
 /// Exact SQLx decoding for DB-issued Tenant Assertion v1 challenge context.
 pub mod tenant_assertion;
@@ -171,10 +172,8 @@ mod tests {
             oidc_jwks_url: "https://issuer.example/.well-known/jwks.json".into(),
             assertion_audience: "snarg-pq-postgresql".into(),
             assertion_key_id: "snarg-assertion-v1".into(),
-            assertion_key_version: 1,
-            openbao_addr: "https://openbao.example".into(),
-            openbao_token: "test-only-token".into(),
-            openbao_transit_key: "snarg-tenant-assertion".into(),
+            assertion_broker_url: "https://assertion-broker.example".into(),
+            assertion_broker_token: "test-only-broker-token".into(),
         };
         let app = app_with_security(pool, config).unwrap();
         let response = app
