@@ -222,7 +222,9 @@ BEGIN
         WHEN v_target_membership_id IS NULL OR v_target_membership_status <> 'active' THEN 'inactive_target_membership'
         WHEN v_target_membership_version = 9223372036854775807 THEN 'membership_version_exhausted'
         WHEN v_target_role_id IS NULL AND p_operation = 'revoke' THEN 'active_assignment_not_found'
-        WHEN v_target_role_id IS NOT NULL AND p_operation = 'grant' AND v_target_assignment_revoked_at IS NULL THEN 'assignment_already_active'
+        WHEN v_target_assignment_id IS NOT NULL AND v_target_role_id IS NOT NULL
+             AND p_operation = 'grant' AND v_target_assignment_revoked_at IS NULL
+            THEN 'assignment_already_active'
         WHEN NOT EXISTS (SELECT 1 FROM snarg_control.roles r WHERE r.role_key=p_role_key AND r.status='active') THEN 'inactive_or_unknown_role'
         WHEN v_epoch = 9223372036854775807 THEN 'authorization_epoch_exhausted'
         ELSE NULL
