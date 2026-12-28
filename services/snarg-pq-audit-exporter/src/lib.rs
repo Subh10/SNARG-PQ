@@ -63,13 +63,10 @@ impl Config {
             openbao_addr: required("SNARG_AUDIT_OPENBAO_ADDR")?,
             openbao_token: required("SNARG_AUDIT_OPENBAO_TOKEN")?,
             openbao_transit_key: required("SNARG_AUDIT_OPENBAO_TRANSIT_KEY")?,
-            tenant_stream: {
-                let value = required("SNARG_AUDIT_STREAM_TENANT")?;
-                if value == "system" {
-                    None
-                } else {
-                    Some(value)
-                }
+            tenant_stream: match required("SNARG_AUDIT_STREAM_KIND")?.as_str() {
+                "system" => None,
+                "tenant" => Some(required("SNARG_AUDIT_STREAM_TENANT")?),
+                _ => return Err("SNARG_AUDIT_STREAM_KIND must be either tenant or system".into()),
             },
         };
         if !config.archive_endpoint.starts_with("https://")
