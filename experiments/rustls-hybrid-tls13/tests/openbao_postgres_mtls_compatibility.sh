@@ -7,7 +7,7 @@ set -euo pipefail
 
 BAO_ADDR="http://127.0.0.1:8200"
 BAO_TOKEN="snarg-ci-dev-root-token"
-BAO_IMAGE="ghcr.io/openbao/openbao:2.7.4"
+BAO_IMAGE="ghcr.io/openbao/openbao@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908"
 WORK="/tmp/snarg-openbao-mtls"
 mkdir -p "$WORK"
 chmod 0700 "$WORK"
@@ -96,7 +96,7 @@ sudo install -o postgres -g postgres -m 0644 "$WORK/server.crt" "$PGDATA/snarg-s
 sudo install -o postgres -g postgres -m 0600 "$WORK/server.key" "$PGDATA/snarg-server.key"
 sudo install -o postgres -g postgres -m 0644 "$WORK/root-ca.pem" "$PGDATA/snarg-client-ca.pem"
 
-sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 <<'SQL'
+sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 --dbname=snarg_pgsodium_smoke <<'SQL'
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='snarg_audit_exporter') THEN
@@ -105,6 +105,10 @@ BEGIN
 END
 $$;
 GRANT CONNECT ON DATABASE snarg_pgsodium_smoke TO snarg_audit_exporter;
+CREATE SCHEMA IF NOT EXISTS audit_exporter_acl_fixture AUTHORIZATION postgres;
+CREATE TABLE IF NOT EXISTS audit_exporter_acl_fixture.source_audit (event_id bigint PRIMARY KEY, payload text NOT NULL);
+REVOKE ALL ON SCHEMA audit_exporter_acl_fixture FROM PUBLIC, snarg_audit_exporter;
+REVOKE ALL ON TABLE audit_exporter_acl_fixture.source_audit FROM PUBLIC, snarg_audit_exporter;
 SQL
 
 sudo -u postgres psql --no-psqlrc --set ON_ERROR_STOP=1 \
@@ -120,6 +124,12 @@ printf '%s\n' 'snarg_exporter_map snarg-audit-exporter snarg_audit_exporter' | s
 sudo sed -i '1ihostssl snarg_pgsodium_smoke snarg_audit_exporter 127.0.0.1/32 cert map=snarg_exporter_map' "$PG_HBA"
 sudo pg_ctlcluster 16 main restart
 
+# Resolve fixture OIDs as the database owner: the exporter intentionally lacks
+# schema USAGE, so PostgreSQL hides the fixture relation from its catalogs.
+FIXTURE_SCHEMA_OID="$(sudo -u postgres psql -d snarg_pgsodium_smoke -Atqc "SELECT oid FROM pg_namespace WHERE nspname = 'audit_exporter_acl_fixture'")"
+SOURCE_AUDIT_OID="$(sudo -u postgres psql -d snarg_pgsodium_smoke -Atqc "SELECT 'audit_exporter_acl_fixture.source_audit'::regclass::oid")"
+[[ -n "$FIXTURE_SCHEMA_OID" && -n "$SOURCE_AUDIT_OID" ]] || { echo "FAIL: could not resolve exporter ACL fixture OIDs"; exit 1; }
+
 export PGHOST=127.0.0.1 PGPORT=5432 PGDATABASE=snarg_pgsodium_smoke PGUSER=snarg_audit_exporter
 export PGSSLMODE=verify-ca PGSSLROOTCERT="$WORK/root-ca.pem"
 export PGSSLCERT="$WORK/exporter.crt" PGSSLKEY="$WORK/exporter.key"
@@ -128,6 +138,36 @@ chmod 0600 "$WORK"/*.key
 # Valid OpenBao-issued certificate maps CN exactly to the dedicated PostgreSQL login.
 psql --no-psqlrc --set ON_ERROR_STOP=1 -Atqc \
   "SELECT current_user" | grep -Fx "snarg_audit_exporter"
+
+# Assert the authenticated login is constrained and has no source-table access.
+acl_result="$(psql --no-psqlrc --set ON_ERROR_STOP=1 -Atqc "
+  SELECT r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication,
+         r.rolbypassrls,
+         has_schema_privilege(current_user, ${FIXTURE_SCHEMA_OID}::oid, 'USAGE'),
+         has_table_privilege(current_user, ${SOURCE_AUDIT_OID}::oid, 'SELECT'),
+         has_table_privilege(current_user, ${SOURCE_AUDIT_OID}::oid, 'INSERT'),
+         has_table_privilege(current_user, ${SOURCE_AUDIT_OID}::oid, 'UPDATE'),
+         has_table_privilege(current_user, ${SOURCE_AUDIT_OID}::oid, 'DELETE'),
+         has_table_privilege(current_user, ${SOURCE_AUDIT_OID}::oid, 'TRUNCATE')
+  FROM pg_roles r WHERE r.rolname = current_user
+")"
+if [[ "$acl_result" != "f|f|f|f|f|f|f|f|f|f|f" ]]; then
+  echo "FAIL: exporter effective role/table privileges are broader than intended: $acl_result"
+  exit 1
+fi
+
+# An expired certificate must fail even when it chains to the trusted OpenBao CA.
+bao_write "pki/issue/snarg-ci" \
+  '{"common_name":"snarg-audit-exporter","ttl":"1s"}' > "$WORK/expired.json"
+jq -er '.data.certificate' "$WORK/expired.json" > "$WORK/expired.crt"
+jq -er '.data.private_key' "$WORK/expired.json" > "$WORK/expired.key"
+chmod 0600 "$WORK/expired.key"
+sleep 2
+if PGSSLCERT="$WORK/expired.crt" PGSSLKEY="$WORK/expired.key" \
+   psql --no-psqlrc -Atqc "SELECT 1" >/dev/null 2>&1; then
+  echo "FAIL: PostgreSQL accepted an expired client certificate"
+  exit 1
+fi
 
 # Missing certificate must fail.
 if env -u PGSSLCERT -u PGSSLKEY psql --no-psqlrc -Atqc "SELECT 1" >/dev/null 2>&1; then

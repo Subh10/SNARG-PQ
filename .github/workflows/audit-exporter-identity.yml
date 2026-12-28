@@ -1,0 +1,37 @@
+name: Audit exporter workload identity compatibility
+
+on:
+  pull_request:
+    paths:
+      - "experiments/rustls-hybrid-tls13/tests/openbao_postgres_mtls_compatibility.sh"
+      - ".github/workflows/audit-exporter-identity.yml"
+      - "docs/security/AUDIT_EXPORTER_WORKLOAD_IDENTITY_COMPATIBILITY_SPIKE.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-exporter-identity-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  openbao-postgres-mtls:
+    name: OpenBao PKI to PostgreSQL 16 mTLS
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-16 postgresql-client-16 jq openssl curl
+          docker --version
+          sudo systemctl start docker
+          sudo pg_ctlcluster 16 main start
+          sudo -u postgres createdb snarg_pgsodium_smoke
+
+      - name: Run disposable OpenBao PKI and PostgreSQL mTLS acceptance
+        run: bash experiments/rustls-hybrid-tls13/tests/openbao_postgres_mtls_compatibility.sh
