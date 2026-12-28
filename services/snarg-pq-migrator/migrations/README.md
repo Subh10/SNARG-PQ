@@ -46,12 +46,13 @@ ownership and privilege boundaries; the separate PG16/17 provider bootstrap
 gate must validate the real native extension and operator installation path. The existing fixture migrations remain test-only
 and are not embedded in this production migrator.
 
-The executable embeds seven candidate migrations (0001–0007): four identity
+The executable embeds nine candidate migrations (0001–0009): four identity
 migrations followed by the production tenant-authority schema (0005),
-transaction-bound authorization API (0006), and membership provisioning API
-(0007). All seven remain candidate migrations. Do not run them against a production database until the complete
-set and its PG16/17 restricted-role acceptance tests have been reviewed and
-explicitly approved.
+transaction-bound authorization API (0006), membership provisioning API
+(0007), membership-role administration API (0008), and audit outbox exporter
+claim/acknowledgement API (0009). All nine remain candidate migrations. Do not
+run them against a production database until the complete set and its PG16/17
+restricted-role acceptance tests have been reviewed and explicitly approved.
 
 ## Configuration
 
@@ -77,15 +78,15 @@ version belong in a separate deployment attestation—not custom ledger columns.
 
 ## Protected identity-owner prerequisite
 
-The deployment bootstrap contract includes a dedicated
-`snarg_identity_owner` role in addition to `snarg_control_owner` and
-`snarg_migration_ledger_owner`.
+The deployment bootstrap contract includes dedicated `snarg_identity_owner`
+and `snarg_audit_exporter_fn_owner` roles in addition to
+`snarg_control_owner` and `snarg_migration_ledger_owner`.
 
 - `snarg_identity_owner` must be NOLOGIN, NOINHERIT, non-superuser, and have
   no database/role creation, replication, or BYPASSRLS attributes.
 - The deployment migrator `snarg_control_migrator` must receive an explicit
-  SET-only membership in both `snarg_control_owner` and
-  `snarg_identity_owner` (`INHERIT FALSE, SET TRUE, ADMIN FALSE`).
+  SET-only membership in `snarg_control_owner`, `snarg_identity_owner`, and
+  `snarg_audit_exporter_fn_owner` (`INHERIT FALSE, SET TRUE, ADMIN FALSE`).
 - Runtime roles must not be members of either owner role, the migrator, or
   the ledger owner.
 - The migrator preflight validates these memberships and fails closed; it
