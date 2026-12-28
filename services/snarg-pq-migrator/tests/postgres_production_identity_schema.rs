@@ -18,6 +18,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .await
         .expect("PostgreSQL test service must be available");
 
+    sqlx::query("DROP SCHEMA IF EXISTS snarg_provider CASCADE")
+        .execute(&mut connection)
+        .await
+        .expect("remove prior provider test schema");
     sqlx::query("DROP SCHEMA IF EXISTS snarg_identity CASCADE")
         .execute(&mut connection)
         .await
