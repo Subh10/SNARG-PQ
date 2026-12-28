@@ -160,6 +160,14 @@ BEGIN
          FOR SHARE;
     END IF;
 
+    SELECT c.catalogue_version
+      INTO STRICT v_catalogue_version
+      FROM snarg_control.catalogue_state AS c
+     WHERE c.singleton
+     FOR SHARE;
+
+    -- Membership-role assignments are locked only after the catalogue
+    -- singleton, matching the shared catalogue/assignment mutation order.
     IF v_membership_id IS NOT NULL THEN
         PERFORM 1
           FROM snarg_control.membership_roles AS mr
@@ -168,12 +176,6 @@ BEGIN
          ORDER BY mr.role_id
          FOR SHARE;
     END IF;
-
-    SELECT c.catalogue_version
-      INTO STRICT v_catalogue_version
-      FROM snarg_control.catalogue_state AS c
-     WHERE c.singleton
-     FOR SHARE;
 
     -- Lock exact catalogue source rows after the singleton. The final
     -- EXISTS below is evaluated only after these locks are held.
