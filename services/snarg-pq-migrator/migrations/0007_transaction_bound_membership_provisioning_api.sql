@@ -243,10 +243,10 @@ BEGIN
         )
         RETURNING snarg_control.memberships.membership_id INTO v_new_membership_id;
 
-        UPDATE snarg_control.tenant_authority_state
-           SET authorization_epoch = authorization_epoch + 1,
+        UPDATE snarg_control.tenant_authority_state AS state
+           SET authorization_epoch = state.authorization_epoch + 1,
                updated_at = clock_timestamp()
-         WHERE tenant_id = v_binding.tenant_id;
+         WHERE state.tenant_id = v_binding.tenant_id;
 
         INSERT INTO snarg_control.authority_audit (
             tenant_id, backend_pid, transaction_id, consumed_challenge_id,
