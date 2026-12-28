@@ -256,7 +256,7 @@ impl Exporter {
         self.put_locked(
             &format!("batches/{}/{}-{}.json", first.stream_id, first.stream_sequence, last.stream_sequence),
             batch_bytes,
-            retention_date,
+            retention_date.clone(),
         ).await?;
         self.put_locked(
             &format!("checkpoints/{}/{}.json", first.stream_id, last.stream_sequence),
