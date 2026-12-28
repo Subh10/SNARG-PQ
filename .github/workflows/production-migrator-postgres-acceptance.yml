@@ -52,4 +52,4 @@ jobs:
       - name: Run complete production migration and exporter protocol acceptance
         run: cargo test -p snarg-pq-migrator --test postgres_production_identity_schema -- --nocapture
       - name: Verify migrator embeds the complete candidate migration set
-        run: cargo test -p snarg-pq-migrator --lib
+        run: cargo test -p snarg-pq-migrator --bin snarg-pq-migrator
