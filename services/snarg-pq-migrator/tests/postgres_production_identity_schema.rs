@@ -19,6 +19,26 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut connection)
         .await
         .expect("remove prior test schema");
+    sqlx::query("DROP ROLE IF EXISTS snarg_identity_owner")
+        .execute(&mut connection)
+        .await
+        .expect("remove prior test owner role");
+    sqlx::query(
+        "CREATE ROLE snarg_identity_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create isolated identity owner role");
+    let grant_create: String = sqlx::query_scalar(
+        "SELECT format('GRANT CREATE ON DATABASE %I TO snarg_identity_owner', current_database())",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("build temporary database CREATE grant");
+    sqlx::query(&grant_create)
+        .execute(&mut connection)
+        .await
+        .expect("temporarily permit identity owner to create its schema");
 
     let mut transaction = connection
         .begin()
@@ -32,6 +52,16 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .commit()
         .await
         .expect("commit migration transaction");
+    let revoke_create: String = sqlx::query_scalar(
+        "SELECT format('REVOKE CREATE ON DATABASE %I FROM snarg_identity_owner', current_database())",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("build temporary database CREATE revoke");
+    sqlx::query(&revoke_create)
+        .execute(&mut connection)
+        .await
+        .expect("remove temporary database CREATE privilege");
 
     let schema_owner: String = sqlx::query_scalar(
         "SELECT r.rolname FROM pg_namespace n
@@ -99,5 +129,9 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut connection)
         .await
         .expect("clean up identity schema");
+    sqlx::query("DROP ROLE snarg_identity_owner")
+        .execute(&mut connection)
+        .await
+        .expect("clean up identity owner role");
     connection.close().await.expect("close test connection");
 }
