@@ -22,6 +22,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut connection)
         .await
         .expect("remove prior provider test schema");
+    sqlx::query("DROP SCHEMA IF EXISTS snarg_control CASCADE")
+        .execute(&mut connection)
+        .await
+        .expect("remove prior authority schema");
     sqlx::query("DROP SCHEMA IF EXISTS snarg_identity CASCADE")
         .execute(&mut connection)
         .await
@@ -99,6 +103,12 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .execute(&mut connection)
     .await
     .expect("grant SET-only identity-owner capability");
+    sqlx::query(&format!(
+        "GRANT snarg_control_owner TO {MIGRATOR_ROLE} WITH INHERIT FALSE, SET TRUE"
+    ))
+    .execute(&mut connection)
+    .await
+    .expect("grant SET-only control-owner capability");
 
     sqlx::query(&format!(
         "CREATE SCHEMA {LEDGER_SCHEMA} AUTHORIZATION {LEDGER_OWNER}"
@@ -139,16 +149,19 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .execute(&mut connection)
     .await
     .expect("grant SQLx ledger DML");
-    let grant_create: String = sqlx::query_scalar(
-        "SELECT format('GRANT CREATE ON DATABASE %I TO snarg_identity_owner', current_database())",
-    )
-    .fetch_one(&mut connection)
-    .await
-    .expect("build temporary database CREATE grant");
-    sqlx::query(&grant_create)
-        .execute(&mut connection)
+    for owner in ["snarg_identity_owner", "snarg_control_owner"] {
+        let grant_create: String = sqlx::query_scalar(
+            "SELECT format('GRANT CREATE ON DATABASE %I TO %I', current_database(), $1)",
+        )
+        .bind(owner)
+        .fetch_one(&mut connection)
         .await
-        .expect("temporarily permit identity owner to create its schema");
+        .expect("build temporary database CREATE grant");
+        sqlx::query(&grant_create)
+            .execute(&mut connection)
+            .await
+            .expect("temporarily permit schema owner to create its schema");
+    }
 
     let database_url = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL")
         .expect("test database URL was checked above");
@@ -169,26 +182,43 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .expect("run production identity migration as restricted migrator");
     migrator.close().await.expect("close restricted migrator");
 
-    let revoke_create: String = sqlx::query_scalar(
-        "SELECT format('REVOKE CREATE ON DATABASE %I FROM snarg_identity_owner', current_database())",
-    )
-    .fetch_one(&mut connection)
-    .await
-    .expect("build temporary database CREATE revoke");
-    sqlx::query(&revoke_create)
-        .execute(&mut connection)
+    for owner in ["snarg_identity_owner", "snarg_control_owner"] {
+        let revoke_create: String = sqlx::query_scalar(
+            "SELECT format('REVOKE CREATE ON DATABASE %I FROM %I', current_database(), $1)",
+        )
+        .bind(owner)
+        .fetch_one(&mut connection)
         .await
-        .expect("remove temporary database CREATE privilege");
-    let owner_retains_database_create: bool = sqlx::query_scalar(
-        "SELECT has_database_privilege('snarg_identity_owner', current_database(), 'CREATE')",
+        .expect("build temporary database CREATE revoke");
+        sqlx::query(&revoke_create)
+            .execute(&mut connection)
+            .await
+            .expect("remove temporary database CREATE privilege");
+        let owner_retains_database_create: bool = sqlx::query_scalar(
+            "SELECT has_database_privilege($1, current_database(), 'CREATE')",
+        )
+        .bind(owner)
+        .fetch_one(&mut connection)
+        .await
+        .expect("inspect temporary database CREATE grant removal");
+        assert!(!owner_retains_database_create, "schema owner must not retain database CREATE");
+    }
+
+    let authority_schema_owner: String = sqlx::query_scalar(
+        "SELECT r.rolname FROM pg_namespace n JOIN pg_roles r ON r.oid = n.nspowner WHERE n.nspname = 'snarg_control'",
     )
     .fetch_one(&mut connection)
     .await
-    .expect("inspect temporary database CREATE grant removal");
-    assert!(
-        !owner_retains_database_create,
-        "identity owner must not retain database CREATE after schema bootstrap"
-    );
+    .expect("inspect production authority schema owner");
+    assert_eq!(authority_schema_owner, "snarg_control_owner");
+
+    let authority_public_access: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_namespace n, LATERAL aclexplode(COALESCE(n.nspacl, acldefault('n', n.nspowner))) a WHERE n.nspname = 'snarg_control' AND a.grantee = 0 AND a.privilege_type IN ('USAGE', 'CREATE'))",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect production authority schema PUBLIC ACL");
+    assert!(!authority_public_access, "PUBLIC must not access authority schema");
 
     let schema_owner: String = sqlx::query_scalar(
         "SELECT r.rolname FROM pg_namespace n
