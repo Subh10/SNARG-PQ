@@ -33,7 +33,7 @@ pub struct Config {
     pub openbao_addr: String,
     pub openbao_token: String,
     pub openbao_transit_key: String,
-    pub tenant_stream: String,
+    pub tenant_stream: Option<String>,
 }
 
 impl Config {
@@ -63,11 +63,22 @@ impl Config {
             openbao_addr: required("SNARG_AUDIT_OPENBAO_ADDR")?,
             openbao_token: required("SNARG_AUDIT_OPENBAO_TOKEN")?,
             openbao_transit_key: required("SNARG_AUDIT_OPENBAO_TRANSIT_KEY")?,
-            tenant_stream: required("SNARG_AUDIT_STREAM_TENANT")?,
+            tenant_stream: {
+                let value = required("SNARG_AUDIT_STREAM_TENANT")?;
+                if value == "system" {
+                    None
+                } else {
+                    Some(value)
+                }
+            },
         };
         if !config.archive_endpoint.starts_with("https://")
             || !config.openbao_addr.starts_with("https://")
-            || !config.tenant_stream.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+            || config.tenant_stream.as_deref().is_some_and(|tenant| {
+                tenant.is_empty()
+                    || tenant.len() > 128
+                    || !tenant.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+            })
         {
             return Err("archive/OpenBao endpoints must use HTTPS and stream ID must be canonical".into());
         }
@@ -188,7 +199,7 @@ impl Exporter {
         let mut events: Vec<ClaimedEvent> = sqlx::query_as(
             "SELECT event_id, event_uuid, stream_id, stream_sequence, tenant_id, occurred_at, event_type, event_payload, encoding_version, lease_token, lease_generation, lease_expires_at FROM snarg_control.claim_authority_audit_outbox_v1($1, 100, 120)"
         )
-        .bind(&self.config.tenant_stream)
+        .bind(self.config.tenant_stream.as_deref())
         .fetch_all(&self.db).await?;
         if events.is_empty() { return Ok(0); }
         events.sort_by_key(|event| event.stream_sequence);
