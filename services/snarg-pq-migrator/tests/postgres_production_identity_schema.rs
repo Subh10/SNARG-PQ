@@ -1387,7 +1387,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .expect("lock trust anchor before provisioning challenge");
     let provision_challenge: i64 = sqlx::query_scalar(
         "SELECT issued_challenge_id FROM snarg_identity.issue_tenant_assertion_challenge(
-             decode(repeat('ac', 32), 'hex'),
+             decode(repeat('ae', 32), 'hex'),
              'https://issuer.example', 'snarg-api', 'tenant.memberships.provision'
          )",
     )
@@ -1396,7 +1396,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .expect("issue provisioning challenge");
     let consumed_provision_challenge: i64 = sqlx::query_scalar(
         "SELECT consumed_challenge_id FROM snarg_identity.consume_tenant_assertion_challenge(
-             decode(repeat('ac', 32), 'hex'),
+             decode(repeat('ae', 32), 'hex'),
              'https://issuer.example', 'snarg-api', 'tenant.memberships.provision'
          )",
     )
@@ -1432,7 +1432,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
             $1, $2::xid8, $3, 'authority-test', 'actor-1', 1,
             'https://issuer.example', 'snarg-api', 'tenant.memberships.provision',
             '1', $4, $5, decode(repeat('ad', 16), 'hex'),
-            decode(repeat('ac', 32), 'hex'), clock_timestamp()
+            decode(repeat('ae', 32), 'hex'), clock_timestamp()
          )",
     )
     .bind(provision_pid)
