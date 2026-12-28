@@ -111,13 +111,24 @@ struct SignedCheckpoint {
 }
 
 #[derive(Serialize)]
+struct ArchiveEvent<'a> {
+    event_uuid: Uuid,
+    stream_id: &'a str,
+    stream_sequence: i64,
+    tenant_id: Option<&'a str>,
+    occurred_at: DateTime<Utc>,
+    event_type: &'a str,
+    event_payload: &'a Value,
+    encoding_version: i16,
+}
+
+#[derive(Serialize)]
 struct ArchiveBatch<'a> {
     format_version: u16,
     stream_id: &'a str,
     first_sequence: i64,
     last_sequence: i64,
-    events: &'a [ClaimedEvent],
-    checkpoint_sha256: String,
+    events: &'a [ArchiveEvent<'a>],
 }
 
 #[derive(Deserialize)]
@@ -192,7 +203,17 @@ impl Exporter {
         } else {
             self.load_and_verify_previous_checkpoint(&first.stream_id, first.stream_sequence - 1).await?
         };
-        let canonical_events = serde_json::to_vec(&events)?;
+        let archive_events: Vec<ArchiveEvent<'_>> = events.iter().map(|event| ArchiveEvent {
+            event_uuid: event.event_uuid,
+            stream_id: &event.stream_id,
+            stream_sequence: event.stream_sequence,
+            tenant_id: event.tenant_id.as_deref(),
+            occurred_at: event.occurred_at,
+            event_type: &event.event_type,
+            event_payload: &event.event_payload.0,
+            encoding_version: event.encoding_version,
+        }).collect();
+        let canonical_events = serde_json::to_vec(&archive_events)?;
         let batch_digest = hex::encode(Sha256::digest(&canonical_events));
         let retention_until = Utc::now() + chrono::Duration::days(self.config.retention_days);
         let checkpoint = CheckpointUnsigned {
@@ -210,14 +231,12 @@ impl Exporter {
         let signature = self.sign_checkpoint(&checkpoint_bytes).await?;
         let signed = SignedCheckpoint { checkpoint, signature };
         let signed_bytes = serde_json::to_vec(&signed)?;
-        let checkpoint_digest = hex::encode(Sha256::digest(&signed_bytes));
         let archive_batch = ArchiveBatch {
             format_version: 1,
             stream_id: &first.stream_id,
             first_sequence: first.stream_sequence,
             last_sequence: last.stream_sequence,
-            events: &events,
-            checkpoint_sha256: checkpoint_digest.clone(),
+            events: &archive_events,
         };
         let batch_bytes = serde_json::to_vec(&archive_batch)?;
         let retention_date = AwsDateTime::from_secs(retention_until.timestamp());
