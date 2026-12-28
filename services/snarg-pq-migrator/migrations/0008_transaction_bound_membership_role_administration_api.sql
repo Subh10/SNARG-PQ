@@ -47,6 +47,7 @@ DECLARE
     v_actor_expires_at timestamptz;
     v_target_membership_id bigint;
     v_target_membership_status text;
+    v_target_membership_version bigint;
     v_target_assignment_id bigint;
     v_target_assignment_revoked_at timestamptz;
     v_target_role_id bigint;
@@ -134,8 +135,8 @@ BEGIN
          WHERE m.tenant_id = v_binding.tenant_id AND m.principal_id = v_actor_id
          ORDER BY (m.status IN ('active','suspended')) DESC, m.membership_id DESC
          LIMIT 1;
-        SELECT m.membership_id, m.status
-          INTO v_target_membership_id, v_target_membership_status
+        SELECT m.membership_id, m.status, m.membership_version
+          INTO v_target_membership_id, v_target_membership_status, v_target_membership_version
           FROM snarg_control.memberships m
          WHERE m.tenant_id = v_binding.tenant_id AND m.principal_id = v_target_id
            AND m.status IN ('active','suspended')
@@ -211,6 +212,7 @@ BEGIN
         WHEN v_target_id IS NULL THEN 'unknown_target_principal'
         WHEN v_target_status <> 'active' THEN 'inactive_target_principal'
         WHEN v_target_membership_id IS NULL OR v_target_membership_status <> 'active' THEN 'inactive_target_membership'
+        WHEN v_target_membership_version = 9223372036854775807 THEN 'membership_version_exhausted'
         WHEN v_target_role_id IS NULL AND p_operation = 'revoke' THEN 'active_assignment_not_found'
         WHEN v_target_role_id IS NOT NULL AND p_operation = 'grant' AND v_target_assignment_revoked_at IS NULL THEN 'assignment_already_active'
         WHEN NOT EXISTS (SELECT 1 FROM snarg_control.roles r WHERE r.role_key=p_role_key AND r.status='active') THEN 'inactive_or_unknown_role'
@@ -256,6 +258,9 @@ BEGIN
     END IF;
 
     IF v_allowed THEN
+        UPDATE snarg_control.memberships
+           SET membership_version = membership_version + 1
+         WHERE membership_id = v_target_membership_id;
         UPDATE snarg_control.tenant_authority_state
            SET authorization_epoch = authorization_epoch + 1,
                updated_at = clock_timestamp()
