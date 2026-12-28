@@ -95,6 +95,7 @@ pub struct ClaimedEvent {
 struct CheckpointUnsigned {
     format_version: u16,
     stream_id: String,
+    first_sequence: i64,
     sequence: i64,
     previous_checkpoint_sha256: String,
     batch_sha256: String,
@@ -193,11 +194,7 @@ impl Exporter {
         events.sort_by_key(|event| event.stream_sequence);
         let first = events.first().expect("non-empty batch");
         let last = events.last().expect("non-empty batch");
-        if events.iter().any(|event| event.stream_id != first.stream_id || event.lease_token != first.lease_token)
-            || events.windows(2).any(|pair| pair[1].stream_sequence != pair[0].stream_sequence + 1)
-        {
-            return Err("claimed outbox batch is not one contiguous leased stream".into());
-        }
+        validate_claim_batch(&events)?;
 
         let previous_digest = if first.stream_sequence == 1 {
             "0".repeat(64)
@@ -220,6 +217,7 @@ impl Exporter {
         let checkpoint = CheckpointUnsigned {
             format_version: 1,
             stream_id: first.stream_id.clone(),
+            first_sequence: first.stream_sequence,
             sequence: last.stream_sequence,
             previous_checkpoint_sha256: previous_digest,
             batch_sha256: batch_digest,
@@ -319,6 +317,31 @@ impl Exporter {
             .json::<TransitVerifyResponse>().await?;
         if !result.data.valid {
             return Err("previous external checkpoint signature is invalid".into());
+        }
+
+        // Verify that the immutable event batch still matches the signed digest;
+        // a valid checkpoint alone does not prove the archived payload is intact.
+        let batch_key = format!(
+            "batches/{stream_id}/{}-{sequence}.json",
+            signed.checkpoint.first_sequence
+        );
+        let batch_object = self.s3.get_object()
+            .bucket(&self.config.archive_bucket)
+            .key(batch_key)
+            .send().await?;
+        let batch_bytes = batch_object.body.collect().await?.into_bytes();
+        let batch: Value = serde_json::from_slice(&batch_bytes)?;
+        if batch.get("stream_id").and_then(Value::as_str) != Some(stream_id)
+            || batch.get("first_sequence").and_then(Value::as_i64) != Some(signed.checkpoint.first_sequence)
+            || batch.get("last_sequence").and_then(Value::as_i64) != Some(sequence)
+        {
+            return Err("previous archive batch identity/sequence mismatch".into());
+        }
+        let archived_events = batch.get("events")
+            .ok_or("previous archive batch has no event array")?;
+        let archived_digest = hex::encode(Sha256::digest(serde_json::to_vec(archived_events)?));
+        if archived_digest != signed.checkpoint.batch_sha256 {
+            return Err("previous immutable event batch digest does not match its signed checkpoint".into());
         }
         Ok(hex::encode(Sha256::digest(bytes)))
     }
