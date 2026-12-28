@@ -6,6 +6,7 @@ members = [
     "crates/snarg-pq-research",
     "services/snarg-pq-runtime",
     "services/snarg-pq-migrator",
+    "services/snarg-pq-audit-exporter",
 ]
 
 [workspace.package]
