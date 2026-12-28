@@ -114,13 +114,14 @@ pub async fn verify_bootstrap_roles(
              SELECT 1 FROM pg_auth_members m
              JOIN pg_roles parent ON parent.oid = m.roleid
              JOIN pg_roles member ON member.oid = m.member
-             WHERE parent.rolname IN ($1, $2, $3)
-               AND member.rolname = ANY($4)
+             WHERE parent.rolname IN ($1, $2, $3, $4)
+               AND member.rolname = ANY($5)
          )",
     )
     .bind(OWNER_ROLE)
     .bind(MIGRATOR_ROLE)
     .bind(IDENTITY_OWNER_ROLE)
+    .bind(AUDIT_EXPORTER_FUNCTION_OWNER_ROLE)
     .bind(runtime_roles)
     .fetch_one(&mut *connection)
     .await?;
