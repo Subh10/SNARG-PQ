@@ -132,7 +132,7 @@ This is compatibility evidence for a disposable CI profile, not production appro
 3. Prove missing, expired, wrong-CA, wrong-identity, and revoked certificates are rejected. Verify how revocation reaches PostgreSQL (CRL/CA rotation/reload) and measure the maximum revocation propagation window.
 4. Prove certificate renewal and CA overlap/rotation work without granting a second identity or interrupting valid in-flight export.
 5. Inspect the effective role graph and privileges from the authenticated exporter session; prove no role escalation, table access, or access to other tenant/security data.
-6. Capture reproducible CI logs and a deployment runbook. If the revocation or identity-mapping requirements cannot be met, reject this profile and evaluate another workload-identity adapter before writing exporter SQL.
+6. Capture reproducible CI logs and a deployment runbook. If the revocation or identity-mapping requirements cannot be met, reject this profile and evaluate another workload-identity adapter before provisioning production exporter credentials or granting the candidate API.
 
 The disposable compatibility spike has passed, so a separately reviewed exporter protocol implementation may proceed. Production login/function grants and deployment still require complete restricted-role adversarial acceptance, a measured revocation-propagation objective, deployment-specific key custody and trust configuration, and explicit deployment approval.
 
