@@ -9,8 +9,10 @@ ALTER TABLE snarg_control.memberships
         CHECK (membership_version > 0);
 
 ALTER TABLE snarg_control.authorization_decisions
-    ADD COLUMN membership_version bigint
-        CHECK (membership_version IS NULL OR membership_version > 0);
+    ADD COLUMN membership_version bigint NOT NULL
+        CHECK (membership_version > 0),
+    ADD COLUMN current_membership_version bigint
+        CHECK (current_membership_version IS NULL OR current_membership_version > 0);
 
 CREATE OR REPLACE FUNCTION snarg_control.record_authorization_decision_audit()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
@@ -37,6 +39,7 @@ BEGIN
             'principal_id', NEW.principal_id,
             'membership_id', NEW.membership_id,
             'membership_version', NEW.membership_version,
+            'current_membership_version', NEW.current_membership_version,
             'authorization_epoch', NEW.authorization_epoch,
             'catalogue_version', NEW.catalogue_version,
             'request_id', NEW.request_id
@@ -239,7 +242,7 @@ BEGIN
         backend_pid, transaction_id, consumed_challenge_id,
         assertion_decision_id, trust_anchor_id, trust_anchor_record_version,
         tenant_id, principal_id, membership_id, membership_version,
-        actor_issuer, actor_subject, actor_type, resource_key, action_key,
+        current_membership_version, actor_issuer, actor_subject, actor_type, resource_key, action_key,
         allowed, reason_code, authorization_epoch, catalogue_version,
         correlation_id, request_id
     )
@@ -248,7 +251,7 @@ BEGIN
         v_binding.consumed_challenge_id, v_binding.assertion_decision_id,
         v_binding.trust_anchor_id, v_binding.trust_anchor_record_version,
         v_binding.tenant_id, v_principal_id, v_membership_id,
-        v_membership_version,
+        v_binding.membership_version::bigint, v_membership_version,
         v_binding.issuer, v_binding.subject_id, v_actor_type,
         p_resource_key, p_action_key, v_allowed, v_reason,
         v_authorization_epoch, v_catalogue_version,
