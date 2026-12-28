@@ -7,18 +7,28 @@ during startup.
 ## Current implementation slice
 
 The first candidate production migration creates the dedicated
-`snarg_identity` schema and the immutable trust-anchor scope/revision
-registry. It is owned by `snarg_identity_owner`, uses the existing
-bootstrap-provisioned roles, and grants no privileges to runtime identities.
-The migration is under review and is not authorized for production execution.
+`snarg_identity` schema and immutable trust-anchor scope/revision registry.
+The second candidate migration adds digest-only, transaction-scoped Tenant
+Assertion v1 challenge storage and protected issue/consume functions. Both
+objects are owned by `snarg_identity_owner`; neither migration grants
+privileges to runtime identities. Both migrations are under review and are
+not authorized for production execution.
 
-This is deliberately a narrow identity-owned slice. It does not yet create
-the transaction-scoped challenge API, trusted signature-verification API,
-verified-binding handoff, or runtime grants. The existing fixture migrations
-remain test-only and are not embedded in this production migrator.
+The challenge API binds issuer, audience, and exact operation scope; derives
+backend PID and top-level `xid8` in PostgreSQL; requires READ COMMITTED; and
+samples expiry after acquiring the challenge row lock. A deferred constraint
+prevents committing a pending challenge. Issue, consume, and dependent work
+must remain in one explicit transaction on one pinned backend. Rollback
+removes the challenge; retry must issue fresh challenge material. Callers
+must resolve and lock the trusted anchor before touching the challenge row,
+preserving the approved trust-anchor -> challenge -> authority lock order.
 
-The executable now embeds exactly this one candidate migration. Do not run
-it against a production database until the migration and its PG16/17
+No production trusted-signature-verification API, verified-binding handoff,
+or runtime grants exist yet. The existing fixture migrations remain test-only
+and are not embedded in this production migrator.
+
+The executable embeds exactly these two candidate migrations. Do not run
+them against a production database until both migrations and their PG16/17
 restricted-role acceptance tests have been reviewed and explicitly approved.
 
 ## Configuration
