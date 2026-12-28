@@ -161,3 +161,10 @@ The target principal must already exist and be active; the API does not create
 principals or bootstrap a first administrator. The function has no PUBLIC or
 runtime EXECUTE grant. Role grant/revocation, principal/tenant lifecycle APIs,
 and restricted-role adversarial acceptance remain separate gates.
+
+
+## Transaction-bound membership-role administration API (candidate migration 0008)
+
+Migration `0008_transaction_bound_membership_role_administration_api.sql` adds a single owner-controlled delegated API for role grants and revocations. The operation is selected as either `grant` or `revoke` and must match the exact signed scope `tenant.membership_roles.grant` or `tenant.membership_roles.revoke`; the acting membership must hold the corresponding active catalogue permission. The actor and target principals are locked in primary-key order, followed by tenant and membership rows, the catalogue singleton, assignment/catalogue source rows, and tenant authority state.
+
+Role assignments become retained episodes with generated assignment IDs. Revocation closes the active episode; a later grant creates a new row rather than overwriting history. Each successful change increments the target membership version and tenant authorization epoch and emits decision, audit, and outbox evidence in the same transaction. The API has no PUBLIC or runtime EXECUTE grant. It does not authorize application protected writes, and it remains a candidate migration pending PostgreSQL 16/17 adversarial acceptance and security review.
