@@ -348,7 +348,6 @@ pub async fn authorize_current_operation(
     .fetch_one(&mut **tx)
     .await?;
 
-    use sqlx::Row;
     Ok(TenantAuthorizationDecision {
         allowed: row.try_get("allowed")?,
         reason_code: row.try_get("reason_code")?,
