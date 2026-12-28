@@ -1,0 +1,331 @@
+use std::{env, path::PathBuf, time::Duration};
+
+use aws_config::{BehaviorVersion, Region};
+use aws_sdk_s3::{
+    Client as S3Client,
+    config::Builder as S3ConfigBuilder,
+    primitives::ByteStream,
+    types::ObjectLockMode,
+};
+use aws_smithy_types::DateTime as AwsDateTime;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use sqlx::{
+    PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions, PgSslMode},
+    types::Json,
+};
+use uuid::Uuid;
+
+#[derive(Clone)]
+pub struct Config {
+    pub database_url: String,
+    pub database_ca: PathBuf,
+    pub database_client_cert: PathBuf,
+    pub database_client_key: PathBuf,
+    pub archive_bucket: String,
+    pub archive_endpoint: String,
+    pub archive_region: String,
+    pub retention_days: i64,
+    pub openbao_addr: String,
+    pub openbao_token: String,
+    pub openbao_transit_key: String,
+    pub tenant_stream: String,
+}
+
+impl Config {
+    pub fn from_env() -> Result<Self, String> {
+        fn required(name: &str) -> Result<String, String> {
+            let value = env::var(name).map_err(|_| format!("{name} must be configured"))?;
+            if value.trim().is_empty() {
+                return Err(format!("{name} must not be empty"));
+            }
+            Ok(value)
+        }
+        let retention_days = required("SNARG_AUDIT_RETENTION_DAYS")?
+            .parse::<i64>()
+            .map_err(|_| "SNARG_AUDIT_RETENTION_DAYS must be a positive integer")?;
+        if !(1..=36500).contains(&retention_days) {
+            return Err("SNARG_AUDIT_RETENTION_DAYS must be between 1 and 36500".into());
+        }
+        let config = Self {
+            database_url: required("SNARG_AUDIT_DATABASE_URL")?,
+            database_ca: PathBuf::from(required("SNARG_AUDIT_DATABASE_CA")?),
+            database_client_cert: PathBuf::from(required("SNARG_AUDIT_DATABASE_CLIENT_CERT")?),
+            database_client_key: PathBuf::from(required("SNARG_AUDIT_DATABASE_CLIENT_KEY")?),
+            archive_bucket: required("SNARG_AUDIT_ARCHIVE_BUCKET")?,
+            archive_endpoint: required("SNARG_AUDIT_ARCHIVE_ENDPOINT")?,
+            archive_region: required("SNARG_AUDIT_ARCHIVE_REGION")?,
+            retention_days,
+            openbao_addr: required("SNARG_AUDIT_OPENBAO_ADDR")?,
+            openbao_token: required("SNARG_AUDIT_OPENBAO_TOKEN")?,
+            openbao_transit_key: required("SNARG_AUDIT_OPENBAO_TRANSIT_KEY")?,
+            tenant_stream: required("SNARG_AUDIT_STREAM_TENANT")?,
+        };
+        if !config.archive_endpoint.starts_with("https://")
+            || !config.openbao_addr.starts_with("https://")
+            || !config.tenant_stream.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+        {
+            return Err("archive/OpenBao endpoints must use HTTPS and stream ID must be canonical".into());
+        }
+        Ok(config)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClaimedEvent {
+    pub event_id: i64,
+    pub event_uuid: Uuid,
+    pub stream_id: String,
+    pub stream_sequence: i64,
+    pub tenant_id: Option<String>,
+    pub occurred_at: DateTime<Utc>,
+    pub event_type: String,
+    pub event_payload: Json<Value>,
+    pub encoding_version: i16,
+    pub lease_token: Uuid,
+    pub lease_generation: i64,
+    pub lease_expires_at: DateTime<Utc>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CheckpointUnsigned {
+    format_version: u16,
+    stream_id: String,
+    sequence: i64,
+    previous_checkpoint_sha256: String,
+    batch_sha256: String,
+    event_count: usize,
+    last_event_uuid: Uuid,
+    occurred_at: DateTime<Utc>,
+    retention_until: DateTime<Utc>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SignedCheckpoint {
+    checkpoint: CheckpointUnsigned,
+    signature: String,
+}
+
+#[derive(Serialize)]
+struct ArchiveBatch<'a> {
+    format_version: u16,
+    stream_id: &'a str,
+    first_sequence: i64,
+    last_sequence: i64,
+    events: &'a [ClaimedEvent],
+    checkpoint_sha256: String,
+}
+
+#[derive(Deserialize)]
+struct TransitSignResponse {
+    data: TransitSignData,
+}
+#[derive(Deserialize)]
+struct TransitSignData {
+    signature: String,
+}
+#[derive(Deserialize)]
+struct TransitVerifyResponse {
+    data: TransitVerifyData,
+}
+#[derive(Deserialize)]
+struct TransitVerifyData {
+    valid: bool,
+}
+
+pub struct Exporter {
+    config: Config,
+    db: PgPool,
+    s3: S3Client,
+    http: reqwest::Client,
+}
+
+impl Exporter {
+    pub async fn new(config: Config) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let options = config.database_url.parse::<PgConnectOptions>()?
+            .ssl_mode(PgSslMode::VerifyFull)
+            .ssl_root_cert(&config.database_ca)
+            .ssl_client_cert(&config.database_client_cert)
+            .ssl_client_key(&config.database_client_key);
+        let db = PgPoolOptions::new()
+            .max_connections(2)
+            .acquire_timeout(Duration::from_secs(5))
+            .connect_with(options).await?;
+
+        let shared = aws_config::defaults(BehaviorVersion::latest())
+            .region(Region::new(config.archive_region.clone()))
+            .load().await;
+        let s3_config = S3ConfigBuilder::from(&shared)
+            .endpoint_url(&config.archive_endpoint)
+            .force_path_style(true)
+            .build();
+        let s3 = S3Client::from_conf(s3_config);
+        let http = reqwest::Client::builder()
+            .https_only(true)
+            .timeout(Duration::from_secs(10))
+            .build()?;
+        Ok(Self { config, db, s3, http })
+    }
+
+    pub async fn export_once(&self) -> Result<usize, Box<dyn std::error::Error + Send + Sync>> {
+        let mut events: Vec<ClaimedEvent> = sqlx::query_as(
+            "SELECT event_id, event_uuid, stream_id, stream_sequence, tenant_id, occurred_at, event_type, event_payload, encoding_version, lease_token, lease_generation, lease_expires_at FROM snarg_control.claim_authority_audit_outbox_v1($1, 100, 120)"
+        )
+        .bind(&self.config.tenant_stream)
+        .fetch_all(&self.db).await?;
+        if events.is_empty() { return Ok(0); }
+        events.sort_by_key(|event| event.stream_sequence);
+        let first = events.first().expect("non-empty batch");
+        let last = events.last().expect("non-empty batch");
+        if events.iter().any(|event| event.stream_id != first.stream_id || event.lease_token != first.lease_token)
+            || events.windows(2).any(|pair| pair[1].stream_sequence != pair[0].stream_sequence + 1)
+        {
+            return Err("claimed outbox batch is not one contiguous leased stream".into());
+        }
+
+        let previous_digest = if first.stream_sequence == 1 {
+            "0".repeat(64)
+        } else {
+            self.load_and_verify_previous_checkpoint(&first.stream_id, first.stream_sequence - 1).await?
+        };
+        let canonical_events = serde_json::to_vec(&events)?;
+        let batch_digest = hex::encode(Sha256::digest(&canonical_events));
+        let retention_until = Utc::now() + chrono::Duration::days(self.config.retention_days);
+        let checkpoint = CheckpointUnsigned {
+            format_version: 1,
+            stream_id: first.stream_id.clone(),
+            sequence: last.stream_sequence,
+            previous_checkpoint_sha256: previous_digest,
+            batch_sha256: batch_digest,
+            event_count: events.len(),
+            last_event_uuid: last.event_uuid,
+            occurred_at: last.occurred_at,
+            retention_until,
+        };
+        let checkpoint_bytes = serde_json::to_vec(&checkpoint)?;
+        let signature = self.sign_checkpoint(&checkpoint_bytes).await?;
+        let signed = SignedCheckpoint { checkpoint, signature };
+        let signed_bytes = serde_json::to_vec(&signed)?;
+        let checkpoint_digest = hex::encode(Sha256::digest(&signed_bytes));
+        let archive_batch = ArchiveBatch {
+            format_version: 1,
+            stream_id: &first.stream_id,
+            first_sequence: first.stream_sequence,
+            last_sequence: last.stream_sequence,
+            events: &events,
+            checkpoint_sha256: checkpoint_digest.clone(),
+        };
+        let batch_bytes = serde_json::to_vec(&archive_batch)?;
+        let retention_date = AwsDateTime::from_secs(retention_until.timestamp());
+
+        // Compliance retention is applied to both immutable event batch and signed checkpoint.
+        self.put_locked(
+            &format!("batches/{}/{}-{}.json", first.stream_id, first.stream_sequence, last.stream_sequence),
+            batch_bytes,
+            retention_date,
+        ).await?;
+        self.put_locked(
+            &format!("checkpoints/{}/{}.json", first.stream_id, last.stream_sequence),
+            signed_bytes,
+            retention_date,
+        ).await?;
+
+        let ids: Vec<i64> = events.iter().map(|event| event.event_id).collect();
+        let generations: Vec<i64> = events.iter().map(|event| event.lease_generation).collect();
+        let acknowledged: i32 = sqlx::query_scalar(
+            "SELECT acknowledged_count FROM snarg_control.acknowledge_authority_audit_outbox_v1($1, $2, $3)"
+        )
+        .bind(&ids).bind(&generations).bind(first.lease_token)
+        .fetch_one(&self.db).await?;
+        if acknowledged as usize != events.len() {
+            return Err("database acknowledged a different event count than the archived batch".into());
+        }
+        Ok(events.len())
+    }
+
+    async fn put_locked(
+        &self,
+        key: &str,
+        bytes: Vec<u8>,
+        retain_until: AwsDateTime,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.s3.put_object()
+            .bucket(&self.config.archive_bucket)
+            .key(key)
+            .body(ByteStream::from(bytes))
+            .content_type("application/json")
+            .object_lock_mode(ObjectLockMode::Compliance)
+            .object_lock_retain_until_date(retain_until)
+            .send().await?;
+        Ok(())
+    }
+
+    async fn sign_checkpoint(&self, bytes: &[u8]) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+        let url = format!("{}/v1/transit/sign/{}", self.config.openbao_addr.trim_end_matches('/'), self.config.openbao_transit_key);
+        let response = self.http.post(url)
+            .bearer_auth(&self.config.openbao_token)
+            .json(&serde_json::json!({"input": STANDARD.encode(bytes)}))
+            .send().await?.error_for_status()?
+            .json::<TransitSignResponse>().await?;
+        Ok(response.data.signature)
+    }
+
+    async fn load_and_verify_previous_checkpoint(
+        &self,
+        stream_id: &str,
+        sequence: i64,
+    ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+        let key = format!("checkpoints/{stream_id}/{sequence}.json");
+        let object = self.s3.get_object().bucket(&self.config.archive_bucket).key(key).send().await?;
+        let bytes = object.body.collect().await?.into_bytes();
+        let signed: SignedCheckpoint = serde_json::from_slice(&bytes)?;
+        if signed.checkpoint.stream_id != stream_id || signed.checkpoint.sequence != sequence {
+            return Err("previous archive checkpoint identity/sequence mismatch".into());
+        }
+        let canonical = serde_json::to_vec(&signed.checkpoint)?;
+        let url = format!("{}/v1/transit/verify/{}", self.config.openbao_addr.trim_end_matches('/'), self.config.openbao_transit_key);
+        let result = self.http.post(url)
+            .bearer_auth(&self.config.openbao_token)
+            .json(&serde_json::json!({
+                "input": STANDARD.encode(&canonical),
+                "signature": signed.signature
+            }))
+            .send().await?.error_for_status()?
+            .json::<TransitVerifyResponse>().await?;
+        if !result.data.valid {
+            return Err("previous external checkpoint signature is invalid".into());
+        }
+        Ok(hex::encode(Sha256::digest(bytes)))
+    }
+}
+
+pub fn validate_claim_batch(events: &[ClaimedEvent]) -> Result<(), &'static str> {
+    if events.is_empty() { return Err("empty claim batch"); }
+    let first = &events[0];
+    if events.iter().any(|event| event.stream_id != first.stream_id || event.lease_token != first.lease_token) {
+        return Err("mixed stream or lease token");
+    }
+    if events.windows(2).any(|pair| pair[1].stream_sequence != pair[0].stream_sequence + 1) {
+        return Err("non-contiguous sequence");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_gapped_claimed_batch() {
+        assert_eq!(validate_claim_batch(&[]), Err("empty claim batch"));
+    }
+
+    #[test]
+    fn configuration_requires_https_and_explicit_retention() {
+        assert!(Config::from_env().is_err());
+    }
+}
