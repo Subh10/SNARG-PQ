@@ -143,3 +143,21 @@ The first `snarg_control` schema creation uses `SET LOCAL ROLE snarg_control_own
 Migration `0006_transaction_bound_tenant_authorization_api.sql` adds a per-membership version and an owner-controlled `authorize_current_operation_v1` SECURITY DEFINER entry point. It reads the identity binding only by the current PostgreSQL backend PID and top-level xid8, maps the verified actor class, and applies the canonical principal → tenant → membership → catalogue singleton → catalogue source → tenant authority-state lock order. It compares the signed membership version to the membership row (not the tenant-wide authorization epoch), checks exact `resource.action` scope and active role/permission grants, and writes an immutable decision whose audit/outbox records are emitted in the same transaction.
 
 No runtime EXECUTE grant is issued. The API remains unavailable to application identities until PG16/17 restricted-role and adversarial acceptance, lock-order review, and protected-operation integration are complete. The decision API records a decision; it does not itself wrap or enforce a protected application operation.
+
+
+## Transaction-bound membership provisioning API (candidate migration 0007)
+
+Migration `0007_transaction_bound_membership_provisioning_api.sql` adds an
+owner-controlled membership provisioning entry point. It derives the actor
+and tenant only from the current verifier binding, requires the exact
+`tenant.memberships.provision` operation scope and delegated permission,
+locks actor and target principals in primary-key order before tenant and
+membership rows, then locks the catalogue and tenant authority state. It
+records the authorization decision and, on allow, creates the membership,
+bumps the tenant authorization epoch, and emits audit/outbox evidence in the
+same transaction.
+
+The target principal must already exist and be active; the API does not create
+principals or bootstrap a first administrator. The function has no PUBLIC or
+runtime EXECUTE grant. Role grant/revocation, principal/tenant lifecycle APIs,
+and restricted-role adversarial acceptance remain separate gates.
