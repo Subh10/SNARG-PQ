@@ -103,6 +103,19 @@ async fn bootstrap_preflight_accepts_least_privilege_roles_and_rejects_unsafe_me
         .await
         .expect("remove unsafe identity-owner runtime membership");
 
+    sqlx::query(&format!("GRANT {AUDIT_EXPORTER_FN_OWNER} TO {}", RUNTIMES[0]))
+        .execute(&mut admin)
+        .await
+        .expect("introduce unsafe exporter function-owner runtime membership");
+    assert!(
+        verify_bootstrap_roles(&mut admin).await.is_err(),
+        "preflight must reject runtime membership in the exporter function owner"
+    );
+    sqlx::query(&format!("REVOKE {AUDIT_EXPORTER_FN_OWNER} FROM {}", RUNTIMES[0]))
+        .execute(&mut admin)
+        .await
+        .expect("remove unsafe exporter function-owner runtime membership");
+
     sqlx::query(&format!(
         "GRANT {LEDGER_OWNER} TO {MIGRATOR} WITH INHERIT FALSE, SET TRUE"
     ))
