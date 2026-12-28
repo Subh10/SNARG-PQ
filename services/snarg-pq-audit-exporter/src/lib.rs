@@ -20,10 +20,10 @@ use uuid::Uuid;\n\nmod assurance;\npub use assurance::AssuranceReport;
 
 #[derive(Clone)]
 pub struct Config {
-    pub database_url: String,
-    pub database_ca: PathBuf,
-    pub database_client_cert: PathBuf,
-    pub database_client_key: PathBuf,
+    pub database_url: Option<String>,
+    pub database_ca: Option<PathBuf>,
+    pub database_client_cert: Option<PathBuf>,
+    pub database_client_key: Option<PathBuf>,
     pub archive_bucket: String,
     pub archive_endpoint: String,
     pub archive_region: String,
@@ -34,8 +34,23 @@ pub struct Config {
     pub tenant_stream: Option<String>,
 }
 
+fn required_env(name: &str) -> Result<String, String> {
+    let value = env::var(name).map_err(|_| format!("{name} must be configured"))?;
+    if value.trim().is_empty() { return Err(format!("{name} must not be empty")); }
+    Ok(value)
+}
+
 impl Config {
     pub fn from_env() -> Result<Self, String> {
+        let mut config = Self::from_archive_env()?;
+        config.database_url = Some(required_env("SNARG_AUDIT_DATABASE_URL")?);
+        config.database_ca = Some(PathBuf::from(required_env("SNARG_AUDIT_DATABASE_CA")?));
+        config.database_client_cert = Some(PathBuf::from(required_env("SNARG_AUDIT_DATABASE_CLIENT_CERT")?));
+        config.database_client_key = Some(PathBuf::from(required_env("SNARG_AUDIT_DATABASE_CLIENT_KEY")?));
+        Ok(config)
+    }
+
+    pub fn from_archive_env() -> Result<Self, String> {
         fn required(name: &str) -> Result<String, String> {
             let value = env::var(name).map_err(|_| format!("{name} must be configured"))?;
             if value.trim().is_empty() {
@@ -53,10 +68,10 @@ impl Config {
             );
         }
         let config = Self {
-            database_url: required("SNARG_AUDIT_DATABASE_URL")?,
-            database_ca: PathBuf::from(required("SNARG_AUDIT_DATABASE_CA")?),
-            database_client_cert: PathBuf::from(required("SNARG_AUDIT_DATABASE_CLIENT_CERT")?),
-            database_client_key: PathBuf::from(required("SNARG_AUDIT_DATABASE_CLIENT_KEY")?),
+            database_url: None,
+            database_ca: None,
+            database_client_cert: None,
+            database_client_key: None,
             archive_bucket: required("SNARG_AUDIT_ARCHIVE_BUCKET")?,
             archive_endpoint: required("SNARG_AUDIT_ARCHIVE_ENDPOINT")?,
             archive_region: required("SNARG_AUDIT_ARCHIVE_REGION")?,
@@ -172,18 +187,16 @@ pub struct Exporter {
 
 impl Exporter {
     pub async fn new(config: Config) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let options = config
-            .database_url
-            .parse::<PgConnectOptions>()?
-            .ssl_mode(PgSslMode::VerifyFull)
-            .ssl_root_cert(&config.database_ca)
-            .ssl_client_cert(&config.database_client_cert)
-            .ssl_client_key(&config.database_client_key);
-        let db = PgPoolOptions::new()
-            .max_connections(2)
-            .acquire_timeout(Duration::from_secs(5))
-            .connect_with(options)
-            .await?;
+        let db = if let (Some(url), Some(ca), Some(cert), Some(key)) = (
+            config.database_url.as_deref(), config.database_ca.as_ref(),
+            config.database_client_cert.as_ref(), config.database_client_key.as_ref(),
+        ) {
+            let options = url.parse::<PgConnectOptions>()?
+                .ssl_mode(PgSslMode::VerifyFull).ssl_root_cert(ca)
+                .ssl_client_cert(cert).ssl_client_key(key);
+            Some(PgPoolOptions::new().max_connections(2)
+                .acquire_timeout(Duration::from_secs(5)).connect_with(options).await?)
+        } else { None };
 
         let shared = aws_config::defaults(BehaviorVersion::latest())
             .region(Region::new(config.archive_region.clone()))
@@ -207,11 +220,12 @@ impl Exporter {
     }
 
     pub async fn export_once(&self) -> Result<usize, Box<dyn std::error::Error + Send + Sync>> {
+        let db = self.db.as_ref().ok_or("export mode requires database workload identity configuration")?;
         let mut events: Vec<ClaimedEvent> = sqlx::query_as(
             "SELECT event_id, event_uuid, stream_id, stream_sequence, tenant_id, occurred_at, event_type, event_payload, encoding_version, lease_token, lease_generation, lease_expires_at FROM snarg_control.claim_authority_audit_outbox_v1($1, 100, 120)"
         )
         .bind(self.config.tenant_stream.as_deref())
-        .fetch_all(&self.db).await?;
+        .fetch_all(db).await?;
         if events.is_empty() {
             return Ok(0);
         }
@@ -298,7 +312,7 @@ impl Exporter {
             "SELECT acknowledged_count FROM snarg_control.acknowledge_authority_audit_outbox_v1($1, $2, $3)"
         )
         .bind(&ids).bind(&generations).bind(first.lease_token)
-        .fetch_one(&self.db).await?;
+        .fetch_one(db).await?;
         if acknowledged as usize != events.len() {
             return Err(
                 "database acknowledged a different event count than the archived batch".into(),
