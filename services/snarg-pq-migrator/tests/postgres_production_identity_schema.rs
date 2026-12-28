@@ -1058,7 +1058,6 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .expect("read epoch after membership provisioning");
     assert_eq!(persisted_epoch, provision_epoch);
 
-
     let mut stale_version_tx = connection
         .begin()
         .await
