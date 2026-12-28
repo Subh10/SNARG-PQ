@@ -13,7 +13,8 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     let Ok(database_url) = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL") else {
         return;
     };
-    let options = PgConnectOptions::from_str(&database_url).expect("valid PostgreSQL test URL");
+    let options = PgConnectOptions::from_str(&database_url)
+        .expect("valid PostgreSQL test URL");
     let mut connection = PgConnection::connect_with(&options)
         .await
         .expect("PostgreSQL test service must be available");
@@ -222,21 +223,30 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .fetch_one(&mut connection)
     .await
     .expect("inspect runtime schema usage");
-    assert!(!runtime_has_schema_usage, "runtime must not access identity schema");
+    assert!(
+        !runtime_has_schema_usage,
+        "runtime must not access identity schema"
+    );
     let runtime_has_table_access: bool = sqlx::query_scalar(
         "SELECT has_table_privilege('snarg_identity_runtime', 'snarg_identity.trust_anchor_revisions', 'SELECT')",
     )
     .fetch_one(&mut connection)
     .await
     .expect("inspect runtime table access");
-    assert!(!runtime_has_table_access, "runtime must not read trust-anchor rows");
+    assert!(
+        !runtime_has_table_access,
+        "runtime must not read trust-anchor rows"
+    );
     let runtime_can_resolve: bool = sqlx::query_scalar(
         "SELECT has_function_privilege('snarg_identity_runtime', 'snarg_identity.resolve_trusted_tenant_assertion_anchor(text,text,text)', 'EXECUTE')",
     )
     .fetch_one(&mut connection)
     .await
     .expect("inspect runtime resolver execution");
-    assert!(!runtime_can_resolve, "runtime must not execute raw key resolver");
+    assert!(
+        !runtime_can_resolve,
+        "runtime must not execute raw key resolver"
+    );
 
     sqlx::query("SET ROLE snarg_identity_owner")
         .execute(&mut connection)
@@ -271,7 +281,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .expect("resolve active trust anchor");
     assert_eq!(resolved_key.len(), 32);
 
-    let mut overlap_tx = connection.begin().await.expect("begin overlap rejection test");
+    let mut overlap_tx = connection
+        .begin()
+        .await
+        .expect("begin overlap rejection test");
     let overlap = sqlx::query(
         "INSERT INTO snarg_identity.trust_anchor_revisions
             (issuer, key_id, audience, signature_algorithm, public_key, valid_from, valid_until,
@@ -321,7 +334,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     )
     .execute(&mut connection)
     .await;
-    assert!(reactivation.is_err(), "revoked trust anchors must not reactivate");
+    assert!(
+        reactivation.is_err(),
+        "revoked trust anchors must not reactivate"
+    );
     sqlx::query("ROLLBACK")
         .execute(&mut connection)
         .await
