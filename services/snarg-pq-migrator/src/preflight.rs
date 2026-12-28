@@ -186,7 +186,7 @@ pub async fn verify_bootstrap_roles(
                )
          )",
     )
-    .bind(protected_roles)
+    .bind(&protected_roles)
     .bind(OWNER_ROLE)
     .bind(MIGRATOR_ROLE)
     .bind(IDENTITY_OWNER_ROLE)
