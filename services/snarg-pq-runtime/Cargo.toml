@@ -12,6 +12,7 @@ axum = "0.8"
 base64 = "0.22"
 jsonwebtoken = "=9.3.1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
 uuid = { version = "1", features = ["v4"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
 tracing = "0.1"
