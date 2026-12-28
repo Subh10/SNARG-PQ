@@ -118,3 +118,12 @@ revoke it immediately after successful creation. Do not leave database-level
 `CREATE` on the identity owner or any runtime role. The PG16/17 integration
 test models this temporary grant and verifies it is removed. Subsequent
 migrations do not need the database-level grant once the schema exists.
+
+
+## Production tenant authority schema (candidate migration 0005)
+
+The executable now embeds five candidate migrations: four identity migrations and the production-authored `0005_production_tenant_authority_schema.sql`. Migration 0005 creates `snarg_control` under the pre-provisioned `snarg_control_owner` and establishes tenant, principal and membership lifecycle constraints; exact permission catalogue tables; transaction-correlated authorization decision evidence; actor-attributed membership-role grant metadata; and append-only audit plus transactional outbox foundations.
+
+Migration 0005 deliberately does **not** implement epoch-bumping mutation triggers or authorization/provisioning SECURITY DEFINER APIs. The existing fixture epoch/catalogue triggers are not safe to promote because they do not enforce the canonical pre-lock order. No runtime role or PUBLIC receives table, sequence, schema, or function grants. Transaction-bound authorization, lock-enforcing APIs, controlled epoch mutation, audit export/checkpointing, and protected-operation enforcement remain separate gates.
+
+Do not run any candidate migration against a production database until all migrations and their PG16/17 restricted-role acceptance tests have been reviewed and explicitly approved.
