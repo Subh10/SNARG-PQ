@@ -47,7 +47,7 @@ ownership and privilege boundaries; the separate PG16/17 provider bootstrap
 gate must validate the real native extension and operator installation path. The existing fixture migrations remain test-only
 and are not embedded in this production migrator.
 
-The executable embeds exactly these three candidate migrations. Do not run
+The executable embeds exactly these four candidate migrations. Do not run
 them against a production database until both migrations and their PG16/17
 restricted-role acceptance tests have been reviewed and explicitly approved.
 
@@ -93,7 +93,7 @@ The deployment bootstrap contract includes a dedicated
   PostgreSQL extension.
 
 This is a prerequisite contract, not evidence that the production identity
-schema, trust-anchor registry, challenge store, verified-binding table, or
+schema, trust-anchor registry, challenge store, authority-consumable verified-binding table, or
 SECURITY DEFINER verifier has been deployed.
 
 ## Required validation before production use
