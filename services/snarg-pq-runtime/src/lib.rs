@@ -1,6 +1,6 @@
 use std::{net::SocketAddr, str::FromStr};
 
-use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
+use axum::{Json, Router, extract::State, http::StatusCode, routing::{get, post}};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -37,6 +37,8 @@ impl RuntimeConfig {
 #[derive(Clone)]
 struct AppState {
     pool: Option<PgPool>,
+    identity_verifier: Option<security_assets::IdentityVerifier>,
+    security_config: Option<security_assets::SecurityApiConfig>,
 }
 
 pub fn app() -> Router {
@@ -51,7 +53,25 @@ fn app_with_state(pool: Option<PgPool>) -> Router {
     Router::new()
         .route("/health/live", get(liveness))
         .route("/health/ready", get(readiness))
-        .with_state(AppState { pool })
+        .with_state(AppState { pool, identity_verifier: None, security_config: None })
+}
+
+pub fn app_with_security(
+    pool: PgPool,
+    config: security_assets::SecurityApiConfig,
+) -> Result<Router, String> {
+    let verifier = security_assets::verifier(config.clone())
+        .map_err(|_| "failed to initialize OIDC/OpenBao HTTPS client".to_owned())?;
+    Ok(Router::new()
+        .route("/health/live", get(liveness))
+        .route("/health/ready", get(readiness))
+        .route("/v1/security-assets", post(security_assets::create_security_asset))
+        .route("/v1/security-assets/{asset_id}", get(security_assets::get_security_asset))
+        .with_state(AppState {
+            pool: Some(pool),
+            identity_verifier: Some(verifier),
+            security_config: Some(config),
+        }))
 }
 
 async fn liveness() -> Json<serde_json::Value> {
@@ -81,6 +101,7 @@ async fn readiness(State(state): State<AppState>) -> (StatusCode, Json<serde_jso
 }
 
 pub mod postgres;
+pub mod security_assets;
 
 /// Exact SQLx decoding for DB-issued Tenant Assertion v1 challenge context.
 pub mod tenant_assertion;
