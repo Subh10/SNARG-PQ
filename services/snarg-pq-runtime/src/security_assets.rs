@@ -8,7 +8,7 @@ use axum::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jsonwebtoken::{
-    Algorithm, DecodingKey, Header, Validation, decode, decode_header,
+    Algorithm, DecodingKey, Validation, decode, decode_header,
     jwk::JwkSet,
 };
 use serde::{Deserialize, Serialize};
@@ -101,7 +101,7 @@ struct TransitSignData {
 }
 
 #[derive(Clone)]
-struct IdentityVerifier {
+pub(crate) struct IdentityVerifier {
     config: SecurityApiConfig,
     http: reqwest::Client,
 }
@@ -386,6 +386,6 @@ pub async fn get_security_asset(
     }
 }
 
-pub fn verifier(config: SecurityApiConfig) -> Result<IdentityVerifier, reqwest::Error> {
+pub(crate) fn verifier(config: SecurityApiConfig) -> Result<IdentityVerifier, reqwest::Error> {
     IdentityVerifier::new(config)
 }
