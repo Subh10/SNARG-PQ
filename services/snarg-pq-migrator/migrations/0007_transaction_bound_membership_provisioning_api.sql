@@ -56,6 +56,7 @@ BEGIN
     END IF;
     IF p_target_issuer IS NULL OR octet_length(p_target_issuer) NOT BETWEEN 1 AND 512
        OR p_target_subject IS NULL OR octet_length(p_target_subject) NOT BETWEEN 1 AND 512
+       OR p_target_principal_type IS NULL
        OR p_target_principal_type NOT IN ('human', 'service', 'worker')
        OR p_correlation_id IS NULL
        OR (p_request_id IS NOT NULL AND octet_length(p_request_id) NOT BETWEEN 1 AND 160)
