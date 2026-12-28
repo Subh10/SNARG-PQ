@@ -56,7 +56,11 @@ async fn rejected_call(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     payload: &[u8],
     signature: &[u8],
+    tenant: &str,
     subject: &str,
+    issuer: &str,
+    audience: &str,
+    scope: &str,
 ) {
     sqlx::query("SAVEPOINT rejected_verification")
         .execute(&mut **tx)
@@ -67,11 +71,11 @@ async fn rejected_call(
     )
     .bind(payload)
     .bind(signature)
-    .bind(TENANT)
+    .bind(tenant)
     .bind(subject)
-    .bind(ISSUER)
-    .bind(AUDIENCE)
-    .bind(SCOPE)
+    .bind(issuer)
+    .bind(audience)
+    .bind(scope)
     .fetch_one(&mut **tx)
     .await;
     assert!(result.is_err(), "invalid assertion unexpectedly verified");
@@ -198,11 +202,15 @@ async fn production_verifier_authenticates_dynamic_challenge_and_enforces_runtim
 
     let mut invalid_signature = signature.clone();
     invalid_signature[0] ^= 1;
-    rejected_call(&mut tx, &payload, &invalid_signature, SUBJECT).await;
+    rejected_call(&mut tx, &payload, &invalid_signature, TENANT, SUBJECT, ISSUER, AUDIENCE, SCOPE).await;
     let mut tampered_payload = payload.clone();
     tampered_payload[12] ^= 1;
-    rejected_call(&mut tx, &tampered_payload, &signature, SUBJECT).await;
-    rejected_call(&mut tx, &payload, &signature, "wrong-subject").await;
+    rejected_call(&mut tx, &tampered_payload, &signature, TENANT, SUBJECT, ISSUER, AUDIENCE, SCOPE).await;
+    rejected_call(&mut tx, &payload, &signature, "wrong-tenant", SUBJECT, ISSUER, AUDIENCE, SCOPE).await;
+    rejected_call(&mut tx, &payload, &signature, TENANT, "wrong-subject", ISSUER, AUDIENCE, SCOPE).await;
+    rejected_call(&mut tx, &payload, &signature, TENANT, SUBJECT, "https://wrong-issuer.example", AUDIENCE, SCOPE).await;
+    rejected_call(&mut tx, &payload, &signature, TENANT, SUBJECT, ISSUER, "wrong-audience", SCOPE).await;
+    rejected_call(&mut tx, &payload, &signature, TENANT, SUBJECT, ISSUER, AUDIENCE, "wrong.scope").await;
 
     let verified = sqlx::query(
         "SELECT * FROM snarg_identity.verify_and_consume_tenant_assertion_v1(             $1, $2, $3, $4, 1, $5, $6, $7)",
@@ -247,6 +255,40 @@ async fn production_verifier_authenticates_dynamic_challenge_and_enforces_runtim
         .await
         .expect("read consumed challenge identifier")
     );
+
+    // A second backend cannot race the still-locked challenge. Its bounded
+    // statement timeout must fire while the first transaction retains the
+    // challenge row lock; after commit, the replay path is rejected below.
+    let mut concurrent_connection = PgConnection::connect(&url)
+        .await
+        .expect("open second backend for concurrent replay test");
+    let mut concurrent = concurrent_connection
+        .begin()
+        .await
+        .expect("begin concurrent replay transaction");
+    sqlx::query("SET LOCAL ROLE snarg_identity_runtime")
+        .execute(&mut *concurrent)
+        .await
+        .expect("assume runtime on second backend");
+    sqlx::query("SET LOCAL statement_timeout = '300ms'")
+        .execute(&mut *concurrent)
+        .await
+        .expect("bound concurrent challenge lock wait");
+    let concurrent_result = sqlx::query(
+        "SELECT * FROM snarg_identity.verify_and_consume_tenant_assertion_v1(             $1, $2, $3, $4, 1::smallint, $5, $6, $7)",
+    )
+    .bind(&payload)
+    .bind(&signature)
+    .bind(TENANT)
+    .bind(SUBJECT)
+    .bind(ISSUER)
+    .bind(AUDIENCE)
+    .bind(SCOPE)
+    .fetch_one(&mut *concurrent)
+    .await;
+    assert!(concurrent_result.is_err(), "concurrent replay bypassed challenge row lock");
+    concurrent.rollback().await.expect("rollback timed-out concurrent replay");
+    concurrent_connection.close().await.expect("close second backend");
 
     tx.commit().await.expect("commit verified assertion and consumed challenge");
 
