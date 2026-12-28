@@ -9,7 +9,11 @@ during startup.
 The first candidate production migration creates the dedicated
 `snarg_identity` schema and immutable trust-anchor scope/revision registry.
 The second candidate migration adds digest-only, transaction-scoped Tenant
-Assertion v1 challenge storage and protected issue/consume functions. Both
+Assertion v1 challenge storage and protected issue/consume functions. The
+third adds a SECURITY DEFINER verifier that resolves the registered key,
+authenticates the exact payload bytes, binds all signed claims to independent
+identity expectations and the issuing challenge, and consumes the challenge
+only after successful verification. Both
 objects are owned by `snarg_identity_owner`; neither migration grants
 privileges to runtime identities. Both migrations are under review and are
 not authorized for production execution.
@@ -23,11 +27,14 @@ removes the challenge; retry must issue fresh challenge material. Callers
 must resolve and lock the trusted anchor before touching the challenge row,
 preserving the approved trust-anchor -> challenge -> authority lock order.
 
-No production trusted-signature-verification API, verified-binding handoff,
-or runtime grants exist yet. The existing fixture migrations remain test-only
+The verifier returns only minimal verified identity/evidence fields; it never
+returns public-key bytes or the raw nonce. It has no runtime grants. The
+migration test uses isolated parser/verifier contract stubs to validate SQL
+ownership and privilege boundaries; the separate PG16/17 provider bootstrap
+gate must validate the real native extension and operator installation path. The existing fixture migrations remain test-only
 and are not embedded in this production migrator.
 
-The executable embeds exactly these two candidate migrations. Do not run
+The executable embeds exactly these three candidate migrations. Do not run
 them against a production database until both migrations and their PG16/17
 restricted-role acceptance tests have been reviewed and explicitly approved.
 
