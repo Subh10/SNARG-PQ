@@ -1,10 +1,10 @@
 # Production Tenant Authority Integration Plan
 
-**Status:** implementation contract for the production authority workstream; not production DDL, runtime ACL approval, or deployment authorization.
+**Status:** candidate implementation and acceptance plan; not production ACL approval, migration authorization, merge approval, or deployment authorization.
 
-**Branch:** `security/production-tenant-authority-integration`  
-**Base:** the current candidate head of PR #317 (`c6a2029`).  
-**Scope:** reconcile the canonical `snarg_control` authority model with the protected Tenant Assertion verifier before adding executable authority APIs.
+**Implementation branch:** `security/audit-outbox-claim-ack-api` (PR #321, draft/open).  
+**Base chain:** PRs #317–#320.  
+**Scope:** transaction-bound authority, audit/outbox delivery, and protected-operation acceptance.
 
 ## 1. Non-negotiable boundaries
 
@@ -14,15 +14,15 @@
 - The canonical production namespace is `snarg_control`; do not promote the experimental `aegis_authority` migration or mechanically copy the test fixture.
 - The existing canonical authority fixture is a schema reference only. Its comments explicitly prohibit treating it as a production migration.
 - Runtime roles receive no direct table access, no owner-role membership, no DDL, and no ability to set caller-controlled identity context.
-- No SECURITY DEFINER API is exposed until it derives identity from a protected binding for the current backend and top-level transaction.
+- Every SECURITY DEFINER API must derive identity from a protected binding for the current backend and top-level transaction.
 - Keep the native verifier operator-installed and `superuser = true`; do not grant runtime superuser or extension-management capability.
 - No production DDL, grants, migration, merge, or deployment is authorized by this plan.
 
 ## 2. Production identity-to-authority bridge
 
-The current protected verifier authenticates exact assertion bytes, resolves the trusted key, checks all v1 claims against independent expectations and a DB-issued challenge, and consumes the challenge. It currently returns minimal verified metadata to its caller; it does **not** persist a verifier-owned binding for later authority functions.
+The protected verifier candidate authenticates exact assertion bytes, resolves the trusted key, checks v1 claims against independent expectations and a DB-issued challenge, consumes the challenge, and writes a verifier-owned binding scoped to the current backend and top-level xid8. The binding is removed at transaction end. The PostgreSQL integration harness uses an owner-inserted binding because its provider stub cannot perform real signature verification; that harness is not proof of the production cryptographic path.
 
-The production integration must add a private binding relation under `snarg_identity`, owned by `snarg_identity_owner`. The protected verification function—not the broker runtime—must create the binding only after successful signature, claim, challenge-context, and challenge-consumption checks.
+The candidate migration adds the private binding relation under `snarg_identity`, owned by `snarg_identity_owner`. The production verification function—not the broker runtime—creates the binding only after successful signature, claim, challenge-context, and challenge-consumption checks.
 
 Required binding attributes:
 
@@ -39,7 +39,7 @@ The authority owner receives only the narrow SELECT privilege needed to read bin
 
 ## 3. Canonical authority schema
 
-A separate production migration must implement the reviewed `snarg_control` model with:
+Candidate migrations 0005–0008 implement the reviewed `snarg_control` model with:
 
 - opaque bounded tenant IDs and terminal disabled-tenant state;
 - immutable issuer + subject principals with immutable human/service/worker class;
@@ -105,3 +105,25 @@ Run the same substantive acceptance on PostgreSQL 16 and 17. Isolated fixture te
 6. Only after the above, define narrowly scoped deployment grants and a production migration/recovery contract.
 
 This document records the implementation boundary and test contract. It does not claim that any of these production authority components are implemented or accepted.
+
+## 7. Candidate implementation status (2026-12-29)
+
+| Slice | Candidate status | Evidence / boundary |
+|---|---|---|
+| Verifier-owned transaction binding | Implemented in candidate migrations 0003–0004 | Exact backend PID + xid8, ephemeral binding; cryptographic verification remains dependent on the native provider path. Provider-stub acceptance is not cryptographic proof. |
+| Canonical authority schema | Implemented in candidate migration 0005 | Separately owned snarg_control schema, membership/catalogue/epoch/decision/audit/outbox relations. |
+| Transaction-bound authorization | Implemented in candidate migration 0006 | READ COMMITTED, exact binding, canonical locks, exact permission/scope, default deny, decision + audit/outbox in transaction. |
+| Delegated membership provisioning and role administration | Implemented in candidate migrations 0007–0008 | Actor and tenant derived from the current binding; role/owner boundaries tested. |
+| Audit/outbox claim and acknowledgement | Candidate implementation in migration 0009 | Ordered per-tenant streams, bounded contiguous claims, lease token/generation fencing, exact contiguous acknowledgement. Independent archive and signed checkpoints remain absent. |
+| Runtime authorization adapter | Implemented in services/snarg-pq-runtime/src/tenant_assertion.rs | Uses caller's existing SQLx transaction; does not acquire a pool connection, commit, or retry. Production EXECUTE grants remain withheld pending explicit approval. |
+| Protected-operation atomicity | Disposable PostgreSQL acceptance added | A protected write is performed only after allow; commit persists write and decision evidence; rollback removes write, decision, audit/outbox evidence and ephemeral binding. This is a test fixture, not a production application resource integration. |
+
+The PR #321 PostgreSQL 16 and 17 restricted-migrator workflow passed on its earlier candidate head. Subsequent protected-operation test and runtime-adapter commits require a fresh complete CI pass on the latest PR head before this slice can be considered validated. The separate PostgreSQL 16 pgsodium verifier smoke remains a required check and must be confirmed green on the final head.
+
+## 8. Remaining closure gates
+
+1. Re-run the complete required workflows on the latest PR #321 head, including PostgreSQL 16 and 17 migration/protocol acceptance and the pgsodium verifier smoke.
+2. Replace the test-only protected-operation fixture with a reviewed adapter to the actual protected application operation, retaining the same pinned connection and top-level transaction.
+3. Prove the production native verifier path creates the binding; do not use owner-inserted fixture bindings as evidence for cryptographic verification.
+4. Complete exporter service, independently confirmed immutable archive persistence, signed external checkpoints, retention, restore reconciliation, alerting, and recovery drills. F-04 remains open.
+5. Review and explicitly approve narrowly scoped production runtime EXECUTE grants and deployment bootstrap. No production migration, credential, grant, merge, or deployment is authorized by this candidate work.
