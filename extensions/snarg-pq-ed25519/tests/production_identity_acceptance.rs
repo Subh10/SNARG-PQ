@@ -204,7 +204,8 @@ async fn production_verifier_authenticates_dynamic_challenge_and_enforces_runtim
     invalid_signature[0] ^= 1;
     rejected_call(&mut tx, &payload, &invalid_signature, TENANT, SUBJECT, ISSUER, AUDIENCE, SCOPE).await;
     let mut tampered_payload = payload.clone();
-    tampered_payload[12] ^= 1;
+    let last_byte = tampered_payload.len() - 1;
+    tampered_payload[last_byte] ^= 1;
     rejected_call(&mut tx, &tampered_payload, &signature, TENANT, SUBJECT, ISSUER, AUDIENCE, SCOPE).await;
     rejected_call(&mut tx, &payload, &signature, "wrong-tenant", SUBJECT, ISSUER, AUDIENCE, SCOPE).await;
     rejected_call(&mut tx, &payload, &signature, TENANT, "wrong-subject", ISSUER, AUDIENCE, SCOPE).await;
