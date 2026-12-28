@@ -124,6 +124,12 @@ printf '%s\n' 'snarg_exporter_map snarg-audit-exporter snarg_audit_exporter' | s
 sudo sed -i '1ihostssl snarg_pgsodium_smoke snarg_audit_exporter 127.0.0.1/32 cert map=snarg_exporter_map' "$PG_HBA"
 sudo pg_ctlcluster 16 main restart
 
+# Resolve fixture OIDs as the database owner: the exporter intentionally lacks
+# schema USAGE, so PostgreSQL hides the fixture relation from its catalogs.
+FIXTURE_SCHEMA_OID="$(sudo -u postgres psql -d snarg_pgsodium_smoke -Atqc \"SELECT oid FROM pg_namespace WHERE nspname = 'audit_exporter_acl_fixture'\")"
+SOURCE_AUDIT_OID="$(sudo -u postgres psql -d snarg_pgsodium_smoke -Atqc \"SELECT 'audit_exporter_acl_fixture.source_audit'::regclass::oid\")"
+[[ -n "$FIXTURE_SCHEMA_OID" && -n "$SOURCE_AUDIT_OID" ]] || { echo "FAIL: could not resolve exporter ACL fixture OIDs"; exit 1; }
+
 export PGHOST=127.0.0.1 PGPORT=5432 PGDATABASE=snarg_pgsodium_smoke PGUSER=snarg_audit_exporter
 export PGSSLMODE=verify-ca PGSSLROOTCERT="$WORK/root-ca.pem"
 export PGSSLCERT="$WORK/exporter.crt" PGSSLKEY="$WORK/exporter.key"
@@ -137,12 +143,12 @@ psql --no-psqlrc --set ON_ERROR_STOP=1 -Atqc \
 acl_result="$(psql --no-psqlrc --set ON_ERROR_STOP=1 -Atqc "
   SELECT r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication,
          r.rolbypassrls,
-         has_schema_privilege(current_user, (SELECT oid FROM pg_namespace WHERE nspname = 'audit_exporter_acl_fixture'), 'USAGE'),
-         has_table_privilege(current_user, (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'audit_exporter_acl_fixture' AND c.relname = 'source_audit'), 'SELECT'),
-         has_table_privilege(current_user, (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'audit_exporter_acl_fixture' AND c.relname = 'source_audit'), 'INSERT'),
-         has_table_privilege(current_user, (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'audit_exporter_acl_fixture' AND c.relname = 'source_audit'), 'UPDATE'),
-         has_table_privilege(current_user, (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'audit_exporter_acl_fixture' AND c.relname = 'source_audit'), 'DELETE'),
-         has_table_privilege(current_user, (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'audit_exporter_acl_fixture' AND c.relname = 'source_audit'), 'TRUNCATE')
+         has_schema_privilege(current_user, ${FIXTURE_SCHEMA_OID}::oid, 'USAGE'),
+         has_table_privilege(current_user, ${SOURCE_AUDIT_OID}::oid, 'SELECT'),
+         has_table_privilege(current_user, ${SOURCE_AUDIT_OID}::oid, 'INSERT'),
+         has_table_privilege(current_user, ${SOURCE_AUDIT_OID}::oid, 'UPDATE'),
+         has_table_privilege(current_user, ${SOURCE_AUDIT_OID}::oid, 'DELETE'),
+         has_table_privilege(current_user, ${SOURCE_AUDIT_OID}::oid, 'TRUNCATE')
   FROM pg_roles r WHERE r.rolname = current_user
 ")"
 if [[ "$acl_result" != "f|f|f|f|f|f|f|f|f|f|f" ]]; then
