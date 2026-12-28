@@ -207,7 +207,7 @@ impl Exporter {
 
         let report = AssuranceReport {
             stream_id: stream_id.to_owned(),
-            checkpoints_verified: checkpoint_count
+            checkpoints_verified: checkpoint_count,
             events_verified: all_events.len(),
             first_sequence: Some(1),
             last_sequence: Some(expected_sequence - 1),
