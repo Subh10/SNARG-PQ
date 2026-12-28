@@ -265,6 +265,49 @@ pub async fn verify_and_consume_tenant_assertion_v1(
     })
 }
 
+/// Decision returned by the transaction-bound production authority API.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TenantAuthorizationDecision {
+    pub allowed: bool,
+    pub reason_code: String,
+    pub decision_uuid: String,
+    pub authorization_epoch: i64,
+    pub catalogue_version: i64,
+}
+
+/// Request one authorization decision on the caller's existing pinned
+/// transaction. The caller must perform any protected SQL operation using
+/// this same transaction and must commit/rollback it as one unit. This helper
+/// never acquires a pool connection, commits, retries, or accepts tenant or
+/// actor identity from the caller.
+pub async fn authorize_current_operation(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    resource_key: &str,
+    action_key: &str,
+    correlation_id: &str,
+    request_id: Option<&str>,
+) -> Result<TenantAuthorizationDecision, sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT allowed, reason_code, decision_uuid::text AS decision_uuid, \
+                authorization_epoch, catalogue_version \
+           FROM snarg_control.authorize_current_operation_v1($1, $2, $3::uuid, $4)",
+    )
+    .bind(resource_key)
+    .bind(action_key)
+    .bind(correlation_id)
+    .bind(request_id)
+    .fetch_one(&mut **tx)
+    .await?;
+
+    Ok(TenantAuthorizationDecision {
+        allowed: row.try_get("allowed")?,
+        reason_code: row.try_get("reason_code")?,
+        decision_uuid: row.try_get("decision_uuid")?,
+        authorization_epoch: row.try_get("authorization_epoch")?,
+        catalogue_version: row.try_get("catalogue_version")?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,47 +354,4 @@ mod tests {
         assert!(decode_issued_challenge_context(ISSUED, ISSUED, 4242, "1").is_err());
         assert!(decode_issued_challenge_context(ISSUED, "1800000060900001", 4242, "1").is_err());
     }
-}
-
-/// Decision returned by the transaction-bound production authority API.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TenantAuthorizationDecision {
-    pub allowed: bool,
-    pub reason_code: String,
-    pub decision_uuid: String,
-    pub authorization_epoch: i64,
-    pub catalogue_version: i64,
-}
-
-/// Request one authorization decision on the caller's existing pinned
-/// transaction. The caller must perform any protected SQL operation using
-/// this same transaction and must commit/rollback it as one unit. This helper
-/// never acquires a pool connection, commits, retries, or accepts tenant or
-/// actor identity from the caller.
-pub async fn authorize_current_operation(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    resource_key: &str,
-    action_key: &str,
-    correlation_id: &str,
-    request_id: Option<&str>,
-) -> Result<TenantAuthorizationDecision, sqlx::Error> {
-    let row = sqlx::query(
-        "SELECT allowed, reason_code, decision_uuid::text AS decision_uuid, \
-                authorization_epoch, catalogue_version \
-           FROM snarg_control.authorize_current_operation_v1($1, $2, $3::uuid, $4)",
-    )
-    .bind(resource_key)
-    .bind(action_key)
-    .bind(correlation_id)
-    .bind(request_id)
-    .fetch_one(&mut **tx)
-    .await?;
-
-    Ok(TenantAuthorizationDecision {
-        allowed: row.try_get("allowed")?,
-        reason_code: row.try_get("reason_code")?,
-        decision_uuid: row.try_get("decision_uuid")?,
-        authorization_epoch: row.try_get("authorization_epoch")?,
-        catalogue_version: row.try_get("catalogue_version")?,
-    })
 }
