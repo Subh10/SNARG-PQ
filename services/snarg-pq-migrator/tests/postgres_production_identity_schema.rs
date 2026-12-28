@@ -1888,7 +1888,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
 
     let reclaimed_ack: i32 = sqlx::query_scalar(
         "SELECT acknowledged_count
-           FROM snarg_control.acknowledge_authority_audit_outbox_v1($1, $2, $3::uuid)"
+           FROM snarg_control.acknowledge_authority_audit_outbox_v1($1, $2, $3::uuid)",
     )
     .bind(vec![reclaimed[0].0])
     .bind(vec![reclaimed[0].4])
