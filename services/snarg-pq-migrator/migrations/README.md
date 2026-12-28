@@ -13,10 +13,9 @@ Assertion v1 challenge storage and protected issue/consume functions. The
 third adds a SECURITY DEFINER verifier that resolves the registered key,
 authenticates the exact payload bytes, binds all signed claims to independent
 identity expectations and the issuing challenge, and consumes the challenge
-only after successful verification. Both
-objects are owned by `snarg_identity_owner`; neither migration grants
-privileges to runtime identities. Both migrations are under review and are
-not authorized for production execution.
+only after successful verification. The identity objects are owned by `snarg_identity_owner`; the candidate
+migrations do not grant privileges to runtime identities. All candidate
+migrations are under review and are not authorized for production execution.
 
 The challenge API binds issuer, audience, and exact operation scope; derives
 backend PID and top-level `xid8` in PostgreSQL; requires READ COMMITTED; and
@@ -47,13 +46,16 @@ ownership and privilege boundaries; the separate PG16/17 provider bootstrap
 gate must validate the real native extension and operator installation path. The existing fixture migrations remain test-only
 and are not embedded in this production migrator.
 
-The executable embeds exactly these three candidate migrations. Do not run
-them against a production database until both migrations and their PG16/17
-restricted-role acceptance tests have been reviewed and explicitly approved.
+The executable embeds seven candidate migrations (0001–0007): four identity
+migrations followed by the production tenant-authority schema (0005),
+transaction-bound authorization API (0006), and membership provisioning API
+(0007). All seven remain candidate migrations. Do not run them against a production database until the complete
+set and its PG16/17 restricted-role acceptance tests have been reviewed and
+explicitly approved.
 
 ## Configuration
 
-Once approved migrations are added:
+When the candidate migration set is approved for deployment:
 
 - `SNARG_PQ_MIGRATOR_DATABASE_URL` is required and must identify the dedicated
   deployment migration identity. TLS certificate verification is mandatory
@@ -93,8 +95,9 @@ The deployment bootstrap contract includes a dedicated
   PostgreSQL extension.
 
 This is a prerequisite contract, not evidence that the production identity
-schema, trust-anchor registry, challenge store, verified-binding table, or
-SECURITY DEFINER verifier has been deployed.
+schema, trust-anchor registry, challenge store, authority-consumable verified-
+binding table, SECURITY DEFINER verifier, tenant-authority schema, or
+transaction-bound authorization API has been deployed.
 
 ## Required validation before production use
 
@@ -104,8 +107,9 @@ runner contention, lock timeout, cancellation/connection-drop lock release,
 ledger/schema-owner privileges, and rejection of an incorrect migration role.
 The role/ledger ownership split must be proven in PostgreSQL rather than assumed.
 
-This executable is not production-ready until those tests pass and an approved
-canonical migration set exists.
+The candidate migration set is not production-ready until the required
+restricted-role acceptance tests pass and the complete canonical migration
+set receives explicit deployment approval.
 
 ### Bootstrap prerequisite for the first identity schema
 
@@ -118,3 +122,49 @@ revoke it immediately after successful creation. Do not leave database-level
 `CREATE` on the identity owner or any runtime role. The PG16/17 integration
 test models this temporary grant and verifies it is removed. Subsequent
 migrations do not need the database-level grant once the schema exists.
+
+
+## Production tenant authority schema (candidate migration 0005)
+
+The executable now embeds five candidate migrations: four identity migrations and the production-authored `0005_production_tenant_authority_schema.sql`. Migration 0005 creates `snarg_control` under the pre-provisioned `snarg_control_owner` and establishes tenant, principal and membership lifecycle constraints; exact permission catalogue tables; transaction-correlated authorization decision evidence; actor-attributed membership-role grant metadata; and append-only audit plus transactional outbox foundations.
+
+Migration 0005 deliberately does **not** implement epoch-bumping mutation triggers or authorization/provisioning SECURITY DEFINER APIs. The existing fixture epoch/catalogue triggers are not safe to promote because they do not enforce the canonical pre-lock order. No runtime role or PUBLIC receives table, sequence, schema, or function grants. Transaction-bound authorization, lock-enforcing APIs, controlled epoch mutation, audit export/checkpointing, and protected-operation enforcement remain separate gates.
+
+Do not run any candidate migration against a production database until all migrations and their PG16/17 restricted-role acceptance tests have been reviewed and explicitly approved.
+
+
+### Temporary database CREATE prerequisite for migration 0005
+
+The first `snarg_control` schema creation uses `SET LOCAL ROLE snarg_control_owner`; PostgreSQL therefore requires that owner to hold `CREATE` on the current database at migration time. The deployment bootstrap must grant this privilege temporarily, apply the schema-creation migration, and revoke it immediately afterward. Do not retain database-level `CREATE` on the authority owner or any runtime identity. The restricted-migrator integration test models this temporary grant and verifies revocation.
+
+
+## Transaction-bound tenant authorization API (candidate migration 0006)
+
+Migration `0006_transaction_bound_tenant_authorization_api.sql` adds a per-membership version and an owner-controlled `authorize_current_operation_v1` SECURITY DEFINER entry point. It reads the identity binding only by the current PostgreSQL backend PID and top-level xid8, maps the verified actor class, and applies the canonical principal → tenant → membership → catalogue singleton → catalogue source → tenant authority-state lock order. It compares the signed membership version to the membership row (not the tenant-wide authorization epoch), checks exact `resource.action` scope and active role/permission grants, and writes an immutable decision whose audit/outbox records are emitted in the same transaction.
+
+No runtime EXECUTE grant is issued. The API remains unavailable to application identities until PG16/17 restricted-role and adversarial acceptance, lock-order review, and protected-operation integration are complete. The decision API records a decision; it does not itself wrap or enforce a protected application operation.
+
+
+## Transaction-bound membership provisioning API (candidate migration 0007)
+
+Migration `0007_transaction_bound_membership_provisioning_api.sql` adds an
+owner-controlled membership provisioning entry point. It derives the actor
+and tenant only from the current verifier binding, requires the exact
+`tenant.memberships.provision` operation scope and delegated permission,
+locks actor and target principals in primary-key order before tenant and
+membership rows, then locks the catalogue and tenant authority state. It
+records the authorization decision and, on allow, creates the membership,
+bumps the tenant authorization epoch, and emits audit/outbox evidence in the
+same transaction.
+
+The target principal must already exist and be active; the API does not create
+principals or bootstrap a first administrator. The function has no PUBLIC or
+runtime EXECUTE grant. Role grant/revocation, principal/tenant lifecycle APIs,
+and restricted-role adversarial acceptance remain separate gates.
+
+
+## Transaction-bound membership-role administration API (candidate migration 0008)
+
+Migration `0008_transaction_bound_membership_role_administration_api.sql` adds a single owner-controlled delegated API for role grants and revocations. The operation is selected as either `grant` or `revoke` and must match the exact signed scope `tenant.membership_roles.grant` or `tenant.membership_roles.revoke`; the acting membership must hold the corresponding active catalogue permission. The actor and target principals are locked in primary-key order, followed by tenant and membership rows, the catalogue singleton, assignment/catalogue source rows, and tenant authority state.
+
+Role assignments become retained episodes with generated assignment IDs. Revocation closes the active episode; a later grant creates a new row rather than overwriting history. Each successful change increments the target membership version and tenant authorization epoch and emits decision, audit, and outbox evidence in the same transaction. The API has no PUBLIC or runtime EXECUTE grant. It does not authorize application protected writes, and it remains a candidate migration pending PostgreSQL 16/17 adversarial acceptance and security review.

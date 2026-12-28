@@ -1,7 +1,7 @@
 //! Real PostgreSQL acceptance for the production Tenant Assertion runtime API.
 //!
 //! The bootstrap script installs the native provider and applies migrations
-//! 0001-0003 before invoking this test. Every assertion is signed dynamically
+//! 0001-0004 before invoking this test. Every assertion is signed dynamically
 //! from the challenge returned by the live PostgreSQL transaction.
 
 use std::env;
@@ -137,7 +137,7 @@ async fn production_runtime_api_authenticates_dynamic_challenges_and_enforces_da
     sqlx::query(
         "GRANT EXECUTE ON FUNCTION \
          snarg_identity.issue_tenant_assertion_challenge(bytea,text,text,text), \
-         snarg_identity.verify_and_consume_tenant_assertion_v1(bytea,bytea,text,text,smallint,text,text,text) \
+         snarg_identity.verify_and_bind_tenant_assertion_v1(bytea,bytea,text,text,smallint,text,text,text) \
          TO snarg_identity_runtime",
     )
     .execute(&mut connection)
@@ -230,6 +230,44 @@ async fn production_runtime_api_authenticates_dynamic_challenges_and_enforces_da
     assert!(!verified.verified_at.is_empty());
     // VerifiedTenantAssertion deliberately has no public-key or raw-nonce field.
 
+    let runtime_can_read_binding: bool = sqlx::query_scalar(
+        "SELECT has_table_privilege(
+             current_user,
+             'snarg_identity.verified_tenant_assertion_bindings',
+             'SELECT'
+         )",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .expect("inspect runtime binding-table privilege");
+    assert!(
+        !runtime_can_read_binding,
+        "runtime must not directly read verifier-owned identity bindings"
+    );
+
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *tx)
+        .await
+        .expect("assume authority owner to inspect transaction binding");
+    let binding: (String, String, i16, String, String) = sqlx::query_as(
+        "SELECT tenant_id, subject_id, actor_type, issuer, operation_scope
+         FROM snarg_identity.verified_tenant_assertion_bindings
+         WHERE backend_pid = pg_backend_pid()
+           AND transaction_id = pg_current_xact_id()",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .expect("authority owner reads binding only in the verifying transaction");
+    assert_eq!(binding.0, TENANT);
+    assert_eq!(binding.1, SUBJECT);
+    assert_eq!(binding.2, 1);
+    assert_eq!(binding.3, ISSUER);
+    assert_eq!(binding.4, SCOPE);
+    sqlx::query("SET LOCAL ROLE snarg_identity_runtime")
+        .execute(&mut *tx)
+        .await
+        .expect("restore restricted application runtime role");
+
     // A second backend cannot race the still-locked challenge. Its bounded
     // statement timeout must fire while the first transaction retains the
     // challenge row lock; after commit, replay is rejected below.
@@ -260,6 +298,36 @@ async fn production_runtime_api_authenticates_dynamic_challenges_and_enforces_da
     concurrent_connection.close().await.expect("close second backend");
 
     tx.commit().await.expect("commit verified assertion and consumed challenge");
+
+    // Deferred cleanup removes the ephemeral identity binding at commit.
+    let mut cleanup_check = connection
+        .begin()
+        .await
+        .expect("begin post-commit binding cleanup check");
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *cleanup_check)
+        .await
+        .expect("assume authority owner for binding cleanup check");
+    let stale_binding_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1
+             FROM snarg_identity.verified_tenant_assertion_bindings
+             WHERE backend_pid = $1 AND transaction_id = $2::xid8
+         )",
+    )
+    .bind(live_context.0)
+    .bind(&live_context.1)
+    .fetch_one(&mut *cleanup_check)
+    .await
+    .expect("inspect committed transaction binding cleanup");
+    assert!(
+        !stale_binding_exists,
+        "verified identity binding must not survive its top-level transaction"
+    );
+    cleanup_check
+        .commit()
+        .await
+        .expect("commit binding cleanup inspection");
 
     // A committed assertion cannot be replayed in a later transaction.
     let mut replay = connection.begin().await.expect("begin replay transaction");

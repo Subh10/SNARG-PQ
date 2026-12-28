@@ -25,6 +25,10 @@ psql_admin=("$psql_bin" -X -h 127.0.0.1 -p "$port" -U "$admin_user" -v ON_ERROR_
 "${psql_admin[@]}" -d postgres <<'SQL'
 DO $roles$
 BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'snarg_control_owner') THEN
+    CREATE ROLE snarg_control_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+      NOREPLICATION NOBYPASSRLS NOINHERIT;
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'snarg_identity_owner') THEN
     CREATE ROLE snarg_identity_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
       NOREPLICATION NOBYPASSRLS NOINHERIT;
@@ -208,7 +212,8 @@ SQL
 for migration in \
   services/snarg-pq-migrator/migrations/0001_production_identity_trust_anchor_registry.sql \
   services/snarg-pq-migrator/migrations/0002_production_transaction_scoped_tenant_assertion_challenges.sql \
-  services/snarg-pq-migrator/migrations/0003_production_tenant_assertion_verifier.sql; do
+  services/snarg-pq-migrator/migrations/0003_production_tenant_assertion_verifier.sql \
+  services/snarg-pq-migrator/migrations/0004_transaction_bound_verified_identity_binding.sql; do
   "${psql_admin[@]}" -1 -d snarg_identity_bootstrap_gate -f "$migration"
 done
 "${psql_admin[@]}" -d postgres -c \

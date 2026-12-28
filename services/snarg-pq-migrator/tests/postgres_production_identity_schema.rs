@@ -8,6 +8,86 @@ const LEDGER_SCHEMA: &str = "snarg_identity_migration_ledger";
 const TEST_PASSWORD: &str = "snarg_identity_migrator_test_only";
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
+async fn bind_authority_test_identity(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    scope: &str,
+    nonce_hex: &str,
+    decision_hex: &str,
+) {
+    let _: Vec<u8> = sqlx::query_scalar(
+        "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+             'https://issuer.example', 'key-v1', 'snarg-api'
+         )",
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .expect("lock registered trust anchor before authority challenge");
+    let issue_sql = format!(
+        "SELECT issued_challenge_id FROM snarg_identity.issue_tenant_assertion_challenge(
+            decode(repeat('{nonce_hex}', 32), 'hex'),
+            'https://issuer.example', 'snarg-api', $1
+         )"
+    );
+    let issued: i64 = sqlx::query_scalar(&issue_sql)
+        .bind(scope)
+        .fetch_one(&mut **tx)
+        .await
+        .expect("issue transaction-bound authority challenge");
+    let consume_sql = format!(
+        "SELECT consumed_challenge_id FROM snarg_identity.consume_tenant_assertion_challenge(
+            decode(repeat('{nonce_hex}', 32), 'hex'),
+            'https://issuer.example', 'snarg-api', $1
+         )"
+    );
+    let consumed: i64 = sqlx::query_scalar(&consume_sql)
+        .bind(scope)
+        .fetch_one(&mut **tx)
+        .await
+        .expect("consume transaction-bound authority challenge");
+    assert_eq!(issued, consumed);
+    let (pid, xid): (i32, String) =
+        sqlx::query_as("SELECT pg_backend_pid(), pg_current_xact_id()::text")
+            .fetch_one(&mut **tx)
+            .await
+            .expect("read exact backend and top-level xid8");
+    let (anchor_id, anchor_version): (i64, i64) = sqlx::query_as(
+        "SELECT trust_anchor_id, record_version
+           FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+               'https://issuer.example', 'key-v1', 'snarg-api'
+           )",
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .expect("read trust-anchor identity and version");
+    sqlx::query("SET LOCAL ROLE snarg_identity_owner")
+        .execute(&mut **tx)
+        .await
+        .expect("assume verifier owner for test binding");
+    let insert_sql = format!(
+        "INSERT INTO snarg_identity.verified_tenant_assertion_bindings (
+            backend_pid, transaction_id, consumed_challenge_id, tenant_id,
+            subject_id, actor_type, issuer, audience, operation_scope,
+            membership_version, trust_anchor_id, trust_anchor_record_version,
+            assertion_decision_id, nonce_sha256, verified_at
+         ) VALUES (
+            $1, $2::xid8, $3, 'authority-test', 'actor-1', 1,
+            'https://issuer.example', 'snarg-api', $4, '1', $5, $6,
+            decode('{decision_hex}', 'hex'),
+            decode(repeat('{nonce_hex}', 32), 'hex'), clock_timestamp()
+         )"
+    );
+    sqlx::query(&insert_sql)
+        .bind(pid)
+        .bind(&xid)
+        .bind(consumed)
+        .bind(scope)
+        .bind(anchor_id)
+        .bind(anchor_version)
+        .execute(&mut **tx)
+        .await
+        .expect("insert verifier-owned transaction-bound test evidence");
+}
+
 #[tokio::test]
 async fn production_identity_registry_is_owned_and_closed_to_public() {
     let Ok(database_url) = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL") else {
@@ -22,6 +102,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut connection)
         .await
         .expect("remove prior provider test schema");
+    sqlx::query("DROP SCHEMA IF EXISTS snarg_control CASCADE")
+        .execute(&mut connection)
+        .await
+        .expect("remove prior authority schema");
     sqlx::query("DROP SCHEMA IF EXISTS snarg_identity CASCADE")
         .execute(&mut connection)
         .await
@@ -30,13 +114,24 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut connection)
         .await
         .expect("remove prior isolated ledger schema");
-    for role in [MIGRATOR_ROLE, "snarg_identity_owner", LEDGER_OWNER] {
+    for role in [
+        MIGRATOR_ROLE,
+        "snarg_identity_owner",
+        "snarg_control_owner",
+        LEDGER_OWNER,
+    ] {
         sqlx::query(&format!("DROP ROLE IF EXISTS {role}"))
             .execute(&mut connection)
             .await
             .expect("remove prior identity migration role");
     }
 
+    sqlx::query(
+        "CREATE ROLE snarg_control_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create separate control authority owner role");
     sqlx::query(
         "CREATE ROLE snarg_identity_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
     )
@@ -88,6 +183,12 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .execute(&mut connection)
     .await
     .expect("grant SET-only identity-owner capability");
+    sqlx::query(&format!(
+        "GRANT snarg_control_owner TO {MIGRATOR_ROLE} WITH INHERIT FALSE, SET TRUE"
+    ))
+    .execute(&mut connection)
+    .await
+    .expect("grant SET-only control-owner capability");
 
     sqlx::query(&format!(
         "CREATE SCHEMA {LEDGER_SCHEMA} AUTHORIZATION {LEDGER_OWNER}"
@@ -128,16 +229,19 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .execute(&mut connection)
     .await
     .expect("grant SQLx ledger DML");
-    let grant_create: String = sqlx::query_scalar(
-        "SELECT format('GRANT CREATE ON DATABASE %I TO snarg_identity_owner', current_database())",
-    )
-    .fetch_one(&mut connection)
-    .await
-    .expect("build temporary database CREATE grant");
-    sqlx::query(&grant_create)
-        .execute(&mut connection)
+    for owner in ["snarg_identity_owner", "snarg_control_owner"] {
+        let grant_create: String = sqlx::query_scalar(
+            "SELECT format('GRANT CREATE ON DATABASE %I TO %I', current_database(), $1)",
+        )
+        .bind(owner)
+        .fetch_one(&mut connection)
         .await
-        .expect("temporarily permit identity owner to create its schema");
+        .expect("build temporary database CREATE grant");
+        sqlx::query(&grant_create)
+            .execute(&mut connection)
+            .await
+            .expect("temporarily permit schema owner to create its schema");
+    }
 
     let database_url = std::env::var("SNARG_PQ_MIGRATOR_TEST_DATABASE_URL")
         .expect("test database URL was checked above");
@@ -158,26 +262,214 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .expect("run production identity migration as restricted migrator");
     migrator.close().await.expect("close restricted migrator");
 
-    let revoke_create: String = sqlx::query_scalar(
-        "SELECT format('REVOKE CREATE ON DATABASE %I FROM snarg_identity_owner', current_database())",
+    for owner in ["snarg_identity_owner", "snarg_control_owner"] {
+        let revoke_create: String = sqlx::query_scalar(
+            "SELECT format('REVOKE CREATE ON DATABASE %I FROM %I', current_database(), $1)",
+        )
+        .bind(owner)
+        .fetch_one(&mut connection)
+        .await
+        .expect("build temporary database CREATE revoke");
+        sqlx::query(&revoke_create)
+            .execute(&mut connection)
+            .await
+            .expect("remove temporary database CREATE privilege");
+        let owner_retains_database_create: bool =
+            sqlx::query_scalar("SELECT has_database_privilege($1, current_database(), 'CREATE')")
+                .bind(owner)
+                .fetch_one(&mut connection)
+                .await
+                .expect("inspect temporary database CREATE grant removal");
+        assert!(
+            !owner_retains_database_create,
+            "schema owner must not retain database CREATE"
+        );
+    }
+
+    let authority_schema_owner: String = sqlx::query_scalar(
+        "SELECT r.rolname FROM pg_namespace n JOIN pg_roles r ON r.oid = n.nspowner WHERE n.nspname = 'snarg_control'",
     )
     .fetch_one(&mut connection)
     .await
-    .expect("build temporary database CREATE revoke");
-    sqlx::query(&revoke_create)
+    .expect("inspect production authority schema owner");
+    assert_eq!(authority_schema_owner, "snarg_control_owner");
+
+    let authority_public_access: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_namespace n, LATERAL aclexplode(COALESCE(n.nspacl, acldefault('n', n.nspowner))) a WHERE n.nspname = 'snarg_control' AND a.grantee = 0 AND a.privilege_type IN ('USAGE', 'CREATE'))",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect production authority schema PUBLIC ACL");
+    assert!(
+        !authority_public_access,
+        "PUBLIC must not access authority schema"
+    );
+
+    sqlx::query(
+        "INSERT INTO snarg_control.tenants (tenant_id, display_name, status) VALUES ('authority-test', 'Authority Test', 'active')",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create tenant and initialize authority epoch");
+    let initialized_epoch: i64 = sqlx::query_scalar(
+        "SELECT authorization_epoch FROM snarg_control.tenant_authority_state WHERE tenant_id = 'authority-test'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("verify tenant authority state initialization");
+    assert_eq!(initialized_epoch, 1);
+
+    sqlx::query(
+        "INSERT INTO snarg_control.principals (issuer, subject, principal_type, status) VALUES ('https://issuer.example', 'actor-1', 'human', 'active')",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create authority test principal");
+    let principal_id: i64 = sqlx::query_scalar(
+        "SELECT principal_id FROM snarg_control.principals WHERE issuer = 'https://issuer.example' AND subject = 'actor-1'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("resolve authority test principal");
+    sqlx::query(
+        "INSERT INTO snarg_control.memberships (tenant_id, principal_id, status) VALUES ('authority-test', $1, 'active')",
+    )
+    .bind(principal_id)
+    .execute(&mut connection)
+    .await
+    .expect("create authority test membership");
+    let membership_id: i64 = sqlx::query_scalar(
+        "SELECT membership_id FROM snarg_control.memberships WHERE tenant_id = 'authority-test' AND principal_id = $1",
+    )
+    .bind(principal_id)
+    .fetch_one(&mut connection)
+    .await
+    .expect("resolve authority test membership");
+
+    let role_id: i64 = sqlx::query_scalar(
+        "INSERT INTO snarg_control.roles (role_key, status)
+         VALUES ('telemetry_reader', 'active')
+         RETURNING role_id",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("create active telemetry reader role");
+    let permission_id: i64 = sqlx::query_scalar(
+        "INSERT INTO snarg_control.permissions (resource_key, action_key, status)
+         VALUES ('telemetry.events', 'read', 'active')
+         RETURNING permission_id",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("create exact telemetry read permission");
+    sqlx::query(
+        "INSERT INTO snarg_control.role_permissions (role_id, permission_id)
+         VALUES ($1, $2)",
+    )
+    .bind(role_id)
+    .bind(permission_id)
+    .execute(&mut connection)
+    .await
+    .expect("bind exact permission to role");
+    sqlx::query(
+        "INSERT INTO snarg_control.permissions (resource_key, action_key, status)
+         VALUES ('tenant.memberships', 'provision', 'active')",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create delegated membership provisioning permission");
+    sqlx::query(
+        "INSERT INTO snarg_control.role_permissions (role_id, permission_id)
+         SELECT $1, permission_id FROM snarg_control.permissions
+          WHERE resource_key = 'tenant.memberships' AND action_key = 'provision'",
+    )
+    .bind(role_id)
+    .execute(&mut connection)
+    .await
+    .expect("delegate membership provisioning to test actor role");
+
+    sqlx::query(
+        "INSERT INTO snarg_control.permissions (resource_key, action_key, status)
+         VALUES ('tenant.membership_roles', 'grant', 'active'),
+                ('tenant.membership_roles', 'revoke', 'active')",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create delegated membership-role administration permissions");
+    sqlx::query(
+        "INSERT INTO snarg_control.role_permissions (role_id, permission_id)
+         SELECT $1, permission_id FROM snarg_control.permissions
+          WHERE resource_key = 'tenant.membership_roles'
+            AND action_key IN ('grant', 'revoke')",
+    )
+    .bind(role_id)
+    .execute(&mut connection)
+    .await
+    .expect("delegate membership-role grant and revoke to test actor role");
+    sqlx::query(
+        "INSERT INTO snarg_control.principals (issuer, subject, principal_type, status)
+         VALUES ('https://issuer.example', 'target-1', 'human', 'active')",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("create pre-existing target principal for provisioning acceptance");
+    sqlx::query(
+        "INSERT INTO snarg_control.membership_roles (tenant_id, membership_id, role_id)
+         VALUES ('authority-test', $1, $2)",
+    )
+    .bind(membership_id)
+    .bind(role_id)
+    .execute(&mut connection)
+    .await
+    .expect("grant telemetry reader role to membership");
+
+    sqlx::query(
+        "INSERT INTO snarg_control.authorization_decisions (
+            backend_pid, transaction_id, consumed_challenge_id, assertion_decision_id,
+            trust_anchor_id, trust_anchor_record_version, tenant_id, principal_id,
+            membership_id, membership_version, actor_issuer, actor_subject, actor_type, resource_key,
+            action_key, allowed, reason_code, authorization_epoch, catalogue_version,
+            correlation_id
+         ) VALUES (
+            pg_backend_pid(), pg_current_xact_id(), 1, decode(repeat('ab', 16), 'hex'),
+            1, 1, 'authority-test', $1, $2, 1, 'https://issuer.example', 'actor-1',
+            'human', 'telemetry.events', 'read', true, 'policy_allow', 1, 1,
+            '11111111-1111-4111-8111-111111111111'
+         )",
+    )
+    .bind(principal_id)
+    .bind(membership_id)
+    .execute(&mut connection)
+    .await
+    .expect("insert authorization decision and atomically emit audit/outbox");
+    let decision_audit_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM snarg_control.authority_audit WHERE event_type = 'authorization.decision' AND tenant_id = 'authority-test'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("verify authorization decision audit");
+    let decision_outbox_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM snarg_control.authority_audit_outbox WHERE event_type = 'authorization.decision'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("verify authorization decision outbox");
+    assert_eq!(decision_audit_count, 1);
+    assert_eq!(decision_outbox_count, 1);
+
+    let decision_mutation = sqlx::query(
+        "UPDATE snarg_control.authorization_decisions SET allowed = false WHERE tenant_id = 'authority-test'",
+    )
+    .execute(&mut connection)
+    .await;
+    assert!(
+        decision_mutation.is_err(),
+        "authorization decisions must be append-only"
+    );
+    sqlx::query("ROLLBACK")
         .execute(&mut connection)
         .await
-        .expect("remove temporary database CREATE privilege");
-    let owner_retains_database_create: bool = sqlx::query_scalar(
-        "SELECT has_database_privilege('snarg_identity_owner', current_database(), 'CREATE')",
-    )
-    .fetch_one(&mut connection)
-    .await
-    .expect("inspect temporary database CREATE grant removal");
-    assert!(
-        !owner_retains_database_create,
-        "identity owner must not retain database CREATE after schema bootstrap"
-    );
+        .expect("clear expected append-only decision error");
 
     let schema_owner: String = sqlx::query_scalar(
         "SELECT r.rolname FROM pg_namespace n
@@ -283,6 +575,20 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         !public_can_verify,
         "PUBLIC must not execute the protected verifier"
     );
+    let public_can_bind: bool = sqlx::query_scalar(
+        "SELECT has_function_privilege(
+             'public',
+             'snarg_identity.verify_and_bind_tenant_assertion_v1(bytea,bytea,text,text,smallint,text,text,text)',
+             'EXECUTE'
+         )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect verifier-owned binding wrapper PUBLIC execution");
+    assert!(
+        !public_can_bind,
+        "PUBLIC must not execute the verifier-owned binding wrapper"
+    );
 
     sqlx::query(
         "CREATE ROLE snarg_identity_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT",
@@ -290,6 +596,161 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .execute(&mut connection)
     .await
     .expect("create restricted runtime identity");
+
+    let runtime_authority_schema_access: bool = sqlx::query_scalar(
+        "SELECT has_schema_privilege('snarg_identity_runtime', 'snarg_control', 'USAGE')",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect runtime authority schema access");
+    assert!(
+        !runtime_authority_schema_access,
+        "runtime must not access authority schema"
+    );
+
+    let authorization_function_owner: String = sqlx::query_scalar(
+        "SELECT r.rolname FROM pg_proc p
+         JOIN pg_namespace n ON n.oid = p.pronamespace
+         JOIN pg_roles r ON r.oid = p.proowner
+         WHERE n.nspname = 'snarg_control'
+           AND p.proname = 'authorize_current_operation_v1'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect transaction-bound authorization function owner");
+    assert_eq!(authorization_function_owner, "snarg_control_owner");
+
+    let authorization_function_is_definer: bool = sqlx::query_scalar(
+        "SELECT p.prosecdef FROM pg_proc p
+         JOIN pg_namespace n ON n.oid = p.pronamespace
+         WHERE n.nspname = 'snarg_control'
+           AND p.proname = 'authorize_current_operation_v1'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect authorization SECURITY DEFINER flag");
+    assert!(authorization_function_is_definer);
+
+    let authorization_function_search_path: Option<Vec<String>> = sqlx::query_scalar(
+        "SELECT p.proconfig FROM pg_proc p
+         JOIN pg_namespace n ON n.oid = p.pronamespace
+         WHERE n.nspname = 'snarg_control'
+           AND p.proname = 'authorize_current_operation_v1'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect authorization function search_path");
+    assert!(
+        authorization_function_search_path
+            .unwrap_or_default()
+            .iter()
+            .any(|setting| setting == "search_path=pg_catalog, snarg_control, snarg_identity"),
+        "authorization SECURITY DEFINER function must pin its search_path"
+    );
+
+    let public_can_authorize: bool = sqlx::query_scalar(
+        "SELECT has_function_privilege(
+             'public',
+             'snarg_control.authorize_current_operation_v1(text,text,uuid,text)',
+             'EXECUTE'
+         )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect authorization API PUBLIC execution");
+    assert!(
+        !public_can_authorize,
+        "PUBLIC must not execute authorization API"
+    );
+
+    let wrong_authority_owners: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_roles r ON r.oid = c.relowner WHERE n.nspname = 'snarg_control' AND c.relkind IN ('r', 'p', 'S') AND r.rolname <> 'snarg_control_owner'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect production authority relation owners");
+    assert_eq!(
+        wrong_authority_owners, 0,
+        "all authority relations must be owner-controlled"
+    );
+
+    let runtime_can_authorize: bool = sqlx::query_scalar(
+        "SELECT has_function_privilege(
+             'snarg_identity_runtime',
+             'snarg_control.authorize_current_operation_v1(text,text,uuid,text)',
+             'EXECUTE'
+         )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect runtime authorization API execution");
+    assert!(
+        !runtime_can_authorize,
+        "runtime must not execute unaccepted authorization API"
+    );
+
+    let role_admin_owner: String = sqlx::query_scalar(
+        "SELECT r.rolname FROM pg_proc p
+         JOIN pg_namespace n ON n.oid=p.pronamespace
+         JOIN pg_roles r ON r.oid=p.proowner
+         WHERE n.nspname='snarg_control'
+           AND p.proname='manage_current_membership_role_v1'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect membership-role administration function owner");
+    assert_eq!(role_admin_owner, "snarg_control_owner");
+
+    let role_admin_is_definer: bool = sqlx::query_scalar(
+        "SELECT p.prosecdef FROM pg_proc p
+         JOIN pg_namespace n ON n.oid=p.pronamespace
+         WHERE n.nspname='snarg_control'
+           AND p.proname='manage_current_membership_role_v1'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect membership-role SECURITY DEFINER flag");
+    assert!(role_admin_is_definer);
+
+    let role_admin_public_execute: bool = sqlx::query_scalar(
+        "SELECT has_function_privilege(
+            'public',
+            'snarg_control.manage_current_membership_role_v1(text,text,text,text,uuid,text)',
+            'EXECUTE'
+        )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect membership-role API PUBLIC execution");
+    assert!(!role_admin_public_execute, "PUBLIC must not execute role administration");
+
+    let role_admin_runtime_execute: bool = sqlx::query_scalar(
+        "SELECT has_function_privilege(
+            'snarg_identity_runtime',
+            'snarg_control.manage_current_membership_role_v1(text,text,text,text,uuid,text)',
+            'EXECUTE'
+        )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect membership-role API runtime execution");
+    assert!(!role_admin_runtime_execute, "runtime must not execute role administration");
+
+    let assignment_episode_shape: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM pg_attribute
+             WHERE attrelid='snarg_control.membership_roles'::regclass
+               AND attname='assignment_id' AND attidentity='a'
+        ) AND EXISTS (
+            SELECT 1 FROM pg_indexes
+             WHERE schemaname='snarg_control'
+               AND indexname='membership_roles_one_active_assignment_uq'
+        )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect retained role assignment episode model");
+    assert!(assignment_episode_shape);
     let runtime_can_verify: bool = sqlx::query_scalar(
         "SELECT has_function_privilege(
              'snarg_identity_runtime',
@@ -324,6 +785,52 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     assert!(
         !runtime_has_table_access,
         "runtime must not read trust-anchor rows"
+    );
+
+    let control_owner_can_read_binding: bool = sqlx::query_scalar(
+        "SELECT has_table_privilege(
+             'snarg_control_owner',
+             'snarg_identity.verified_tenant_assertion_bindings',
+             'SELECT'
+         )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect narrow authority-owner binding read");
+    assert!(
+        control_owner_can_read_binding,
+        "control owner needs read-only access to verifier-created binding evidence"
+    );
+    for privilege in ["INSERT", "UPDATE", "DELETE"] {
+        let can_write: bool = sqlx::query_scalar(
+            "SELECT has_table_privilege(
+                 'snarg_control_owner',
+                 'snarg_identity.verified_tenant_assertion_bindings',
+                 $1
+             )",
+        )
+        .bind(privilege)
+        .fetch_one(&mut connection)
+        .await
+        .expect("inspect authority-owner binding write privileges");
+        assert!(
+            !can_write,
+            "control owner must not {privilege} identity bindings"
+        );
+    }
+    let runtime_can_read_binding: bool = sqlx::query_scalar(
+        "SELECT has_table_privilege(
+             'snarg_identity_runtime',
+             'snarg_identity.verified_tenant_assertion_bindings',
+             'SELECT'
+         )",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect runtime binding table access");
+    assert!(
+        !runtime_can_read_binding,
+        "application runtime must not read verifier-owned bindings"
     );
     let runtime_can_resolve: bool = sqlx::query_scalar(
         "SELECT has_function_privilege('snarg_identity_runtime', 'snarg_identity.resolve_trusted_tenant_assertion_anchor(text,text,text)', 'EXECUTE')",
@@ -443,6 +950,486 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .rollback()
         .await
         .expect("rollback wrong-scope attempt");
+
+    // Exercise the production authorization API with a verifier-owned binding
+    // in the same backend and top-level transaction. The provider stub cannot
+    // authenticate bytes, so this test inserts the binding as its owner after
+    // consuming a real database-issued challenge.
+    let mut authority_tx = connection
+        .begin()
+        .await
+        .expect("begin transaction-bound authority decision");
+    let _: Vec<u8> = sqlx::query_scalar(
+        "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+             'https://issuer.example', 'key-v1', 'snarg-api'
+         )",
+    )
+    .fetch_one(&mut *authority_tx)
+    .await
+    .expect("lock registered trust anchor before authority challenge");
+    let issued_challenge_id: i64 = sqlx::query_scalar(
+        "SELECT issued_challenge_id
+           FROM snarg_identity.issue_tenant_assertion_challenge(
+               decode(repeat('dd', 32), 'hex'),
+               'https://issuer.example', 'snarg-api', 'telemetry.events.read'
+           )",
+    )
+    .fetch_one(&mut *authority_tx)
+    .await
+    .expect("issue database-bound authority challenge");
+    let consumed_challenge_id: i64 = sqlx::query_scalar(
+        "SELECT consumed_challenge_id
+           FROM snarg_identity.consume_tenant_assertion_challenge(
+               decode(repeat('dd', 32), 'hex'),
+               'https://issuer.example', 'snarg-api', 'telemetry.events.read'
+           )",
+    )
+    .fetch_one(&mut *authority_tx)
+    .await
+    .expect("consume database-issued authority challenge");
+    assert_eq!(issued_challenge_id, consumed_challenge_id);
+    let (backend_pid, transaction_id): (i32, String) =
+        sqlx::query_as("SELECT pg_backend_pid(), pg_current_xact_id()::text")
+            .fetch_one(&mut *authority_tx)
+            .await
+            .expect("read exact backend and top-level transaction");
+    let (trust_anchor_id, trust_anchor_version): (i64, i64) = sqlx::query_as(
+        "SELECT trust_anchor_id, record_version
+           FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+               'https://issuer.example', 'key-v1', 'snarg-api'
+           )",
+    )
+    .fetch_one(&mut *authority_tx)
+    .await
+    .expect("read trusted anchor identity and immutable version");
+    sqlx::query("SET LOCAL ROLE snarg_identity_owner")
+        .execute(&mut *authority_tx)
+        .await
+        .expect("assume verifier owner to create test binding");
+    sqlx::query(
+        "INSERT INTO snarg_identity.verified_tenant_assertion_bindings (
+            backend_pid, transaction_id, consumed_challenge_id, tenant_id,
+            subject_id, actor_type, issuer, audience, operation_scope,
+            membership_version, trust_anchor_id, trust_anchor_record_version,
+            assertion_decision_id, nonce_sha256, verified_at
+         ) VALUES (
+            $1, $2::xid8, $3, 'authority-test', 'actor-1', 1,
+            'https://issuer.example', 'snarg-api', 'telemetry.events.read',
+            '1', $4, $5, decode(repeat('ef', 16), 'hex'),
+            decode(repeat('dd', 32), 'hex'), clock_timestamp()
+         )",
+    )
+    .bind(backend_pid)
+    .bind(&transaction_id)
+    .bind(consumed_challenge_id)
+    .bind(trust_anchor_id)
+    .bind(trust_anchor_version)
+    .execute(&mut *authority_tx)
+    .await
+    .expect("insert verifier-owned transaction-bound test evidence");
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *authority_tx)
+        .await
+        .expect("assume authority function owner for API acceptance");
+    let (allowed, reason, decision_uuid): (bool, String, String) = sqlx::query_as(
+        "SELECT allowed, reason_code, decision_uuid::text
+           FROM snarg_control.authorize_current_operation_v1(
+               'telemetry.events', 'read',
+               '22222222-2222-4222-8222-222222222222'::uuid,
+               'authority-acceptance-1'
+           )",
+    )
+    .fetch_one(&mut *authority_tx)
+    .await
+    .expect("authorize exact scoped operation from verifier binding");
+    assert!(
+        allowed,
+        "active membership with exact role permission should allow"
+    );
+    assert_eq!(reason, "policy_allow");
+    let audited_decision: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM snarg_control.authorization_decisions d
+             JOIN snarg_control.authority_audit a
+               ON a.correlation_id = d.correlation_id
+             JOIN snarg_control.authority_audit_outbox o
+               ON o.event_id = a.event_id
+             WHERE d.decision_uuid = $1::uuid
+               AND d.allowed
+               AND d.membership_version = 1
+         )",
+    )
+    .bind(decision_uuid)
+    .fetch_one(&mut *authority_tx)
+    .await
+    .expect("verify decision, audit and outbox atomic linkage");
+    assert!(audited_decision);
+    authority_tx
+        .commit()
+        .await
+        .expect("commit authorized transaction and clear ephemeral binding");
+
+    let stale_binding_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM snarg_identity.verified_tenant_assertion_bindings",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("verify deferred binding cleanup at commit");
+    assert_eq!(stale_binding_count, 0, "binding must not survive commit");
+
+    // Provision a membership through the owner-controlled API. Identity,
+    // tenant and actor are derived from the verifier binding; the target
+    // principal already exists and the actor must hold the exact delegated
+    // tenant.memberships.provision permission.
+    let mut provision_tx = connection
+        .begin()
+        .await
+        .expect("begin transaction-bound membership provisioning");
+    let _: Vec<u8> = sqlx::query_scalar(
+        "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+             'https://issuer.example', 'key-v1', 'snarg-api'
+         )",
+    )
+    .fetch_one(&mut *provision_tx)
+    .await
+    .expect("lock trust anchor before provisioning challenge");
+    let provision_challenge: i64 = sqlx::query_scalar(
+        "SELECT issued_challenge_id FROM snarg_identity.issue_tenant_assertion_challenge(
+             decode(repeat('ac', 32), 'hex'),
+             'https://issuer.example', 'snarg-api', 'tenant.memberships.provision'
+         )",
+    )
+    .fetch_one(&mut *provision_tx)
+    .await
+    .expect("issue provisioning challenge");
+    let consumed_provision_challenge: i64 = sqlx::query_scalar(
+        "SELECT consumed_challenge_id FROM snarg_identity.consume_tenant_assertion_challenge(
+             decode(repeat('ac', 32), 'hex'),
+             'https://issuer.example', 'snarg-api', 'tenant.memberships.provision'
+         )",
+    )
+    .fetch_one(&mut *provision_tx)
+    .await
+    .expect("consume provisioning challenge");
+    assert_eq!(provision_challenge, consumed_provision_challenge);
+    let (provision_pid, provision_xid): (i32, String) =
+        sqlx::query_as("SELECT pg_backend_pid(), pg_current_xact_id()::text")
+            .fetch_one(&mut *provision_tx)
+            .await
+            .expect("read provisioning backend and xid8");
+    let (provision_anchor_id, provision_anchor_version): (i64, i64) = sqlx::query_as(
+        "SELECT trust_anchor_id, record_version
+         FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+             'https://issuer.example', 'key-v1', 'snarg-api'
+         )",
+    )
+    .fetch_one(&mut *provision_tx)
+    .await
+    .expect("read provisioning trust anchor evidence");
+    sqlx::query("SET LOCAL ROLE snarg_identity_owner")
+        .execute(&mut *provision_tx)
+        .await
+        .expect("assume verifier owner for provisioning test binding");
+    sqlx::query(
+        "INSERT INTO snarg_identity.verified_tenant_assertion_bindings (
+            backend_pid, transaction_id, consumed_challenge_id, tenant_id,
+            subject_id, actor_type, issuer, audience, operation_scope,
+            membership_version, trust_anchor_id, trust_anchor_record_version,
+            assertion_decision_id, nonce_sha256, verified_at
+         ) VALUES (
+            $1, $2::xid8, $3, 'authority-test', 'actor-1', 1,
+            'https://issuer.example', 'snarg-api', 'tenant.memberships.provision',
+            '1', $4, $5, decode(repeat('ad', 16), 'hex'),
+            decode(repeat('ac', 32), 'hex'), clock_timestamp()
+         )",
+    )
+    .bind(provision_pid)
+    .bind(&provision_xid)
+    .bind(consumed_provision_challenge)
+    .bind(provision_anchor_id)
+    .bind(provision_anchor_version)
+    .execute(&mut *provision_tx)
+    .await
+    .expect("insert transaction-bound provisioning test evidence");
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *provision_tx)
+        .await
+        .expect("assume authority owner for provisioning API");
+    let (provision_allowed, provision_reason, provision_membership_id, provision_epoch): (
+        bool,
+        String,
+        i64,
+        i64,
+    ) = sqlx::query_as(
+        "SELECT allowed, reason_code, membership_id, authorization_epoch
+         FROM snarg_control.provision_current_tenant_membership_v1(
+             'https://issuer.example', 'target-1', 'human',
+             clock_timestamp(), NULL,
+             '44444444-4444-4444-8444-444444444444'::uuid,
+             'membership-provision-acceptance'
+         )",
+    )
+    .fetch_one(&mut *provision_tx)
+    .await
+    .expect("provision target membership under delegated authority");
+    assert!(
+        provision_allowed,
+        "delegated membership provisioning should allow"
+    );
+    assert_eq!(provision_reason, "policy_allow");
+    let target_membership_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM snarg_control.memberships
+              WHERE membership_id = $1 AND tenant_id = 'authority-test'
+                AND principal_id = (
+                    SELECT principal_id FROM snarg_control.principals
+                     WHERE issuer = 'https://issuer.example' AND subject = 'target-1'
+                )
+                AND status = 'active'
+         )",
+    )
+    .bind(provision_membership_id)
+    .fetch_one(&mut *provision_tx)
+    .await
+    .expect("verify provisioned membership is bound to target principal and tenant");
+    assert!(target_membership_exists);
+    let provision_evidence: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM snarg_control.authority_audit a
+             JOIN snarg_control.authority_audit_outbox o ON o.event_id = a.event_id
+             WHERE a.event_type = 'membership.provisioned'
+               AND a.target_id = $1
+               AND a.correlation_id = '44444444-4444-4444-8444-444444444444'::uuid
+         )",
+    )
+    .bind(provision_membership_id.to_string())
+    .fetch_one(&mut *provision_tx)
+    .await
+    .expect("verify membership provisioning audit and outbox");
+    assert!(provision_evidence);
+    provision_tx
+        .commit()
+        .await
+        .expect("commit membership provisioning");
+
+    // Grant, revoke, and re-grant a role. Each call has a fresh verifier
+    // challenge and exact signed scope; revoked assignment episodes are retained.
+    let mut role_grant_tx = connection.begin().await.expect("begin role grant");
+    bind_authority_test_identity(
+        &mut role_grant_tx,
+        "tenant.membership_roles.grant",
+        "b1",
+        "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+    ).await;
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *role_grant_tx)
+        .await
+        .expect("assume authority owner for role grant");
+    let (grant_allowed, grant_reason, first_assignment_id, _grant_decision, grant_epoch): (
+        bool, String, i64, String, i64
+    ) = sqlx::query_as(
+        "SELECT allowed, reason_code, assignment_id, decision_uuid::text, authorization_epoch
+           FROM snarg_control.manage_current_membership_role_v1(
+             'https://issuer.example', 'target-1', 'telemetry_reader', 'grant',
+             '55555555-5555-4555-8555-555555555555'::uuid, 'role-grant-acceptance'
+           )",
+    ).fetch_one(&mut *role_grant_tx).await.expect("grant delegated role");
+    assert!(grant_allowed, "delegated role grant should allow: {grant_reason}");
+    assert_eq!(grant_reason, "policy_allow");
+    role_grant_tx.commit().await.expect("commit role grant");
+
+    let mut role_revoke_tx = connection.begin().await.expect("begin role revoke");
+    bind_authority_test_identity(
+        &mut role_revoke_tx,
+        "tenant.membership_roles.revoke",
+        "b3",
+        "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
+    ).await;
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *role_revoke_tx)
+        .await
+        .expect("assume authority owner for role revoke");
+    let (revoke_allowed, revoke_reason, revoked_assignment_id, _revoke_decision, revoke_epoch): (
+        bool, String, i64, String, i64
+    ) = sqlx::query_as(
+        "SELECT allowed, reason_code, assignment_id, decision_uuid::text, authorization_epoch
+           FROM snarg_control.manage_current_membership_role_v1(
+             'https://issuer.example', 'target-1', 'telemetry_reader', 'revoke',
+             '66666666-6666-4666-8666-666666666666'::uuid, 'role-revoke-acceptance'
+           )",
+    ).fetch_one(&mut *role_revoke_tx).await.expect("revoke delegated role");
+    assert!(revoke_allowed, "delegated role revoke should allow: {revoke_reason}");
+    assert_eq!(revoke_reason, "policy_allow");
+    assert_eq!(revoked_assignment_id, first_assignment_id);
+    role_revoke_tx.commit().await.expect("commit role revoke");
+
+    let mut role_regrant_tx = connection.begin().await.expect("begin role re-grant");
+    bind_authority_test_identity(
+        &mut role_regrant_tx,
+        "tenant.membership_roles.grant",
+        "b5",
+        "b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6",
+    ).await;
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *role_regrant_tx)
+        .await
+        .expect("assume authority owner for role re-grant");
+    let (regrant_allowed, regrant_reason, second_assignment_id, _regrant_decision, regrant_epoch): (
+        bool, String, i64, String, i64
+    ) = sqlx::query_as(
+        "SELECT allowed, reason_code, assignment_id, decision_uuid::text, authorization_epoch
+           FROM snarg_control.manage_current_membership_role_v1(
+             'https://issuer.example', 'target-1', 'telemetry_reader', 'grant',
+             '77777777-7777-4777-8777-777777777777'::uuid, 'role-regrant-acceptance'
+           )",
+    ).fetch_one(&mut *role_regrant_tx).await.expect("re-grant delegated role");
+    assert!(regrant_allowed, "role re-grant should create a new episode: {regrant_reason}");
+    assert_eq!(regrant_reason, "policy_allow");
+    assert_ne!(second_assignment_id, first_assignment_id);
+    let episode_counts: (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE revoked_at IS NULL)
+           FROM snarg_control.membership_roles
+          WHERE tenant_id='authority-test' AND membership_id=$1 AND role_id=$2",
+    ).bind(provision_membership_id).bind(role_id)
+      .fetch_one(&mut *role_regrant_tx).await.expect("verify retained role episodes");
+    assert_eq!(episode_counts, (2, 1));
+    let role_audit_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM snarg_control.authority_audit
+          WHERE event_type IN ('membership_role.grant','membership_role.revoke')
+            AND correlation_id IN (
+              '55555555-5555-4555-8555-555555555555'::uuid,
+              '66666666-6666-4666-8666-666666666666'::uuid,
+              '77777777-7777-4777-8777-777777777777'::uuid
+            )",
+    ).fetch_one(&mut *role_regrant_tx).await.expect("verify role change audit evidence");
+    assert_eq!(role_audit_count, 3);
+    role_regrant_tx.commit().await.expect("commit role re-grant");
+    assert!(grant_epoch < revoke_epoch && revoke_epoch < regrant_epoch);
+
+    let mut epoch_tx = connection
+        .begin()
+        .await
+        .expect("begin authority epoch verification");
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *epoch_tx)
+        .await
+        .expect("assume authority owner to verify persisted epoch");
+    let persisted_epoch: i64 = sqlx::query_scalar(
+        "SELECT authorization_epoch FROM snarg_control.tenant_authority_state
+          WHERE tenant_id = 'authority-test'",
+    )
+    .fetch_one(&mut *epoch_tx)
+    .await
+    .expect("read epoch after membership provisioning");
+    epoch_tx
+        .commit()
+        .await
+        .expect("finish authority epoch verification");
+    assert_eq!(persisted_epoch, provision_epoch);
+
+    let mut stale_version_tx = connection
+        .begin()
+        .await
+        .expect("begin stale membership-version denial test");
+    let _: Vec<u8> = sqlx::query_scalar(
+        "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+             'https://issuer.example', 'key-v1', 'snarg-api'
+         )",
+    )
+    .fetch_one(&mut *stale_version_tx)
+    .await
+    .expect("lock trusted anchor before stale-version challenge");
+    let _: i64 = sqlx::query_scalar(
+        "SELECT issued_challenge_id
+           FROM snarg_identity.issue_tenant_assertion_challenge(
+               decode(repeat('ee', 32), 'hex'),
+               'https://issuer.example', 'snarg-api', 'telemetry.events.read'
+           )",
+    )
+    .fetch_one(&mut *stale_version_tx)
+    .await
+    .expect("issue stale-version challenge");
+    let stale_challenge_id: i64 = sqlx::query_scalar(
+        "SELECT consumed_challenge_id
+           FROM snarg_identity.consume_tenant_assertion_challenge(
+               decode(repeat('ee', 32), 'hex'),
+               'https://issuer.example', 'snarg-api', 'telemetry.events.read'
+           )",
+    )
+    .fetch_one(&mut *stale_version_tx)
+    .await
+    .expect("consume stale-version challenge");
+    let (stale_pid, stale_xid): (i32, String) =
+        sqlx::query_as("SELECT pg_backend_pid(), pg_current_xact_id()::text")
+            .fetch_one(&mut *stale_version_tx)
+            .await
+            .expect("read stale-version transaction identity");
+    let (stale_anchor_id, stale_anchor_version): (i64, i64) = sqlx::query_as(
+        "SELECT trust_anchor_id, record_version
+           FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
+               'https://issuer.example', 'key-v1', 'snarg-api'
+           )",
+    )
+    .fetch_one(&mut *stale_version_tx)
+    .await
+    .expect("read trust-anchor evidence for stale-version binding");
+    sqlx::query("SET LOCAL ROLE snarg_identity_owner")
+        .execute(&mut *stale_version_tx)
+        .await
+        .expect("assume identity owner for stale-version binding");
+    sqlx::query(
+        "INSERT INTO snarg_identity.verified_tenant_assertion_bindings (
+            backend_pid, transaction_id, consumed_challenge_id, tenant_id,
+            subject_id, actor_type, issuer, audience, operation_scope,
+            membership_version, trust_anchor_id, trust_anchor_record_version,
+            assertion_decision_id, nonce_sha256, verified_at
+         ) VALUES (
+            $1, $2::xid8, $3, 'authority-test', 'actor-1', 1,
+            'https://issuer.example', 'snarg-api', 'telemetry.events.read',
+            '2', $4, $5, decode(repeat('fa', 16), 'hex'),
+            decode(repeat('ee', 32), 'hex'), clock_timestamp()
+         )",
+    )
+    .bind(stale_pid)
+    .bind(&stale_xid)
+    .bind(stale_challenge_id)
+    .bind(stale_anchor_id)
+    .bind(stale_anchor_version)
+    .execute(&mut *stale_version_tx)
+    .await
+    .expect("insert stale membership-version binding");
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *stale_version_tx)
+        .await
+        .expect("assume control owner for stale-version authorization");
+    let (stale_allowed, stale_reason, stale_decision_uuid): (bool, String, String) =
+        sqlx::query_as(
+            "SELECT allowed, reason_code, decision_uuid::text
+               FROM snarg_control.authorize_current_operation_v1(
+                   'telemetry.events', 'read',
+                   '33333333-3333-4333-8333-333333333333'::uuid,
+                   'authority-acceptance-stale-version'
+               )",
+        )
+        .fetch_one(&mut *stale_version_tx)
+        .await
+        .expect("record stale membership-version denial");
+    assert!(!stale_allowed, "stale membership version must deny");
+    assert_eq!(stale_reason, "membership_version_mismatch");
+    let versions_recorded: (i64, i64) = sqlx::query_as(
+        "SELECT membership_version, current_membership_version
+           FROM snarg_control.authorization_decisions
+          WHERE decision_uuid = $1::uuid",
+    )
+    .bind(&stale_decision_uuid)
+    .fetch_one(&mut *stale_version_tx)
+    .await
+    .expect("verify asserted and observed versions are both retained");
+    assert_eq!(versions_recorded, (2, 1));
+    stale_version_tx
+        .commit()
+        .await
+        .expect("commit stale-version denial evidence");
 
     // A rollback discards issuance. A fresh transaction gets a new challenge
     // and can consume it exactly once before commit.
@@ -648,6 +1635,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut connection)
         .await
         .expect("clean up restricted runtime role");
+    sqlx::query("DROP SCHEMA snarg_control CASCADE")
+        .execute(&mut connection)
+        .await
+        .expect("clean up production authority schema");
     sqlx::query("DROP SCHEMA snarg_provider CASCADE")
         .execute(&mut connection)
         .await
@@ -672,5 +1663,13 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut connection)
         .await
         .expect("clean up identity owner role");
+    sqlx::query("DROP OWNED BY snarg_control_owner")
+        .execute(&mut connection)
+        .await
+        .expect("remove authority-owner default privileges and residual grants");
+    sqlx::query("DROP ROLE snarg_control_owner")
+        .execute(&mut connection)
+        .await
+        .expect("clean up authority owner role");
     connection.close().await.expect("close test connection");
 }

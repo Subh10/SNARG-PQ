@@ -76,8 +76,8 @@ mod tests {
     use super::MIGRATOR;
 
     #[test]
-    fn production_migrator_embeds_only_the_reviewed_identity_migrations() {
-        assert_eq!(MIGRATOR.migrations.len(), 3);
+    fn production_migrator_embeds_the_reviewed_identity_and_authority_schema_migrations() {
+        assert_eq!(MIGRATOR.migrations.len(), 8);
         assert_eq!(
             MIGRATOR.migrations[0].description,
             "production identity trust anchor registry"
@@ -89,6 +89,26 @@ mod tests {
         assert_eq!(
             MIGRATOR.migrations[2].description,
             "production tenant assertion verifier"
+        );
+        assert_eq!(
+            MIGRATOR.migrations[3].description,
+            "transaction bound verified identity binding"
+        );
+        assert_eq!(
+            MIGRATOR.migrations[4].description,
+            "production tenant authority schema"
+        );
+        assert_eq!(
+            MIGRATOR.migrations[5].description,
+            "transaction bound tenant authorization api"
+        );
+        assert_eq!(
+            MIGRATOR.migrations[6].description,
+            "transaction bound membership provisioning api"
+        );
+        assert_eq!(
+            MIGRATOR.migrations[7].description,
+            "transaction bound membership role administration api"
         );
     }
 }
