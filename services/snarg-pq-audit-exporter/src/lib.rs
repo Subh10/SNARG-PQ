@@ -252,7 +252,7 @@ impl Exporter {
             event_count: events.len(),
             last_event_uuid: last.event_uuid,
             occurred_at: last.occurred_at,
-            retention_until: retention_until,
+            retention_until,
             signing_key_id: self.config.openbao_transit_key.clone(),
         };
         let checkpoint_bytes = serde_json::to_vec(&checkpoint)?;
