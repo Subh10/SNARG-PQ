@@ -37,7 +37,7 @@ pub(super) fn canonical_json(value: &Value) -> Result<Vec<u8>, Box<dyn std::erro
             scalar => scalar,
         }
     }
-    Ok(serde_json::to_vec(&normalize(value))?)
+    Ok(serde_json::to_vec(&normalize(value.clone()))?)
 }
 
 impl Exporter {
