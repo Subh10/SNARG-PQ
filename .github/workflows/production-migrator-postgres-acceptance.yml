@@ -1,0 +1,55 @@
+name: Production migrator PostgreSQL acceptance
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/production-migrator-postgres-acceptance.yml"
+      - "services/snarg-pq-migrator/**"
+      - "services/snarg-pq-runtime/src/tenant_assertion.rs"
+      - "docs/security/AUTHORITY_AUDIT_INTEGRITY_RETENTION_CONTRACT.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-migrator-pg-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  migrator-acceptance:
+    name: Restricted migrator on PostgreSQL ${{ matrix.postgres }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["16", "17"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: snarg_migrator_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d snarg_migrator_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      SNARG_PQ_MIGRATOR_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/snarg_migrator_ci
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Run migrator role-preflight acceptance
+        run: cargo test -p snarg-pq-migrator --test postgres_bootstrap_preflight -- --nocapture
+      - name: Run complete production migration and exporter protocol acceptance
+        run: cargo test -p snarg-pq-migrator --test postgres_production_identity_schema -- --nocapture
+      - name: Verify migrator embeds the complete candidate migration set
+        run: cargo test -p snarg-pq-migrator --lib
