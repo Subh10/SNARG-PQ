@@ -62,6 +62,16 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .execute(&mut connection)
         .await
         .expect("remove temporary database CREATE privilege");
+    let owner_retains_database_create: bool = sqlx::query_scalar(
+        "SELECT has_database_privilege('snarg_identity_owner', current_database(), 'CREATE')",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect temporary database CREATE grant removal");
+    assert!(
+        !owner_retains_database_create,
+        "identity owner must not retain database CREATE after schema bootstrap"
+    );
 
     let schema_owner: String = sqlx::query_scalar(
         "SELECT r.rolname FROM pg_namespace n
