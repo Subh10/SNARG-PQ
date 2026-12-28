@@ -8,6 +8,9 @@
 
 ## 1. Non-negotiable boundaries
 
+- **Database boundary decision for the first shared-pool profile:** keep `snarg_control` in the same PostgreSQL database as the identity verifier and protected application transaction, in its own separately owned and restricted schema. The cross-database alternative is not selected because the approved protocol requires challenge verification, authority decision, audit/outbox, and protected work to commit or roll back atomically in one ordinary PostgreSQL top-level transaction. A separate database would require a materially different distributed-transaction and failure model and is out of scope for this profile.
+- This schema boundary is logical/privilege isolation, not a claim of network or superuser isolation. Runtime identities receive no direct table access; owners remain NOLOGIN; SECURITY DEFINER entry points are narrow, reviewed, and transaction-bound.
+
 - The canonical production namespace is `snarg_control`; do not promote the experimental `aegis_authority` migration or mechanically copy the test fixture.
 - The existing canonical authority fixture is a schema reference only. Its comments explicitly prohibit treating it as a production migration.
 - Runtime roles receive no direct table access, no owner-role membership, no DDL, and no ability to set caller-controlled identity context.
