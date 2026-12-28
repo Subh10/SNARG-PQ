@@ -3,7 +3,7 @@
 **Status:** compatibility gate passed in disposable PostgreSQL 16 CI on 2026-12-29; candidate self-hosted profile validated, not production-approved.
 **Scope:** prove a dedicated audit-exporter workload can authenticate to PostgreSQL using short-lived OpenBao-issued client certificates, without shared passwords or role inheritance.
 **Related contract:** `docs/security/AUTHORITY_AUDIT_INTEGRITY_RETENTION_CONTRACT.md`, sections 7–8.
-**Current production boundary:** migrations 0005–0008 create transactional authority audit/outbox evidence, but no exporter login, claim/acknowledgement API, or runtime grants.
+**Current candidate boundary:** migration 0009 adds ordered streams and lease-fenced claim/acknowledgement functions. No exporter LOGIN, production EXECUTE grants, archive, or production deployment is created.
 
 ## Decision
 
@@ -69,11 +69,11 @@ If PostgreSQL cannot enforce the required certificate revocation or identity map
 - Ordered per-tenant export sequence and replay protocol.
 - External archive adapter, signed checkpoint creation, key rotation, and retention operations.
 
-These are not marked implemented by this spike. The current outbox remains transactionally populated and is not yet an independently exported archive.
+Migration 0009 implements the database-side ordered stream, bounded claim, lease fencing, and contiguous acknowledgement API, with no production grants. These controls are still candidate-only and do not establish independently persisted archive evidence. The current outbox remains transactionally populated and is not yet an independently exported archive.
 
 ## Exporter implementation gate
 
-Implement the production exporter protocol as a separate reviewed migration and service slice. Required semantics:
+Complete the production exporter service and independent archive as a separate reviewed slice. The database migration now provides the following candidate semantics:
 - per-tenant monotonic sequence allocated under a transactionally locked stream-head row (not inferred from identity values or timestamps);
 - stable event UUIDs and deterministic, versioned event encoding;
 - at-least-once delivery with idempotent archive writes;
@@ -91,3 +91,10 @@ Database-local hash chaining may provide row-level tamper evidence, but it is no
 **Compatibility gate: PASSED (disposable CI only).** The digest-pinned harness commit `c33ad2ab3b2e5e624619e1dfe8b6b4cbac2cfba2` passed all 9 associated pull-request workflows, including `Audit exporter workload identity compatibility` (run `52359981575`) and `PostgreSQL 16 pgsodium verifier runtime smoke` (run `52359981435`). The harness exercised PostgreSQL 16.16 and OpenBao 2.7.4, including valid client-certificate mapping, missing/expired/wrong-identity/untrusted-certificate rejection, CRL revocation after PostgreSQL reload, certificate renewal, and CA overlap/cutover. The OpenBao image is pinned to `sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908`.
 
 This pass validates the candidate OpenBao PKI + PostgreSQL TLS client-certificate compatibility path in disposable CI only. It does not measure a production revocation propagation SLO, approve a deployment profile, create production credentials/roles/grants, implement claim/acknowledgement functions, configure an archive, or authorize deployment. Exporter protocol implementation remains a separate reviewed migration/service slice. No production migration or deployment has occurred.
+
+
+## Candidate database protocol implementation status
+
+Migration `services/snarg-pq-migrator/migrations/0009_audit_outbox_exporter_claim_ack_api.sql` now supplies per-tenant stream sequencing, a separate system stream, versioned payload metadata, bounded contiguous claims, random lease tokens, monotonic lease generations, authenticated `session_user` checks, and exact contiguous acknowledgements. A dedicated NOLOGIN function-owner role has column-scoped outbox/checkpoint privileges; the migration issues no exporter-login or PUBLIC EXECUTE grant.
+
+The disposable PostgreSQL integration test covers ordered claims, a competing session, exact acknowledgement, lease expiry/reclaim, stale-generation rejection, and direct-table denial. This is a candidate database protocol, not proof of a production exporter deployment or archive. The acknowledgement API necessarily trusts the authenticated exporter to call it only after independent archive confirmation; it cannot verify an external write itself.
