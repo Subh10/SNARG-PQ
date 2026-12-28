@@ -26,6 +26,20 @@ CREATE TABLE snarg_control.tenant_authority_state (
     updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 
+CREATE FUNCTION snarg_control.initialize_tenant_authority_state()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog, snarg_control
+AS $fn$
+BEGIN
+    INSERT INTO snarg_control.tenant_authority_state (tenant_id)
+    VALUES (NEW.tenant_id);
+    RETURN NEW;
+END
+$fn$;
+CREATE TRIGGER tenant_authority_state_initialize
+    AFTER INSERT ON snarg_control.tenants
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.initialize_tenant_authority_state();
+
 CREATE TABLE snarg_control.principals (
     principal_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     issuer text COLLATE "C" NOT NULL CHECK (octet_length(issuer) BETWEEN 1 AND 512),
@@ -313,6 +327,42 @@ CREATE TRIGGER authorization_decisions_no_row_mutation
 CREATE TRIGGER authorization_decisions_no_truncate
     BEFORE TRUNCATE ON snarg_control.authorization_decisions
     FOR EACH STATEMENT EXECUTE FUNCTION snarg_control.reject_evidence_mutation();
+
+CREATE FUNCTION snarg_control.record_authorization_decision_audit()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, snarg_control
+AS $fn$
+BEGIN
+    INSERT INTO snarg_control.authority_audit (
+        tenant_id, backend_pid, transaction_id, consumed_challenge_id,
+        assertion_decision_id, trust_anchor_id, trust_anchor_record_version,
+        actor_issuer, actor_subject, actor_type, event_type, target_type,
+        target_id, decision, reason_code, correlation_id, details
+    )
+    VALUES (
+        NEW.tenant_id, NEW.backend_pid, NEW.transaction_id,
+        NEW.consumed_challenge_id, NEW.assertion_decision_id,
+        NEW.trust_anchor_id, NEW.trust_anchor_record_version,
+        NEW.actor_issuer, NEW.actor_subject, NEW.actor_type,
+        'authorization.decision', 'permission',
+        NEW.resource_key || ':' || NEW.action_key,
+        CASE WHEN NEW.allowed THEN 'allow' ELSE 'deny' END,
+        NEW.reason_code, NEW.correlation_id,
+        jsonb_build_object(
+            'decision_uuid', NEW.decision_uuid,
+            'principal_id', NEW.principal_id,
+            'membership_id', NEW.membership_id,
+            'authorization_epoch', NEW.authorization_epoch,
+            'catalogue_version', NEW.catalogue_version,
+            'request_id', NEW.request_id
+        )
+    );
+    RETURN NEW;
+END
+$fn$;
+CREATE TRIGGER authorization_decision_audit
+    AFTER INSERT ON snarg_control.authorization_decisions
+    FOR EACH ROW EXECUTE FUNCTION snarg_control.record_authorization_decision_audit();
 
 CREATE FUNCTION snarg_control.enqueue_authority_audit_outbox()
 RETURNS trigger LANGUAGE plpgsql
