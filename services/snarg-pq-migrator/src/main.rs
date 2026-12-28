@@ -114,9 +114,5 @@ mod tests {
             MIGRATOR.migrations[8].description,
             "audit outbox exporter claim ack api"
         );
-        assert_eq!(
-            MIGRATOR.migrations[8].description,
-            "audit outbox exporter claim ack api"
-        );
     }
 }
