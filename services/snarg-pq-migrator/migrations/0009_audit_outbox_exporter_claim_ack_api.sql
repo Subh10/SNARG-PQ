@@ -240,21 +240,29 @@ BEGIN
 
     v_token := gen_random_uuid();
     RETURN QUERY
-    UPDATE snarg_control.authority_audit_outbox AS outbox
-       SET lease_token = v_token,
-           lease_generation = outbox.lease_generation + 1,
-           lease_expires_at = clock_timestamp()
-               + make_interval(secs => p_lease_seconds),
-           lease_exporter_identity = session_user,
-           attempt_count = outbox.attempt_count + 1
-     WHERE outbox.stream_id = v_stream_id
-       AND outbox.stream_sequence BETWEEN v_last_exported + 1
-                                      AND v_last_exported + v_count
-       AND outbox.exported_at IS NULL
-    RETURNING outbox.event_id, outbox.event_uuid, outbox.stream_id,
-              outbox.stream_sequence, outbox.tenant_id, outbox.occurred_at,
-              outbox.event_type, outbox.event_payload, outbox.encoding_version,
-              outbox.lease_token, outbox.lease_generation, outbox.lease_expires_at;
+    WITH claimed AS (
+        UPDATE snarg_control.authority_audit_outbox AS outbox
+           SET lease_token = v_token,
+               lease_generation = outbox.lease_generation + 1,
+               lease_expires_at = clock_timestamp()
+                   + make_interval(secs => p_lease_seconds),
+               lease_exporter_identity = session_user,
+               attempt_count = outbox.attempt_count + 1
+         WHERE outbox.stream_id = v_stream_id
+           AND outbox.stream_sequence BETWEEN v_last_exported + 1
+                                          AND v_last_exported + v_count
+           AND outbox.exported_at IS NULL
+        RETURNING outbox.event_id, outbox.event_uuid, outbox.stream_id,
+                  outbox.stream_sequence, outbox.tenant_id, outbox.occurred_at,
+                  outbox.event_type, outbox.event_payload, outbox.encoding_version,
+                  outbox.lease_token, outbox.lease_generation, outbox.lease_expires_at
+    )
+    SELECT claimed.event_id, claimed.event_uuid, claimed.stream_id,
+           claimed.stream_sequence, claimed.tenant_id, claimed.occurred_at,
+           claimed.event_type, claimed.event_payload, claimed.encoding_version,
+           claimed.lease_token, claimed.lease_generation, claimed.lease_expires_at
+      FROM claimed
+     ORDER BY claimed.stream_sequence;
 END
 $fn$;
 
@@ -398,5 +406,4 @@ COMMENT ON FUNCTION snarg_control.acknowledge_authority_audit_outbox_v1(bigint[]
 RESET ROLE;
 SET LOCAL ROLE snarg_control_owner;
 REVOKE CREATE ON SCHEMA snarg_control FROM snarg_audit_exporter_fn_owner;
-REVOKE ALL ON ALL FUNCTIONS IN SCHEMA snarg_control FROM PUBLIC;
 RESET ROLE;
