@@ -240,13 +240,13 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     assert_eq!(initialized_epoch, 1);
 
     sqlx::query(
-        "INSERT INTO snarg_control.principals (issuer, subject, principal_type, status) VALUES ('https://authority.example', 'actor-1', 'human', 'active')",
+        "INSERT INTO snarg_control.principals (issuer, subject, principal_type, status) VALUES ('https://issuer.example', 'actor-1', 'human', 'active')",
     )
     .execute(&mut connection)
     .await
     .expect("create authority test principal");
     let principal_id: i64 = sqlx::query_scalar(
-        "SELECT principal_id FROM snarg_control.principals WHERE issuer = 'https://authority.example' AND subject = 'actor-1'",
+        "SELECT principal_id FROM snarg_control.principals WHERE issuer = 'https://issuer.example' AND subject = 'actor-1'",
     )
     .fetch_one(&mut connection)
     .await
@@ -310,7 +310,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
             correlation_id
          ) VALUES (
             pg_backend_pid(), pg_current_xact_id(), 1, decode(repeat('ab', 16), 'hex'),
-            1, 1, 'authority-test', $1, $2, 1, 'https://authority.example', 'actor-1',
+            1, 1, 'authority-test', $1, $2, 1, 'https://issuer.example', 'actor-1',
             'human', 'telemetry.events', 'read', true, 'policy_allow', 1, 1,
             '11111111-1111-4111-8111-111111111111'
          )",
