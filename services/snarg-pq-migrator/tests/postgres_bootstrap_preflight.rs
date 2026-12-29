@@ -36,7 +36,12 @@ async fn cleanup(admin: &mut PgConnection) {
         AUDIT_EXPORTER_FN_OWNER,
         LEDGER_OWNER,
     ]) {
-        let _ = sqlx::query(&format!("DROP ROLE IF EXISTS {role} CASCADE"))
+        // PostgreSQL DROP ROLE has no CASCADE option. Remove grants and
+        // ownership dependencies first, then drop the role itself.
+        let _ = sqlx::query(&format!("DROP OWNED BY {role}"))
+            .execute(&mut *admin)
+            .await;
+        let _ = sqlx::query(&format!("DROP ROLE IF EXISTS {role}"))
             .execute(&mut *admin)
             .await;
     }

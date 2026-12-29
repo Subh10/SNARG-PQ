@@ -18,12 +18,15 @@ use sqlx::{
 };
 use uuid::Uuid;
 
+mod assurance;
+pub use assurance::AssuranceReport;
+
 #[derive(Clone)]
 pub struct Config {
-    pub database_url: String,
-    pub database_ca: PathBuf,
-    pub database_client_cert: PathBuf,
-    pub database_client_key: PathBuf,
+    pub database_url: Option<String>,
+    pub database_ca: Option<PathBuf>,
+    pub database_client_cert: Option<PathBuf>,
+    pub database_client_key: Option<PathBuf>,
     pub archive_bucket: String,
     pub archive_endpoint: String,
     pub archive_region: String,
@@ -34,8 +37,52 @@ pub struct Config {
     pub tenant_stream: Option<String>,
 }
 
+fn required_env(name: &str) -> Result<String, String> {
+    let value = env::var(name).map_err(|_| format!("{name} must be configured"))?;
+    if value.trim().is_empty() {
+        return Err(format!("{name} must not be empty"));
+    }
+    Ok(value)
+}
+
 impl Config {
     pub fn from_env() -> Result<Self, String> {
+        let mut config = Self::from_archive_env()?;
+        config.database_url = Some(required_env("SNARG_AUDIT_DATABASE_URL")?);
+        config.database_ca = Some(PathBuf::from(required_env("SNARG_AUDIT_DATABASE_CA")?));
+        config.database_client_cert = Some(PathBuf::from(required_env(
+            "SNARG_AUDIT_DATABASE_CLIENT_CERT",
+        )?));
+        config.database_client_key = Some(PathBuf::from(required_env(
+            "SNARG_AUDIT_DATABASE_CLIENT_KEY",
+        )?));
+        config.retention_days = required_env("SNARG_AUDIT_RETENTION_DAYS")?
+            .parse::<i64>()
+            .map_err(|_| "SNARG_AUDIT_RETENTION_DAYS must be a positive integer")?;
+        if !(365..=36500).contains(&config.retention_days) {
+            return Err(
+                "SNARG_AUDIT_RETENTION_DAYS must be at least 365 days and no more than 36500"
+                    .into(),
+            );
+        }
+        config.tenant_stream = match required_env("SNARG_AUDIT_STREAM_KIND")?.as_str() {
+            "system" => None,
+            "tenant" => Some(required_env("SNARG_AUDIT_STREAM_TENANT")?),
+            _ => return Err("SNARG_AUDIT_STREAM_KIND must be either tenant or system".into()),
+        };
+        if config.tenant_stream.as_deref().is_some_and(|tenant| {
+            tenant.is_empty()
+                || tenant.len() > 128
+                || !tenant
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+        }) {
+            return Err("tenant stream ID must be canonical".into());
+        }
+        Ok(config)
+    }
+
+    pub fn from_archive_env() -> Result<Self, String> {
         fn required(name: &str) -> Result<String, String> {
             let value = env::var(name).map_err(|_| format!("{name} must be configured"))?;
             if value.trim().is_empty() {
@@ -43,32 +90,19 @@ impl Config {
             }
             Ok(value)
         }
-        let retention_days = required("SNARG_AUDIT_RETENTION_DAYS")?
-            .parse::<i64>()
-            .map_err(|_| "SNARG_AUDIT_RETENTION_DAYS must be a positive integer")?;
-        if !(365..=36500).contains(&retention_days) {
-            return Err(
-                "SNARG_AUDIT_RETENTION_DAYS must be at least 365 days and no more than 36500"
-                    .into(),
-            );
-        }
         let config = Self {
-            database_url: required("SNARG_AUDIT_DATABASE_URL")?,
-            database_ca: PathBuf::from(required("SNARG_AUDIT_DATABASE_CA")?),
-            database_client_cert: PathBuf::from(required("SNARG_AUDIT_DATABASE_CLIENT_CERT")?),
-            database_client_key: PathBuf::from(required("SNARG_AUDIT_DATABASE_CLIENT_KEY")?),
+            database_url: None,
+            database_ca: None,
+            database_client_cert: None,
+            database_client_key: None,
             archive_bucket: required("SNARG_AUDIT_ARCHIVE_BUCKET")?,
             archive_endpoint: required("SNARG_AUDIT_ARCHIVE_ENDPOINT")?,
             archive_region: required("SNARG_AUDIT_ARCHIVE_REGION")?,
-            retention_days,
+            retention_days: 365,
             openbao_addr: required("SNARG_AUDIT_OPENBAO_ADDR")?,
             openbao_token: required("SNARG_AUDIT_OPENBAO_TOKEN")?,
             openbao_transit_key: required("SNARG_AUDIT_OPENBAO_TRANSIT_KEY")?,
-            tenant_stream: match required("SNARG_AUDIT_STREAM_KIND")?.as_str() {
-                "system" => None,
-                "tenant" => Some(required("SNARG_AUDIT_STREAM_TENANT")?),
-                _ => return Err("SNARG_AUDIT_STREAM_KIND must be either tenant or system".into()),
-            },
+            tenant_stream: None,
         };
         if !config.archive_endpoint.starts_with("https://")
             || !config.openbao_addr.starts_with("https://")
@@ -165,25 +199,35 @@ struct TransitVerifyData {
 
 pub struct Exporter {
     config: Config,
-    db: PgPool,
+    db: Option<PgPool>,
     s3: S3Client,
     http: reqwest::Client,
 }
 
 impl Exporter {
     pub async fn new(config: Config) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let options = config
-            .database_url
-            .parse::<PgConnectOptions>()?
-            .ssl_mode(PgSslMode::VerifyFull)
-            .ssl_root_cert(&config.database_ca)
-            .ssl_client_cert(&config.database_client_cert)
-            .ssl_client_key(&config.database_client_key);
-        let db = PgPoolOptions::new()
-            .max_connections(2)
-            .acquire_timeout(Duration::from_secs(5))
-            .connect_with(options)
-            .await?;
+        let db = if let (Some(url), Some(ca), Some(cert), Some(key)) = (
+            config.database_url.as_deref(),
+            config.database_ca.as_ref(),
+            config.database_client_cert.as_ref(),
+            config.database_client_key.as_ref(),
+        ) {
+            let options = url
+                .parse::<PgConnectOptions>()?
+                .ssl_mode(PgSslMode::VerifyFull)
+                .ssl_root_cert(ca)
+                .ssl_client_cert(cert)
+                .ssl_client_key(key);
+            Some(
+                PgPoolOptions::new()
+                    .max_connections(2)
+                    .acquire_timeout(Duration::from_secs(5))
+                    .connect_with(options)
+                    .await?,
+            )
+        } else {
+            None
+        };
 
         let shared = aws_config::defaults(BehaviorVersion::latest())
             .region(Region::new(config.archive_region.clone()))
@@ -207,11 +251,15 @@ impl Exporter {
     }
 
     pub async fn export_once(&self) -> Result<usize, Box<dyn std::error::Error + Send + Sync>> {
+        let db = self
+            .db
+            .as_ref()
+            .ok_or("export mode requires database workload identity configuration")?;
         let mut events: Vec<ClaimedEvent> = sqlx::query_as(
             "SELECT event_id, event_uuid, stream_id, stream_sequence, tenant_id, occurred_at, event_type, event_payload, encoding_version, lease_token, lease_generation, lease_expires_at FROM snarg_control.claim_authority_audit_outbox_v1($1, 100, 120)"
         )
         .bind(self.config.tenant_stream.as_deref())
-        .fetch_all(&self.db).await?;
+        .fetch_all(db).await?;
         if events.is_empty() {
             return Ok(0);
         }
@@ -239,7 +287,7 @@ impl Exporter {
                 encoding_version: event.encoding_version,
             })
             .collect();
-        let canonical_events = serde_json::to_vec(&archive_events)?;
+        let canonical_events = assurance::canonical_json(&serde_json::to_value(&archive_events)?)?;
         let batch_digest = hex::encode(Sha256::digest(&canonical_events));
         let retention_until = Utc::now() + chrono::Duration::days(self.config.retention_days);
         let checkpoint = CheckpointUnsigned {
@@ -298,7 +346,7 @@ impl Exporter {
             "SELECT acknowledged_count FROM snarg_control.acknowledge_authority_audit_outbox_v1($1, $2, $3)"
         )
         .bind(&ids).bind(&generations).bind(first.lease_token)
-        .fetch_one(&self.db).await?;
+        .fetch_one(db).await?;
         if acknowledged as usize != events.len() {
             return Err(
                 "database acknowledged a different event count than the archived batch".into(),

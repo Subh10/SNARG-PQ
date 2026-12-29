@@ -42,3 +42,18 @@ OpenBao policy should allow only Transit sign and verify operations for the conf
 - The service does not yet implement archive restore/reconciliation, a retention attestation job, alert delivery, or a measured certificate-revocation SLO.
 - S3-compatible providers differ. The chosen provider must pass Object Lock Compliance, versioning, read-after-write, signature verification, outage/retry, and restore drills before production approval.
 - No production credentials, roles, grants, migrations, or deployment are created by this repository change.
+
+
+## Independent verification, retention attestation, and restore
+
+The same binary supports three explicit commands:
+
+- `snarg-pq-audit-exporter export` (default): continuously claims, archives, and acknowledges batches.
+- `snarg-pq-audit-exporter verify <stream-id>`: lists the complete checkpoint prefix, orders checkpoints numerically, verifies every OpenBao Transit signature, verifies each event batch digest and stream/sequence envelope, validates the complete previous-checkpoint hash chain, and HEAD-checks Compliance Object Lock on both batch and checkpoint objects. It emits a JSON attestation report and exits non-zero on any missing, malformed, gapped, unsigned, altered, or insufficiently retained object.
+- `snarg-pq-audit-exporter restore <stream-id> <output.ndjson>`: performs the same full-stream verification first, then writes verified event envelopes as NDJSON. It refuses to overwrite an existing output file. Restore output is not produced when verification fails.
+
+The signed checkpoint's `retention_until` is the expected deadline for both paired objects. Attestation checks that the provider-applied Compliance deadline is at least that signed deadline and that the signed deadline was at least 365 days after the checkpoint's event time. It does not incorrectly require a full additional 365 days to remain on an older, correctly retained object.
+
+Batch digests use recursively key-sorted canonical JSON for both writing and verification. This avoids digest instability caused by serializing a typed Rust struct in declaration order and later serializing parsed JSON maps in key order.
+
+Run `verify` on a separately administered recovery identity with read/list/head and Transit verify permissions only. Run `restore` to a new, access-controlled destination. The command does not write back to PostgreSQL, repair source rows, or silently skip damaged events. Provider-backed acceptance, recovery drills, monitoring/alert delivery, and independent custody of the archive account remain deployment gates.
