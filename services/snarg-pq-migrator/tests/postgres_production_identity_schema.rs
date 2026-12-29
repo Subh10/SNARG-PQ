@@ -528,6 +528,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         "d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2",
     )
     .await;
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *asset_create_tx)
+        .await
+        .expect("assume protected application API owner for asset create");
     let (asset_allowed, asset_reason, asset_id, _asset_decision): (
         bool,
         String,
@@ -565,6 +569,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
     )
     .await;
+    sqlx::query("SET LOCAL ROLE snarg_control_owner")
+        .execute(&mut *asset_read_tx)
+        .await
+        .expect("assume protected application API owner for asset read");
     let (read_allowed, read_reason, found, read_id, read_name): (
         bool,
         String,
