@@ -495,7 +495,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         &mut asset_create_tx,
         "security.assets.create",
         "d1",
-        "d2",
+        "d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2",
     )
     .await;
     let (asset_allowed, asset_reason, asset_id, _asset_decision): (
@@ -529,7 +529,7 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         &mut asset_read_tx,
         "security.assets.read",
         "d3",
-        "d4",
+        "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
     )
     .await;
     let (read_allowed, read_reason, found, read_id, read_name): (
