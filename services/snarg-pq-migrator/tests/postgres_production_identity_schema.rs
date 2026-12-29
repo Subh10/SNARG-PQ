@@ -484,6 +484,87 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .await
     .expect("grant telemetry reader role to membership");
 
+    // Exercise the real protected security-asset SQL API with transaction-bound
+    // verifier evidence. This proves the resource write/read and authority
+    // decision path against live PostgreSQL, not merely a fixture table.
+    let mut asset_create_tx = connection
+        .begin()
+        .await
+        .expect("begin protected security asset create");
+    bind_authority_test_identity(
+        &mut asset_create_tx,
+        "security.assets.create",
+        "d1",
+        "d2",
+    )
+    .await;
+    let (asset_allowed, asset_reason, asset_id, _asset_decision): (
+        bool,
+        String,
+        Option<uuid::Uuid>,
+        uuid::Uuid,
+    ) = sqlx::query_as(
+        "SELECT allowed, reason_code, asset_id, decision_uuid
+           FROM snarg_app.create_security_asset_v1(
+             'crypto.key', 'Acceptance key', 'acceptance-key-001',
+             '{\"algorithm\":\"ML-KEM-768\"}'::jsonb,
+             '22222222-2222-4222-8222-222222222222'::uuid, NULL
+           )",
+    )
+    .fetch_one(&mut *asset_create_tx)
+    .await
+    .expect("execute protected security asset create API");
+    assert!(asset_allowed, "authorized asset create should be allowed: {asset_reason}");
+    let asset_id = asset_id.expect("allowed create returns asset identifier");
+    asset_create_tx
+        .commit()
+        .await
+        .expect("commit protected asset and audit atomically");
+
+    let mut asset_read_tx = connection
+        .begin()
+        .await
+        .expect("begin protected security asset read");
+    bind_authority_test_identity(
+        &mut asset_read_tx,
+        "security.assets.read",
+        "d3",
+        "d4",
+    )
+    .await;
+    let (read_allowed, read_reason, found, read_id, read_name): (
+        bool,
+        String,
+        bool,
+        Option<uuid::Uuid>,
+        Option<String>,
+    ) = sqlx::query_as(
+        "SELECT allowed, reason_code, found, asset_id, asset_name
+           FROM snarg_app.get_security_asset_v1(
+             $1, '33333333-3333-4333-8333-333333333333'::uuid, NULL
+           )",
+    )
+    .bind(asset_id)
+    .fetch_one(&mut *asset_read_tx)
+    .await
+    .expect("execute protected security asset read API");
+    assert!(read_allowed, "authorized asset read should be allowed: {read_reason}");
+    assert!(found);
+    assert_eq!(read_id, Some(asset_id));
+    assert_eq!(read_name.as_deref(), Some("Acceptance key"));
+    asset_read_tx
+        .commit()
+        .await
+        .expect("commit protected asset read and audit atomically");
+
+    let direct_asset_read = sqlx::query("SELECT asset_id FROM snarg_app.security_assets LIMIT 1")
+        .fetch_optional(&mut connection)
+        .await;
+    assert!(
+        direct_asset_read.is_err(),
+        "runtime-facing role must not bypass the protected security asset API"
+    );
+
     sqlx::query(
         "INSERT INTO snarg_control.authorization_decisions (
             backend_pid, transaction_id, consumed_challenge_id, assertion_decision_id,
