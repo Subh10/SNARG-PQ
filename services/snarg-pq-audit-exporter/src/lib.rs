@@ -39,7 +39,9 @@ pub struct Config {
 
 fn required_env(name: &str) -> Result<String, String> {
     let value = env::var(name).map_err(|_| format!("{name} must be configured"))?;
-    if value.trim().is_empty() { return Err(format!("{name} must not be empty")); }
+    if value.trim().is_empty() {
+        return Err(format!("{name} must not be empty"));
+    }
     Ok(value)
 }
 
@@ -48,12 +50,20 @@ impl Config {
         let mut config = Self::from_archive_env()?;
         config.database_url = Some(required_env("SNARG_AUDIT_DATABASE_URL")?);
         config.database_ca = Some(PathBuf::from(required_env("SNARG_AUDIT_DATABASE_CA")?));
-        config.database_client_cert = Some(PathBuf::from(required_env("SNARG_AUDIT_DATABASE_CLIENT_CERT")?));
-        config.database_client_key = Some(PathBuf::from(required_env("SNARG_AUDIT_DATABASE_CLIENT_KEY")?));
+        config.database_client_cert = Some(PathBuf::from(required_env(
+            "SNARG_AUDIT_DATABASE_CLIENT_CERT",
+        )?));
+        config.database_client_key = Some(PathBuf::from(required_env(
+            "SNARG_AUDIT_DATABASE_CLIENT_KEY",
+        )?));
         config.retention_days = required_env("SNARG_AUDIT_RETENTION_DAYS")?
-            .parse::<i64>().map_err(|_| "SNARG_AUDIT_RETENTION_DAYS must be a positive integer")?;
+            .parse::<i64>()
+            .map_err(|_| "SNARG_AUDIT_RETENTION_DAYS must be a positive integer")?;
         if !(365..=36500).contains(&config.retention_days) {
-            return Err("SNARG_AUDIT_RETENTION_DAYS must be at least 365 days and no more than 36500".into());
+            return Err(
+                "SNARG_AUDIT_RETENTION_DAYS must be at least 365 days and no more than 36500"
+                    .into(),
+            );
         }
         config.tenant_stream = match required_env("SNARG_AUDIT_STREAM_KIND")?.as_str() {
             "system" => None,
@@ -61,8 +71,11 @@ impl Config {
             _ => return Err("SNARG_AUDIT_STREAM_KIND must be either tenant or system".into()),
         };
         if config.tenant_stream.as_deref().is_some_and(|tenant| {
-            tenant.is_empty() || tenant.len() > 128
-                || !tenant.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+            tenant.is_empty()
+                || tenant.len() > 128
+                || !tenant
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
         }) {
             return Err("tenant stream ID must be canonical".into());
         }
@@ -194,15 +207,27 @@ pub struct Exporter {
 impl Exporter {
     pub async fn new(config: Config) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let db = if let (Some(url), Some(ca), Some(cert), Some(key)) = (
-            config.database_url.as_deref(), config.database_ca.as_ref(),
-            config.database_client_cert.as_ref(), config.database_client_key.as_ref(),
+            config.database_url.as_deref(),
+            config.database_ca.as_ref(),
+            config.database_client_cert.as_ref(),
+            config.database_client_key.as_ref(),
         ) {
-            let options = url.parse::<PgConnectOptions>()?
-                .ssl_mode(PgSslMode::VerifyFull).ssl_root_cert(ca)
-                .ssl_client_cert(cert).ssl_client_key(key);
-            Some(PgPoolOptions::new().max_connections(2)
-                .acquire_timeout(Duration::from_secs(5)).connect_with(options).await?)
-        } else { None };
+            let options = url
+                .parse::<PgConnectOptions>()?
+                .ssl_mode(PgSslMode::VerifyFull)
+                .ssl_root_cert(ca)
+                .ssl_client_cert(cert)
+                .ssl_client_key(key);
+            Some(
+                PgPoolOptions::new()
+                    .max_connections(2)
+                    .acquire_timeout(Duration::from_secs(5))
+                    .connect_with(options)
+                    .await?,
+            )
+        } else {
+            None
+        };
 
         let shared = aws_config::defaults(BehaviorVersion::latest())
             .region(Region::new(config.archive_region.clone()))
@@ -226,7 +251,10 @@ impl Exporter {
     }
 
     pub async fn export_once(&self) -> Result<usize, Box<dyn std::error::Error + Send + Sync>> {
-        let db = self.db.as_ref().ok_or("export mode requires database workload identity configuration")?;
+        let db = self
+            .db
+            .as_ref()
+            .ok_or("export mode requires database workload identity configuration")?;
         let mut events: Vec<ClaimedEvent> = sqlx::query_as(
             "SELECT event_id, event_uuid, stream_id, stream_sequence, tenant_id, occurred_at, event_type, event_payload, encoding_version, lease_token, lease_generation, lease_expires_at FROM snarg_control.claim_authority_audit_outbox_v1($1, 100, 120)"
         )
