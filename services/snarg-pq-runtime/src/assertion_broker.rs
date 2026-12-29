@@ -160,7 +160,11 @@ async fn validate_user_token(state: &BrokerState, token: &str) -> Result<OidcCla
     let claims = decode::<OidcClaims>(token, &key, &validation)
         .map_err(|_| ())?
         .claims;
-    if claims.iss != state.config.oidc_issuer
+    validate_identity_claims(claims, &state.config.oidc_issuer)
+}
+
+fn validate_identity_claims(claims: OidcClaims, expected_issuer: &str) -> Result<OidcClaims, ()> {
+    if claims.iss != expected_issuer
         || claims.sub.is_empty()
         || claims.sub.len() > 256
         || claims.sub.as_bytes().contains(&0)
@@ -172,10 +176,8 @@ async fn validate_user_token(state: &BrokerState, token: &str) -> Result<OidcCla
             .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
         || claims.exp == 0
         || parse_canonical_u64(&claims.membership_version).is_none_or(|value| value == 0)
+        || !matches!(claims.actor_type.as_str(), "human" | "service" | "worker")
     {
-        return Err(());
-    }
-    if !matches!(claims.actor_type.as_str(), "human" | "service" | "worker") {
         return Err(());
     }
     Ok(claims)
@@ -343,4 +345,50 @@ pub async fn serve(config: BrokerConfig) -> Result<(), Box<dyn std::error::Error
     tracing::info!(address = %config.bind_addr, "SNARG-PQ assertion broker started");
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod identity_claim_tests {
+    use super::*;
+
+    fn claims() -> OidcClaims {
+        OidcClaims {
+            iss: "https://identity.example".into(),
+            sub: "user-123".into(),
+            exp: 1_900_000_000,
+            tenant_id: "tenant-a".into(),
+            actor_type: "human".into(),
+            membership_version: "7".into(),
+        }
+    }
+
+    #[test]
+    fn accepts_all_supported_actor_types() {
+        for actor in ["human", "service", "worker"] {
+            let mut value = claims();
+            value.actor_type = actor.into();
+            assert!(validate_identity_claims(value, "https://identity.example").is_ok());
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_identity_and_membership_claims() {
+        let mut value = claims();
+        value.iss = "https://other.example".into();
+        assert!(validate_identity_claims(value, "https://identity.example").is_err());
+
+        let mut value = claims();
+        value.sub.clear();
+        assert!(validate_identity_claims(value, "https://identity.example").is_err());
+
+        let mut value = claims();
+        value.tenant_id = "tenant/a".into();
+        assert!(validate_identity_claims(value, "https://identity.example").is_err());
+
+        for version in ["", "0", "00", "07", "+7", "18446744073709551616"] {
+            let mut value = claims();
+            value.membership_version = version.into();
+            assert!(validate_identity_claims(value, "https://identity.example").is_err());
+        }
+    }
 }
