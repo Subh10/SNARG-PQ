@@ -601,20 +601,6 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .await
         .expect("commit protected asset read and audit atomically");
 
-    let runtime_asset_table_privileges: (bool, bool, bool) = sqlx::query_as(
-        "SELECT has_table_privilege('snarg_identity_runtime', 'snarg_app.security_assets', 'SELECT'),
-                has_table_privilege('snarg_identity_runtime', 'snarg_app.security_assets', 'INSERT'),
-                has_table_privilege('snarg_identity_runtime', 'snarg_app.security_assets', 'UPDATE')",
-    )
-    .fetch_one(&mut connection)
-    .await
-    .expect("inspect runtime direct security asset table privileges");
-    assert_eq!(
-        runtime_asset_table_privileges,
-        (false, false, false),
-        "runtime must use protected API functions rather than direct table access"
-    );
-
     sqlx::query(
         "INSERT INTO snarg_control.authorization_decisions (
             backend_pid, transaction_id, consumed_challenge_id, assertion_decision_id,
@@ -788,6 +774,20 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .execute(&mut connection)
     .await
     .expect("create restricted runtime identity");
+
+    let runtime_asset_table_privileges: (bool, bool, bool) = sqlx::query_as(
+        "SELECT has_table_privilege('snarg_identity_runtime', 'snarg_app.security_assets', 'SELECT'),
+                has_table_privilege('snarg_identity_runtime', 'snarg_app.security_assets', 'INSERT'),
+                has_table_privilege('snarg_identity_runtime', 'snarg_app.security_assets', 'UPDATE')",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect runtime direct security asset table privileges");
+    assert_eq!(
+        runtime_asset_table_privileges,
+        (false, false, false),
+        "runtime must use protected API functions rather than direct table access"
+    );
 
     let runtime_authority_schema_access: bool = sqlx::query_scalar(
         "SELECT has_schema_privilege('snarg_identity_runtime', 'snarg_control', 'USAGE')",
