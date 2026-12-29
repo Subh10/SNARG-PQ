@@ -4,7 +4,7 @@ use aws_sdk_s3::types::ObjectLockMode;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{Exporter, SignedCheckpoint, TransitVerifyResponse};
@@ -103,7 +103,10 @@ impl Exporter {
             .object_lock_retain_until_date()
             .ok_or_else(|| format!("object {key} has no retention deadline"))?;
         if actual.secs() < expected.timestamp() {
-            return Err(format!("object {key} retention is shorter than signed checkpoint deadline").into());
+            return Err(format!(
+                "object {key} retention is shorter than signed checkpoint deadline"
+            )
+            .into());
         }
         Ok(())
     }
