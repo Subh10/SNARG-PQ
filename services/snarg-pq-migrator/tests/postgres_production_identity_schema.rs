@@ -484,6 +484,36 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .await
     .expect("grant telemetry reader role to membership");
 
+    // Register the trust anchor before the first transaction-bound verifier
+    // challenge; the helper intentionally fails closed for an unknown scope.
+    sqlx::query("SET ROLE snarg_identity_owner")
+        .execute(&mut connection)
+        .await
+        .expect("assume identity owner to register protected-operation test anchor");
+    sqlx::query(
+        "INSERT INTO snarg_identity.trust_anchor_scopes (issuer, key_id, audience)
+         VALUES ('https://issuer.example', 'key-v1', 'snarg-api')",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("register exact trust-anchor scope");
+    sqlx::query(
+        "INSERT INTO snarg_identity.trust_anchor_revisions
+            (issuer, key_id, audience, signature_algorithm, public_key, valid_from, valid_until,
+             created_by_issuer, created_by_subject)
+         VALUES
+            ('https://issuer.example', 'key-v1', 'snarg-api', 1, decode(repeat('11', 32), 'hex'),
+             clock_timestamp() - interval '1 minute', clock_timestamp() + interval '1 hour',
+             'https://operator.example', 'operator-1')",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("register Ed25519 trust-anchor revision");
+    sqlx::query("RESET ROLE")
+        .execute(&mut connection)
+        .await
+        .expect("restore test administrator after trust-anchor registration");
+
     // Exercise the real protected security-asset SQL API with transaction-bound
     // verifier evidence. This proves the resource write/read and authority
     // decision path against live PostgreSQL, not merely a fixture table.
@@ -514,7 +544,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .fetch_one(&mut *asset_create_tx)
     .await
     .expect("execute protected security asset create API");
-    assert!(asset_allowed, "authorized asset create should be allowed: {asset_reason}");
+    assert!(
+        asset_allowed,
+        "authorized asset create should be allowed: {asset_reason}"
+    );
     let asset_id = asset_id.expect("allowed create returns asset identifier");
     asset_create_tx
         .commit()
@@ -548,7 +581,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .fetch_one(&mut *asset_read_tx)
     .await
     .expect("execute protected security asset read API");
-    assert!(read_allowed, "authorized asset read should be allowed: {read_reason}");
+    assert!(
+        read_allowed,
+        "authorized asset read should be allowed: {read_reason}"
+    );
     assert!(found);
     assert_eq!(read_id, Some(asset_id));
     assert_eq!(read_name.as_deref(), Some("Acceptance key"));
@@ -1023,29 +1059,6 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         );
     }
 
-    sqlx::query("SET ROLE snarg_identity_owner")
-        .execute(&mut connection)
-        .await
-        .expect("assume identity owner for registry behavior tests");
-    sqlx::query(
-        "INSERT INTO snarg_identity.trust_anchor_scopes (issuer, key_id, audience)
-         VALUES ('https://issuer.example', 'key-v1', 'snarg-api')",
-    )
-    .execute(&mut connection)
-    .await
-    .expect("register exact trust-anchor scope");
-    sqlx::query(
-        "INSERT INTO snarg_identity.trust_anchor_revisions
-            (issuer, key_id, audience, signature_algorithm, public_key, valid_from, valid_until,
-             created_by_issuer, created_by_subject)
-         VALUES
-            ('https://issuer.example', 'key-v1', 'snarg-api', 1, decode(repeat('11', 32), 'hex'),
-             clock_timestamp() - interval '1 minute', clock_timestamp() + interval '1 hour',
-             'https://operator.example', 'operator-1')",
-    )
-    .execute(&mut connection)
-    .await
-    .expect("register Ed25519 trust-anchor revision");
     let resolved_key: Vec<u8> = sqlx::query_scalar(
         "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
              'https://issuer.example', 'key-v1', 'snarg-api'
@@ -1056,6 +1069,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .expect("resolve active trust anchor");
     assert_eq!(resolved_key.len(), 32);
 
+    sqlx::query("SET ROLE snarg_identity_owner")
+        .execute(&mut connection)
+        .await
+        .expect("assume identity owner for registry behavior tests");
     let wrong_audience = sqlx::query_scalar::<_, Vec<u8>>(
         "SELECT public_key FROM snarg_identity.resolve_trusted_tenant_assertion_anchor(
              'https://issuer.example', 'key-v1', 'wrong-audience'
