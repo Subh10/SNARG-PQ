@@ -627,7 +627,10 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
     .await
     .expect("verify authorization decision audit");
     let decision_outbox_count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM snarg_control.authority_audit_outbox WHERE event_type = 'authorization.decision' AND correlation_id = '11111111-1111-4111-8111-111111111111'::uuid",
+        "SELECT count(*) FROM snarg_control.authority_audit_outbox AS outbox
+         JOIN snarg_control.authority_audit AS audit USING (event_id)
+         WHERE outbox.event_type = 'authorization.decision'
+           AND audit.correlation_id = '11111111-1111-4111-8111-111111111111'::uuid",
     )
     .fetch_one(&mut connection)
     .await
