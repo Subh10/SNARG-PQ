@@ -149,42 +149,46 @@ impl IdentityVerifier {
         validation.set_required_spec_claims(&["exp", "iss", "sub"]);
         validation.validate_exp = true;
         let decoded_token = decode::<OidcClaims>(token, &key, &validation).map_err(|_| ())?;
-        let claims = decoded_token.claims;
-        if claims.iss != self.config.oidc_issuer
-            || claims.sub.is_empty()
-            || claims.sub.len() > 256
-            || claims.sub.as_bytes().contains(&0)
-            || claims.tenant_id.is_empty()
-            || claims.tenant_id.len() > 128
-            || !claims
-                .tenant_id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
-            || claims.exp == 0
-        {
-            return Err(());
-        }
-        let actor_type = match claims.actor_type.as_str() {
-            "human" => 1,
-            "service" => 2,
-            "worker" => 3,
-            _ => return Err(()),
-        };
-        let membership_version = parse_canonical_u64(&claims.membership_version).ok_or(())?;
-        if membership_version == 0 {
-            return Err(());
-        }
-        Ok((
-            CallerIdentity {
-                tenant_id: claims.tenant_id,
-                subject_id: claims.sub,
-                actor_type,
-                issuer: claims.iss,
-                membership_version,
-            },
-            token.to_owned(),
-        ))
+        let caller = caller_identity_from_claims(decoded_token.claims, &self.config.oidc_issuer)?;
+        Ok((caller, token.to_owned()))
     }
+}
+
+fn caller_identity_from_claims(
+    claims: OidcClaims,
+    expected_issuer: &str,
+) -> Result<CallerIdentity, ()> {
+    if claims.iss != expected_issuer
+        || claims.sub.is_empty()
+        || claims.sub.len() > 256
+        || claims.sub.as_bytes().contains(&0)
+        || claims.tenant_id.is_empty()
+        || claims.tenant_id.len() > 128
+        || !claims
+            .tenant_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+        || claims.exp == 0
+    {
+        return Err(());
+    }
+    let actor_type = match claims.actor_type.as_str() {
+        "human" => 1,
+        "service" => 2,
+        "worker" => 3,
+        _ => return Err(()),
+    };
+    let membership_version = parse_canonical_u64(&claims.membership_version).ok_or(())?;
+    if membership_version == 0 {
+        return Err(());
+    }
+    Ok(CallerIdentity {
+        tenant_id: claims.tenant_id,
+        subject_id: claims.sub,
+        actor_type,
+        issuer: claims.iss,
+        membership_version,
+    })
 }
 
 fn parse_canonical_u64(value: &str) -> Option<u64> {
@@ -519,4 +523,63 @@ pub(crate) async fn get_security_asset(
 
 pub(crate) fn verifier(config: SecurityApiConfig) -> Result<IdentityVerifier, reqwest::Error> {
     IdentityVerifier::new(config)
+}
+
+#[cfg(test)]
+mod identity_claim_tests {
+    use super::*;
+
+    fn claims() -> OidcClaims {
+        OidcClaims {
+            iss: "https://identity.example".into(),
+            sub: "user-123".into(),
+            exp: 1_900_000_000,
+            tenant_id: "tenant-a".into(),
+            actor_type: "human".into(),
+            membership_version: "7".into(),
+        }
+    }
+
+    #[test]
+    fn accepts_valid_human_service_and_worker_claims() {
+        for (actor, expected) in [("human", 1), ("service", 2), ("worker", 3)] {
+            let mut value = claims();
+            value.actor_type = actor.into();
+            let caller = caller_identity_from_claims(value, "https://identity.example").unwrap();
+            assert_eq!(caller.actor_type, expected);
+            assert_eq!(caller.membership_version, 7);
+            assert_eq!(caller.tenant_id, "tenant-a");
+        }
+    }
+
+    #[test]
+    fn rejects_issuer_subject_tenant_and_actor_type_mismatches() {
+        let mut value = claims();
+        value.iss = "https://attacker.example".into();
+        assert!(caller_identity_from_claims(value, "https://identity.example").is_err());
+
+        let mut value = claims();
+        value.sub.clear();
+        assert!(caller_identity_from_claims(value, "https://identity.example").is_err());
+
+        let mut value = claims();
+        value.tenant_id = "tenant/a".into();
+        assert!(caller_identity_from_claims(value, "https://identity.example").is_err());
+
+        let mut value = claims();
+        value.actor_type = "administrator".into();
+        assert!(caller_identity_from_claims(value, "https://identity.example").is_err());
+    }
+
+    #[test]
+    fn rejects_zero_noncanonical_and_overflow_membership_versions() {
+        for version in ["", "0", "00", "07", "+7", "-1", "18446744073709551616"] {
+            let mut value = claims();
+            value.membership_version = version.into();
+            assert!(
+                caller_identity_from_claims(value, "https://identity.example").is_err(),
+                "accepted invalid membership version {version:?}"
+            );
+        }
+    }
 }
