@@ -557,12 +557,18 @@ async fn production_identity_registry_is_owned_and_closed_to_public() {
         .await
         .expect("commit protected asset read and audit atomically");
 
-    let direct_asset_read = sqlx::query("SELECT asset_id FROM snarg_app.security_assets LIMIT 1")
-        .fetch_optional(&mut connection)
-        .await;
-    assert!(
-        direct_asset_read.is_err(),
-        "runtime-facing role must not bypass the protected security asset API"
+    let runtime_asset_table_privileges: (bool, bool, bool) = sqlx::query_as(
+        "SELECT has_table_privilege('snarg_identity_runtime', 'snarg_app.security_assets', 'SELECT'),
+                has_table_privilege('snarg_identity_runtime', 'snarg_app.security_assets', 'INSERT'),
+                has_table_privilege('snarg_identity_runtime', 'snarg_app.security_assets', 'UPDATE')",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("inspect runtime direct security asset table privileges");
+    assert_eq!(
+        runtime_asset_table_privileges,
+        (false, false, false),
+        "runtime must use protected API functions rather than direct table access"
     );
 
     sqlx::query(
