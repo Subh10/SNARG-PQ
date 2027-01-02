@@ -11,7 +11,7 @@ description = "Dedicated SNARG-PQ application runtime"
 axum = "0.8"
 base64 = "0.22"
 jsonwebtoken = "=9.3.1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 serde = { version = "1", features = ["derive"] }
 subtle = "2"
 uuid = { version = "1", features = ["v4"] }
