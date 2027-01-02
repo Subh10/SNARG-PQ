@@ -7,19 +7,6 @@ use axum::{
     response::IntoResponse,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use serde::Deserialize;
-use serde_json::{Value, json};
-use sqlx::{PgPool, types::Json as SqlJson};
-use uuid::Uuid;
-
-use crate::{
-    AppState,
-    tenant_assertion::{
-        ExpectedTenantAssertion, issue_tenant_assertion_challenge,
-        verify_and_consume_tenant_assertion_v1,
-    },
-};
-use snarg_pq_core::tenant_assertion_v1::TenantAssertionV1;
 use snarg_pq_identity::{
     federation::OidcTrustPolicy,
     oidc_jwks::OidcJwksVerifier,
