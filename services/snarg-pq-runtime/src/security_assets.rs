@@ -1,6 +1,4 @@
-use std::{sync::Arc, time::Duration};
-use tokio::sync::Mutex;
-use tokio::time::Instant;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::{
     Json,
@@ -9,36 +7,24 @@ use axum::{
     response::IntoResponse,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use jsonwebtoken::{
-    Algorithm, DecodingKey, Validation, decode, decode_header,
-    jwk::{AlgorithmParameters, JwkSet, KeyAlgorithm, KeyOperations, PublicKeyUse},
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::{PgPool, types::Json as SqlJson};
+use uuid::Uuid;
+
+use crate::{
+    AppState,
+    tenant_assertion::{
+        ExpectedTenantAssertion, issue_tenant_assertion_challenge,
+        verify_and_consume_tenant_assertion_v1,
+    },
+};
+use snarg_pq_core::tenant_assertion_v1::TenantAssertionV1;
+use snarg_pq_identity::{
+    federation::OidcTrustPolicy,
+    oidc_jwks::OidcJwksVerifier,
 };
 
-const MAX_OIDC_TOKEN_BYTES: usize = 65_536;
-const MAX_JWKS_BYTES: usize = 1_048_576;
-const JWKS_CACHE_TTL: Duration = Duration::from_secs(300);
-const JWKS_UNKNOWN_KID_COOLDOWN: Duration = Duration::from_secs(30);
-
-#[derive(Default)]
-struct JwksCache {
-    bytes: Option<Vec<u8>>,
-    expires_at: Option<Instant>,
-    last_unknown_kid_refresh: Option<Instant>,
-}
-
-fn acceptable_rs256_key(jwk: &jsonwebtoken::jwk::Jwk) -> bool {
-    matches!(&jwk.algorithm, AlgorithmParameters::RSA(_))
-        && matches!(
-            &jwk.common.public_key_use,
-            None | Some(PublicKeyUse::Signature)
-        )
-        && matches!(&jwk.common.key_algorithm, None | Some(KeyAlgorithm::RS256))
-        && jwk
-            .common
-            .key_operations
-            .as_ref()
-            .is_none_or(|ops| ops.contains(&KeyOperations::Verify))
-}
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json as SqlJson};
@@ -111,7 +97,6 @@ struct CallerIdentity {
     membership_version: u64,
 }
 
-#[derive(Deserialize)]
 struct OidcClaims {
     iss: String,
     sub: String,
@@ -132,22 +117,30 @@ struct BrokerSignResponse {
 pub(crate) struct IdentityVerifier {
     config: SecurityApiConfig,
     http: reqwest::Client,
-    jwks_cache: Arc<Mutex<JwksCache>>,
+    oidc_verifier: OidcJwksVerifier,
 }
 
 impl IdentityVerifier {
-    fn new(config: SecurityApiConfig) -> Result<Self, reqwest::Error> {
+    fn new(config: SecurityApiConfig) -> Result<Self, String> {
         let http = reqwest::Client::builder()
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(5))
             .connect_timeout(Duration::from_secs(3))
-            .build()?;
-        Ok(Self {
-            config,
-            http,
-            jwks_cache: Arc::new(Mutex::new(JwksCache::default())),
-        })
+            .build()
+            .map_err(|_| "failed to initialize HTTPS client".to_owned())?;
+        let policy = OidcTrustPolicy {
+            issuer: config.oidc_issuer.clone(),
+            audience: config.oidc_audience.clone(),
+            allowed_clock_skew_seconds: 30,
+            maximum_token_age_seconds: 300,
+            // This API accepts bearer access tokens, not an interactive
+            // authorization-code callback with a request-bound nonce.
+            require_nonce: false,
+        };
+        let oidc_verifier = OidcJwksVerifier::new(policy, &config.oidc_jwks_url)
+            .map_err(|_| "invalid OIDC verifier configuration".to_owned())?;
+        Ok(Self { config, http, oidc_verifier })
     }
 
     async fn verify_bearer(&self, headers: &HeaderMap) -> Result<(CallerIdentity, String), ()> {
@@ -156,87 +149,27 @@ impl IdentityVerifier {
             .and_then(|value| value.to_str().ok())
             .ok_or(())?;
         let token = authorization.strip_prefix("Bearer ").ok_or(())?;
-        if token.is_empty() || token.len() > MAX_OIDC_TOKEN_BYTES {
+        if token.is_empty() {
             return Err(());
         }
-
-        let header = decode_header(token).map_err(|_| ())?;
-        if header.alg != Algorithm::RS256 {
-            return Err(());
-        }
-        let kid = header
-            .kid
-            .as_deref()
-            .filter(|value| !value.is_empty())
-            .ok_or(())?;
-        let jwks_bytes = self.jwks_for_kid(kid).await?;
-        let jwks: JwkSet = serde_json::from_slice(&jwks_bytes).map_err(|_| ())?;
-        let jwk = jwks.find(kid).ok_or(())?;
-        if !acceptable_rs256_key(jwk) {
-            return Err(());
-        }
-        let key = DecodingKey::from_jwk(jwk).map_err(|_| ())?;
-        let mut validation = Validation::new(Algorithm::RS256);
-        validation.algorithms = vec![Algorithm::RS256];
-        validation.set_issuer(&[self.config.oidc_issuer.as_str()]);
-        validation.set_audience(&[self.config.oidc_audience.as_str()]);
-        validation.set_required_spec_claims(&["exp", "iss", "sub"]);
-        validation.validate_exp = true;
-        let decoded_token = decode::<OidcClaims>(token, &key, &validation).map_err(|_| ())?;
-        let caller = caller_identity_from_claims(decoded_token.claims, &self.config.oidc_issuer)?;
+        let now_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| ())?
+            .as_secs();
+        let now_unix = i64::try_from(now_unix).map_err(|_| ())?;
+        // All custom identity claims are returned only after the shared
+        // verifier has validated the RS256 signature and registered claims.
+        let verified = self.oidc_verifier.verify(token, None, now_unix).await.map_err(|_| ())?;
+        let claims = OidcClaims {
+            iss: verified.issuer,
+            sub: verified.subject,
+            exp: u64::try_from(verified.expires_at).map_err(|_| ())?,
+            tenant_id: verified.tenant_id.ok_or(())?,
+            actor_type: verified.actor_type.ok_or(())?,
+            membership_version: verified.membership_version.ok_or(())?,
+        };
+        let caller = caller_identity_from_claims(claims, &self.config.oidc_issuer)?;
         Ok((caller, token.to_owned()))
-    }
-
-    async fn jwks_for_kid(&self, kid: &str) -> Result<Vec<u8>, ()> {
-        let mut cache = self.jwks_cache.lock().await;
-        let now = Instant::now();
-        let fresh = cache.expires_at.is_some_and(|expiry| expiry > now);
-        if fresh {
-            let bytes = cache.bytes.as_ref().ok_or(())?;
-            let jwks: JwkSet = serde_json::from_slice(bytes).map_err(|_| ())?;
-            if jwks.find(kid).is_some() {
-                return Ok(bytes.clone());
-            }
-            if cache
-                .last_unknown_kid_refresh
-                .is_some_and(|last| now.duration_since(last) < JWKS_UNKNOWN_KID_COOLDOWN)
-            {
-                return Ok(bytes.clone());
-            }
-            // Consume the cooldown before I/O, including failed refreshes.
-            cache.last_unknown_kid_refresh = Some(now);
-        }
-
-        let mut response = self
-            .http
-            .get(&self.config.oidc_jwks_url)
-            .send()
-            .await
-            .map_err(|_| ())?;
-        if !response.status().is_success()
-            || response
-                .content_length()
-                .is_some_and(|n| n > MAX_JWKS_BYTES as u64)
-        {
-            return Err(());
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
-            if bytes.len().saturating_add(chunk.len()) > MAX_JWKS_BYTES {
-                return Err(());
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        let parsed: JwkSet = serde_json::from_slice(&bytes).map_err(|_| ())?;
-        if parsed.find(kid).is_none() {
-            return Err(());
-        }
-        cache.bytes = Some(bytes.clone());
-        cache.expires_at = Some(Instant::now() + JWKS_CACHE_TTL);
-        if !fresh {
-            cache.last_unknown_kid_refresh = None;
-        }
-        Ok(bytes)
     }
 }
 
@@ -607,7 +540,7 @@ pub(crate) async fn get_security_asset(
     }
 }
 
-pub(crate) fn verifier(config: SecurityApiConfig) -> Result<IdentityVerifier, reqwest::Error> {
+pub(crate) fn verifier(config: SecurityApiConfig) -> Result<IdentityVerifier, String> {
     IdentityVerifier::new(config)
 }
 
