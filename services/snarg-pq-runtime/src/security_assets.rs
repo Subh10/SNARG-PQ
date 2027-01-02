@@ -9,7 +9,10 @@ use axum::{
     response::IntoResponse,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::{AlgorithmParameters, JwkSet, KeyAlgorithm, KeyOperations, PublicKeyUse}};
+use jsonwebtoken::{
+    Algorithm, DecodingKey, Validation, decode, decode_header,
+    jwk::{AlgorithmParameters, JwkSet, KeyAlgorithm, KeyOperations, PublicKeyUse},
+};
 
 const MAX_OIDC_TOKEN_BYTES: usize = 65_536;
 const MAX_JWKS_BYTES: usize = 1_048_576;
@@ -25,9 +28,16 @@ struct JwksCache {
 
 fn acceptable_rs256_key(jwk: &jsonwebtoken::jwk::Jwk) -> bool {
     matches!(&jwk.algorithm, AlgorithmParameters::RSA(_))
-        && matches!(&jwk.common.public_key_use, None | Some(PublicKeyUse::Signature))
+        && matches!(
+            &jwk.common.public_key_use,
+            None | Some(PublicKeyUse::Signature)
+        )
         && matches!(&jwk.common.key_algorithm, None | Some(KeyAlgorithm::RS256))
-        && jwk.common.key_operations.as_ref().is_none_or(|ops| ops.contains(&KeyOperations::Verify))
+        && jwk
+            .common
+            .key_operations
+            .as_ref()
+            .is_none_or(|ops| ops.contains(&KeyOperations::Verify))
 }
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -133,7 +143,11 @@ impl IdentityVerifier {
             .timeout(Duration::from_secs(5))
             .connect_timeout(Duration::from_secs(3))
             .build()?;
-        Ok(Self { config, http, jwks_cache: Arc::new(Mutex::new(JwksCache::default())) })
+        Ok(Self {
+            config,
+            http,
+            jwks_cache: Arc::new(Mutex::new(JwksCache::default())),
+        })
     }
 
     async fn verify_bearer(&self, headers: &HeaderMap) -> Result<(CallerIdentity, String), ()> {
@@ -150,7 +164,11 @@ impl IdentityVerifier {
         if header.alg != Algorithm::RS256 {
             return Err(());
         }
-        let kid = header.kid.as_deref().filter(|value| !value.is_empty()).ok_or(())?;
+        let kid = header
+            .kid
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .ok_or(())?;
         let jwks_bytes = self.jwks_for_kid(kid).await?;
         let jwks: JwkSet = serde_json::from_slice(&jwks_bytes).map_err(|_| ())?;
         let jwk = jwks.find(kid).ok_or(())?;
@@ -179,15 +197,27 @@ impl IdentityVerifier {
             if jwks.find(kid).is_some() {
                 return Ok(bytes.clone());
             }
-            if cache.last_unknown_kid_refresh.is_some_and(|last| now.duration_since(last) < JWKS_UNKNOWN_KID_COOLDOWN) {
+            if cache
+                .last_unknown_kid_refresh
+                .is_some_and(|last| now.duration_since(last) < JWKS_UNKNOWN_KID_COOLDOWN)
+            {
                 return Ok(bytes.clone());
             }
             // Consume the cooldown before I/O, including failed refreshes.
             cache.last_unknown_kid_refresh = Some(now);
         }
 
-        let mut response = self.http.get(&self.config.oidc_jwks_url).send().await.map_err(|_| ())?;
-        if !response.status().is_success() || response.content_length().is_some_and(|n| n > MAX_JWKS_BYTES as u64) {
+        let mut response = self
+            .http
+            .get(&self.config.oidc_jwks_url)
+            .send()
+            .await
+            .map_err(|_| ())?;
+        if !response.status().is_success()
+            || response
+                .content_length()
+                .is_some_and(|n| n > MAX_JWKS_BYTES as u64)
+        {
             return Err(());
         }
         let mut bytes = Vec::new();
