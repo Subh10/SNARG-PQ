@@ -7,10 +7,7 @@ use axum::{
     response::IntoResponse,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use snarg_pq_identity::{
-    federation::OidcTrustPolicy,
-    oidc_jwks::OidcJwksVerifier,
-};
+use snarg_pq_identity::{federation::OidcTrustPolicy, oidc_jwks::OidcJwksVerifier};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -127,7 +124,11 @@ impl IdentityVerifier {
         };
         let oidc_verifier = OidcJwksVerifier::new(policy, &config.oidc_jwks_url)
             .map_err(|_| "invalid OIDC verifier configuration".to_owned())?;
-        Ok(Self { config, http, oidc_verifier })
+        Ok(Self {
+            config,
+            http,
+            oidc_verifier,
+        })
     }
 
     async fn verify_bearer(&self, headers: &HeaderMap) -> Result<(CallerIdentity, String), ()> {
@@ -146,7 +147,11 @@ impl IdentityVerifier {
         let now_unix = i64::try_from(now_unix).map_err(|_| ())?;
         // All custom identity claims are returned only after the shared
         // verifier has validated the RS256 signature and registered claims.
-        let verified = self.oidc_verifier.verify(token, None, now_unix).await.map_err(|_| ())?;
+        let verified = self
+            .oidc_verifier
+            .verify(token, None, now_unix)
+            .await
+            .map_err(|_| ())?;
         let claims = OidcClaims {
             iss: verified.issuer,
             sub: verified.subject,
