@@ -1,4 +1,6 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
+use tokio::sync::Mutex;
+use tokio::time::Instant;
 
 use axum::{
     Json,
@@ -7,7 +9,26 @@ use axum::{
     response::IntoResponse,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
+use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::{AlgorithmParameters, JwkSet, KeyAlgorithm, KeyOperations, PublicKeyUse}};
+
+const MAX_OIDC_TOKEN_BYTES: usize = 65_536;
+const MAX_JWKS_BYTES: usize = 1_048_576;
+const JWKS_CACHE_TTL: Duration = Duration::from_secs(300);
+const JWKS_UNKNOWN_KID_COOLDOWN: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+struct JwksCache {
+    bytes: Option<Vec<u8>>,
+    expires_at: Option<Instant>,
+    last_unknown_kid_refresh: Option<Instant>,
+}
+
+fn acceptable_rs256_key(jwk: &jsonwebtoken::jwk::Jwk) -> bool {
+    matches!(&jwk.algorithm, AlgorithmParameters::RSA(_))
+        && matches!(&jwk.common.public_key_use, None | Some(PublicKeyUse::Signature))
+        && matches!(&jwk.common.key_algorithm, None | Some(KeyAlgorithm::RS256))
+        && jwk.common.key_operations.as_ref().is_none_or(|ops| ops.contains(&KeyOperations::Verify))
+}
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json as SqlJson};
@@ -101,15 +122,18 @@ struct BrokerSignResponse {
 pub(crate) struct IdentityVerifier {
     config: SecurityApiConfig,
     http: reqwest::Client,
+    jwks_cache: Arc<Mutex<JwksCache>>,
 }
 
 impl IdentityVerifier {
     fn new(config: SecurityApiConfig) -> Result<Self, reqwest::Error> {
         let http = reqwest::Client::builder()
             .https_only(true)
-            .timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(5))
+            .connect_timeout(Duration::from_secs(3))
             .build()?;
-        Ok(Self { config, http })
+        Ok(Self { config, http, jwks_cache: Arc::new(Mutex::new(JwksCache::default())) })
     }
 
     async fn verify_bearer(&self, headers: &HeaderMap) -> Result<(CallerIdentity, String), ()> {
@@ -118,32 +142,24 @@ impl IdentityVerifier {
             .and_then(|value| value.to_str().ok())
             .ok_or(())?;
         let token = authorization.strip_prefix("Bearer ").ok_or(())?;
-        if token.is_empty() || token.len() > 16_384 {
+        if token.is_empty() || token.len() > MAX_OIDC_TOKEN_BYTES {
             return Err(());
         }
 
         let header = decode_header(token).map_err(|_| ())?;
-        let kid = header.kid.as_deref().ok_or(())?;
-        if header.alg == Algorithm::HS256
-            || header.alg == Algorithm::HS384
-            || header.alg == Algorithm::HS512
-        {
+        if header.alg != Algorithm::RS256 {
             return Err(());
         }
-        let jwks: JwkSet = self
-            .http
-            .get(&self.config.oidc_jwks_url)
-            .send()
-            .await
-            .map_err(|_| ())?
-            .error_for_status()
-            .map_err(|_| ())?
-            .json()
-            .await
-            .map_err(|_| ())?;
+        let kid = header.kid.as_deref().filter(|value| !value.is_empty()).ok_or(())?;
+        let jwks_bytes = self.jwks_for_kid(kid).await?;
+        let jwks: JwkSet = serde_json::from_slice(&jwks_bytes).map_err(|_| ())?;
         let jwk = jwks.find(kid).ok_or(())?;
+        if !acceptable_rs256_key(jwk) {
+            return Err(());
+        }
         let key = DecodingKey::from_jwk(jwk).map_err(|_| ())?;
-        let mut validation = Validation::new(header.alg);
+        let mut validation = Validation::new(Algorithm::RS256);
+        validation.algorithms = vec![Algorithm::RS256];
         validation.set_issuer(&[self.config.oidc_issuer.as_str()]);
         validation.set_audience(&[self.config.oidc_audience.as_str()]);
         validation.set_required_spec_claims(&["exp", "iss", "sub"]);
@@ -151,6 +167,46 @@ impl IdentityVerifier {
         let decoded_token = decode::<OidcClaims>(token, &key, &validation).map_err(|_| ())?;
         let caller = caller_identity_from_claims(decoded_token.claims, &self.config.oidc_issuer)?;
         Ok((caller, token.to_owned()))
+    }
+
+    async fn jwks_for_kid(&self, kid: &str) -> Result<Vec<u8>, ()> {
+        let mut cache = self.jwks_cache.lock().await;
+        let now = Instant::now();
+        let fresh = cache.expires_at.is_some_and(|expiry| expiry > now);
+        if fresh {
+            let bytes = cache.bytes.as_ref().ok_or(())?;
+            let jwks: JwkSet = serde_json::from_slice(bytes).map_err(|_| ())?;
+            if jwks.find(kid).is_some() {
+                return Ok(bytes.clone());
+            }
+            if cache.last_unknown_kid_refresh.is_some_and(|last| now.duration_since(last) < JWKS_UNKNOWN_KID_COOLDOWN) {
+                return Ok(bytes.clone());
+            }
+            // Consume the cooldown before I/O, including failed refreshes.
+            cache.last_unknown_kid_refresh = Some(now);
+        }
+
+        let mut response = self.http.get(&self.config.oidc_jwks_url).send().await.map_err(|_| ())?;
+        if !response.status().is_success() || response.content_length().is_some_and(|n| n > MAX_JWKS_BYTES as u64) {
+            return Err(());
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
+            if bytes.len().saturating_add(chunk.len()) > MAX_JWKS_BYTES {
+                return Err(());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let parsed: JwkSet = serde_json::from_slice(&bytes).map_err(|_| ())?;
+        if parsed.find(kid).is_none() {
+            return Err(());
+        }
+        cache.bytes = Some(bytes.clone());
+        cache.expires_at = Some(Instant::now() + JWKS_CACHE_TTL);
+        if !fresh {
+            cache.last_unknown_kid_refresh = None;
+        }
+        Ok(bytes)
     }
 }
 
